@@ -311,4 +311,15 @@ describe("getUserMedia hook, microphone mix", () => {
     expect(out.stopped).toBe(true);
     expect(mixes[0].close).toHaveBeenCalled();
   });
+
+  it("closes only the mix whose real mic ended", async () => {
+    const mics = [mic(), mic()];
+    let i = 0;
+    const { gum, mixes } = setup(async () => stream([mics[i++]]), "ok");
+    await gum({ audio: true });
+    await gum({ audio: true });
+    mics[0].fire("ended");
+    expect(mixes.map((m) => m.close.mock.calls.length > 0)).toEqual([true, false]);
+    expect(mics[1].stopped).toBe(false);
+  });
 });

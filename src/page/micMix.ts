@@ -38,14 +38,18 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
   };
 
   const files: Partial<Record<SoundCue, AudioBuffer>> = {};
+  const loaded = new Map<SoundCue, ArrayBuffer>();
 
   return {
     output: dest.stream.getAudioTracks()[0],
     load(cue, bytes) {
+      // Every engine connection resends the files: decode each one once per mix.
+      if (loaded.get(cue)?.byteLength === bytes.byteLength) return;
+      loaded.set(cue, bytes);
       // decodeAudioData detaches its input: decode a copy so every mix can use the same bytes.
       ctx.decodeAudioData(bytes.slice(0)).then(
         (buffer) => (files[cue] = buffer),
-        (err) => console.warn(`[vanishcam] sounds/${cue}.mp3 could not be decoded`, err),
+        (err) => ctx.state !== "closed" && console.warn(`[vanishcam] sounds/${cue}.mp3 could not be decoded`, err),
       );
     },
     play(cue) {
