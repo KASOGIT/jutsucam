@@ -38,6 +38,8 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
   return {
     output: dest.stream.getAudioTracks()[0],
     play(cue) {
+      const out = dest.stream.getAudioTracks()[0];
+      console.info(`[vanishcam] mix: context ${ctx.state}, track ${out.readyState}${out.enabled ? "" : " disabled"}${out.muted ? " muted" : ""}`);
       const start = ctx.currentTime + 0.02;
       for (const e of crowSoundPlan(cue, Math.random)) (e.kind === "caw" ? caw : flap)(ctx, fx, noise, e, start + e.at);
     },
