@@ -6,9 +6,6 @@ export type HookDeps = {
   createAudioPipeline?(raw: MediaStreamTrack): Promise<Pipeline | null>;
 };
 
-// Every output track handed to the page, clones included.
-export const disguised = new WeakSet<MediaStreamTrack>();
-
 type Active = { raw: MediaStreamTrack; pipeline: Pipeline };
 type Slot = { active: Active | null };
 
@@ -36,7 +33,6 @@ function disguise(output: MediaStreamTrack, slot: Slot, current: Active): MediaS
   const wrap = (track: MediaStreamTrack): MediaStreamTrack => {
     live++;
     wrapped.push(track);
-    disguised.add(track);
     let stopped = false;
     const stop = track.stop.bind(track);
     const clone = track.clone.bind(track);
