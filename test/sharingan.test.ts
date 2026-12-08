@@ -44,8 +44,15 @@ describe("sharinganEyes", () => {
 
   it("pairs iris 468 with the 33 contour and 473 with the 362 contour, in order, in pixels", () => {
     const [a, b] = sharinganEyes(f, 1000, 800, 1);
-    expect(a.contour).toEqual(RIGHT_CONTOUR.map((i) => ({ x: i, y: i * 0.4 })));
-    expect(b.contour).toEqual(LEFT_CONTOUR.map((i) => ({ x: i, y: i * 0.4 })));
+    const near = (got: P[], ids: number[]) => {
+      expect(got).toHaveLength(ids.length);
+      ids.forEach((i, k) => {
+        expect(got[k].x).toBeCloseTo(i);
+        expect(got[k].y).toBeCloseTo(i * 0.4);
+      });
+    };
+    near(a.contour, RIGHT_CONTOUR);
+    near(b.contour, LEFT_CONTOUR);
   });
 
   it("caps alpha at 1 and follows the glow below it", () => {

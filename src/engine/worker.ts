@@ -5,6 +5,7 @@ import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, typ
 import type { Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
+import { createTomoeSpin, sharinganEyes, tomoePoints, TOMOE_RING, type SharinganEye } from "../core/sharingan";
 import { maskToAlpha } from "../core/mask";
 import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
@@ -76,6 +77,7 @@ let machine = createVanishStateMachine({ hasPlate });
 let effects = createEffectController();
 
 let lastState = "IDLE";
+let tomoeSpin = createTomoeSpin();
 
 // A new connection is a new camera session: no state carries over from the previous one.
 function resetSession() {
@@ -94,6 +96,7 @@ function resetSession() {
   faceMs = [];
   crowMs = [];
   crows = null;
+  tomoeSpin = createTomoeSpin();
   lastState = "IDLE";
   // A renderer lost to a GPU reset gets another try with the next camera session.
   if (crowRenderer === null) crowRenderer = undefined;
@@ -225,16 +228,72 @@ function eyeGlow(frame: VideoFrame, t: number, glow: number) {
   if (glow <= 0) return;
   const landmarks = faceLandmarks(frame, t);
   if (!landmarks) return;
+  const angle = tomoeSpin.update(t, glow);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
   for (const spot of irisGlow(landmarks, canvas.width, canvas.height, glow)) {
     const gradient = ctx.createRadialGradient(spot.x, spot.y, 0, spot.x, spot.y, spot.radius);
-    gradient.addColorStop(0, `rgba(255, 60, 40, ${spot.alpha})`);
-    gradient.addColorStop(0.35, `rgba(220, 0, 0, ${spot.alpha * 0.8})`);
+    gradient.addColorStop(0, `rgba(255, 60, 40, ${spot.alpha * 0.6})`);
+    gradient.addColorStop(0.35, `rgba(220, 0, 0, ${spot.alpha * 0.5})`);
     gradient.addColorStop(1, "rgba(120, 0, 0, 0)");
     ctx.fillStyle = gradient;
     ctx.fillRect(spot.x - spot.radius, spot.y - spot.radius, spot.radius * 2, spot.radius * 2);
   }
+  ctx.restore();
+  for (const eye of sharinganEyes(landmarks, canvas.width, canvas.height, glow)) drawSharingan(eye, angle);
+}
+
+// Iris clipped to the eye opening so the lids cover it: red disk, dark rims, pupil, three tomoe.
+function drawSharingan(eye: SharinganEye, angle: number) {
+  const { x, y, radius: r } = eye;
+  if (r < 1) return;
+  ctx.save();
+  ctx.beginPath();
+  eye.contour.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.clip();
+  ctx.globalAlpha = eye.alpha;
+  const iris = ctx.createRadialGradient(x, y, 0, x, y, r);
+  iris.addColorStop(0, "#ff2a2a");
+  iris.addColorStop(0.75, "#c00010");
+  iris.addColorStop(1, "#4a0004");
+  ctx.fillStyle = iris;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#140000";
+  ctx.lineWidth = r * 0.1;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.95, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = r * 0.05;
+  ctx.globalAlpha = eye.alpha * 0.7;
+  ctx.beginPath();
+  ctx.arc(x, y, r * TOMOE_RING, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = eye.alpha;
+  ctx.fillStyle = "#050000";
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  const d = r * 0.14;
+  tomoePoints(x, y, r, angle).forEach((p, k) => {
+    const a = angle + (k * 2 * Math.PI) / 3;
+    const n = { x: Math.cos(a), y: Math.sin(a) };
+    const back = { x: Math.sin(a), y: -Math.cos(a) };
+    const tipAngle = a - 0.8;
+    const tip = { x: x + r * TOMOE_RING * 1.1 * Math.cos(tipAngle), y: y + r * TOMOE_RING * 1.1 * Math.sin(tipAngle) };
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, d, 0, Math.PI * 2);
+    ctx.fill();
+    // The comma tail trails behind the spin, curving outward along the ring.
+    ctx.beginPath();
+    ctx.moveTo(p.x + n.x * d, p.y + n.y * d);
+    ctx.quadraticCurveTo(p.x + back.x * d * 1.8 + n.x * d * 1.1, p.y + back.y * d * 1.8 + n.y * d * 1.1, tip.x, tip.y);
+    ctx.quadraticCurveTo(p.x + back.x * d * 1.2 - n.x * d * 0.4, p.y + back.y * d * 1.2 - n.y * d * 0.4, p.x - n.x * d, p.y - n.y * d);
+    ctx.closePath();
+    ctx.fill();
+  });
   ctx.restore();
 }
 
