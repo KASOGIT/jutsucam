@@ -163,6 +163,23 @@ Replace the plain red iris glow with a Sharingan iris while the face model runs 
 - Drawing (worker, checked by eye in a call): clipped to the eye contour so the lids cover it; red iris disk with a dark outer ring, a thin dark ring at 0.55 * radius, a black pupil at 0.25 * radius, three comma-shaped tomoe; the existing red halo stays around it. Spin speeds up through CHARGING and slows as the glow fades in VANISH.
 - Changed 2026-12-08 (developer, after seeing it): the Sharingan is also there when reappearing. The face model runs in REAPPEAR too, and the glow comes back with the body: glow = 1 - vanish, 0 to 1 over the 2000 ms of REAPPEAR.
 
+## M5: perfect the vanish (decided 2026-12-08)
+Developer picked all four: body bursts into crows (M5a), genjutsu atmosphere (M5b), Mangekyō Sharingan (M5c), cleaner vanish (M5d). M5a first. Design: CPU dissolve map on the 256 px mask, Canvas2D composite kept (the GL plate layer is an option only if the front looks soft in a call).
+
+### M5a: body bursts into crows
+Decisions: edges inward with the eyes last; the front runs over s = 0 to 0.6 of the phase and each crow flies for 0.4 (SPAN 0.6 becomes 0.4, crows fly faster); feathers in VANISH only (about 300, falling 1500 ms into VANISHED); the frame border counts as person, so the torso is not eaten from below. REAPPEAR is the same played backward: the core comes back first, the edges last.
+
+Slice 1, ragged front (`src/core/dissolve.ts`):
+- `distanceInside(mask, width, height, out?)`: per pixel, the L1 distance in px to the nearest pixel with confidence < 0.5; 0 on those pixels; pixels outside the frame never count as background; Infinity when the mask has no background.
+- `maxDepth(depth)`: the largest finite value, at least 1. The worker takes it from the first mask of each phase and keeps it (frozen scale), so the front speed does not jitter.
+- `noiseField(width, height, rand)`: values in [0, 1), smooth blobs (value noise, cells of 8 px, bilinear), seeded once per phase, screen-anchored.
+- `dissolveTimes(depth, scale, noise, out?)`: the time in [0, 1] each pixel leaves; deeper pixels later; depth >= scale gives the latest band; noise moves a pixel by at most 0.25.
+- `dissolveAlpha(mask, times, s, out?)`: black RGBA pixels like `maskToAlpha`, alpha = round(confidence x f x 255), f the soft front at s: 0 everywhere at s = 0, full (round(confidence x 255)) at s >= 0.6, never decreasing as s grows, an edge pixel full before the centre.
+- Worker: the plate is laid with that alpha instead of a uniform `globalAlpha = vanish`; depth recomputed every frame so the remaining body follows a moving person.
+Slice 2: eyes last (time biased by distance to the eyes), `eyeGlow` drawn before the reveal so the plate covers the Sharingan.
+Slice 3: crow delays from the dissolve time of their start point, SPAN 0.4.
+Slice 4: feathers (`src/core/feathers.ts`, same renderer and atlas), `sinceVanishMs` in `Effect`.
+
 ## Open questions
 None. Remaining unknowns (Meet behaviour, frame crossing, fps) are retired by M0 and M1.
 
