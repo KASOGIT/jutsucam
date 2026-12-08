@@ -1,0 +1,150 @@
+# Vanish jutsu webcam effect (macOS)
+
+## Question
+Reproduce the Instagram effect (nicosmartworking, "Karasu Bunshin no Meeting"): the user makes a hand seal, their eyes glow red, then they burst into crows and vanish, leaving the empty room behind. Target narrowed to Google Meet in Chrome on macOS (see Decision). Reuse an existing repo, build our own, or extend the macOS camera Reactions?
+
+## Constraints
+- The original is "VanishCam v2", a Windows Python app on an RTX 4070. Its code loads a licence config ("the EXE must carry a valid client licensing config"), so it is closed and paid. No public source found.
+- macOS Reactions cannot be extended. `AVCaptureReactionType` is a fixed list (balloons, confetti, fireworks, hearts, lasers, rain, thumbs up). Apps can only trigger those built-in effects (`performEffect(for:)`) in their own capture session. There is no API for custom gestures or effects.
+- A custom feed reaches Zoom, Meet and Teams only through a virtual camera. Two ways:
+  - OBS Virtual Camera, which pyvirtualcam uses on macOS (OBS 30+).
+  - Our own CoreMediaIO Camera Extension. This needs Developer ID signing, notarization and the system-extension entitlement. This Mac has only an "Apple Development" identity.
+- Machine: arm64, macOS 26.7.4, Xcode 27.2. System python is 3.15; `/usr/local/bin/python3.12` exists. `mediapipe` 1.3.0 has an arm64 wheel; `pyvirtualcam` 0.15.0 supports cp39 to cp314 only, so pin Python 3.12. OBS is not installed.
+- Not verified: pyvirtualcam on macOS 14+ has an open "OBS backend not detected" report, and ModernGL on macOS 26 is untested. M0 settles both.
+
+## Prior art (GitHub, checked 2026-12-08)
+| Repo | What | License | Use |
+|---|---|---|---|
+| vmmendozae/vanishcam | macOS notch app (Swift) driving a Python engine (OpenCV + MediaPipe, OBS virtual cam), plus a Chrome extension for Meet. Effects: Goku, Naruto, Particles, **Itachi** (hands together at the chest). | **None** (all rights reserved) | Closest match. We can run it locally to see the result; we cannot copy its code. |
+| tanmayybuilds/VanishCam | Python + MediaPipe + OBS virtual cam, several meme vanish modes. 28 stars. Labelled Windows. | **MIT** | Legal base to fork. Port to macOS. |
+| jojin1709/VanishCam | Chrome extension for Meet: snap your fingers, dissolve into particles, empty room left behind. | All rights reserved | Reference only. |
+| Kazuhito00/NARUTO-HandSignDetection | YOLOX model for Naruto seals, including the prayer seal (合掌). | Not checked | Fallback if the landmark rule fails. |
+
+## Rejected paths
+- **macOS Reactions**: the set is fixed (see Constraints).
+- **Python with OBS** (fork of tanmayybuilds, MIT): rejected because the developer does not want OBS.
+- **Native Swift with a CoreMediaIO Camera Extension**: blocked. The `system-extension.install` entitlement needs a paid Developer Program team, and team Y6PVB43S33 is a free Personal Team the developer will not upgrade. The only other route, `systemextensionsctl developer on`, needs SIP off.
+- **Using vmmendozae/vanishcam or jojin1709/VanishCam as is**: they have no usable license. They stay reference only, and we copy no code.
+
+## Decision
+2026-12-08, developer: **personal Chrome extension (MV3, loaded unpacked), Google Meet only.** No paid account, no OBS, no macOS signing. Zoom and Teams are out of scope.
+
+Follow-up answers, same day:
+- On engine failure, fall back to the raw camera.
+- The five dependencies are approved.
+- vanishcam gets its own git repo.
+- Crow and feather sprites are drawn procedurally, so there is no asset licence to check.
+
+## Constraints (Chrome)
+- Measured in Chrome 158:
+  - `MediaStreamTrackProcessor` and `MediaStreamTrackGenerator` exist on window only.
+  - `VideoTrackGenerator` is not exposed.
+- `@mediapipe/tasks-vision` 1.3.0 (Apache-2.0):
+  - its wasm glue loads through a `<script>` tag in a window, or `importScripts` in a worker
+  - models are not in the package and must be downloaded and bundled
+  - MV3 forbids remote code
+- The extension CSP `script-src 'self' 'wasm-unsafe-eval'` applies to extension pages only. A MAIN-world script runs under Meet's own CSP, which may block wasm (unconfirmed).
+- `requestAnimationFrame` stops in a hidden tab, so a main-thread canvas pipeline would freeze the camera.
+- Not verified: whether Meet breaks with an overridden `getUserMedia` (constraints, `track.getSettings`, device switching, Meet's own effects).
+
+## Options
+- **(a) All in MAIN world.** `getUserMedia` hook, MediaPipe, canvas and `captureStream`. 5-7 dev-days. It dies if Meet's CSP blocks wasm, and it freezes in a hidden tab.
+- **(b) Worker in an extension-origin iframe.**
+  - The MAIN hook creates a processor and a generator and only swaps the stream.
+  - A hidden extension iframe owns a worker that runs MediaPipe and WebGL2 on an OffscreenCanvas. It has extension CSP and same-origin wasm, models and plate.
+  - Frames cross the boundary in both directions.
+  - 7-11 dev-days.
+
+## Recommendation
+Option **(b)**: it is the only option that survives a blocked wasm in MAIN, and it does not freeze in a hidden tab.
+
+Unverified condition: frames must cross from the page to the extension iframe, which is another origin and possibly another process. Try a transferred stream first, then `VideoFrame.copyTo` pixel buffers (1.4 to 3.7 MB per frame per direction). If neither works and MAIN allows wasm, fall back to computing in the page origin. Otherwise stop and reassess.
+
+## Architecture
+- Layout (`src/`):
+  - `core/`: pure, runs in Node. `sealDetector`, `vanishStateMachine` (clock injected), `plateStore` (backend injected), `compositeCpu` (reference for tests).
+  - `page/`: `hook.main.ts` (MAIN world, `document_start`) and `bridge.isolated.ts` (injects the iframe and passes `chrome.runtime.getURL` values).
+  - `engine/`: `engine.html`, `worker.ts`, `mediapipeAdapter`, WebGL2 `renderer`, `idbPlateBackend`.
+  - `popup/`: plate capture, warnings, fixture recorder toggle.
+- Inference gated by state, to fit the frame budget:
+  - hands every frame
+  - face landmarks only in CHARGING
+  - segmenter around VANISH and REAPPEAR
+- Rendering: WebGL2 on its own canvas, about 2000 instanced crow sprites sampled from the mask. MediaPipe keeps its own OffscreenCanvas context.
+- Toolchain: TypeScript, esbuild and Vitest.
+  - `scripts/build.mjs` bundles one IIFE per entry, then copies the manifest, HTML, `vision_wasm_internal.{js,wasm}` and `models/*` into `dist/`.
+  - Models come from a one-off download script with checksums.
+  - Vite and CRXJS rejected: no multi-entry IIFE build.
+- Dependencies to approve: typescript, esbuild, vitest, @types/chrome, @mediapipe/tasks-vision.
+
+## Spec (literals)
+- Input: Meet's `getUserMedia` video request. Output: a MediaStream with processed 1280x720 video at about 30 fps, plus the original audio.
+- Plate: a popup button captures it with nobody in frame. Stored in the extension's IndexedDB.
+- Seal (MediaPipe landmarks: 0 wrist, 9 middle MCP, tips 8/12/16/20, PIPs 6/10/14/18; distances in pixels, not normalized units; two hands by count, not by left/right label). s = mean over both hands of dist(0, 9). The seal is true when all of these hold:
+  - two hands detected, each with a handedness score > 0.3 (the API scores hands, not joints)
+  - dist(wrist A, wrist B) / s < 0.9
+  - the mean distance of paired tips divided by s is below 0.35 to enter and above 0.55 to exit
+  - four fingers extended on both hands: dist(tip, wrist) > dist(PIP, wrist)
+  - a dropout grace of 250 ms covers frames where the tracker merges the pressed hands
+- State machine (clock injected):
+  - IDLE -> CHARGING: a plate exists and the seal holds for 150 ms. Red iris glow starts.
+  - CHARGING -> IDLE: the seal is false for more than 250 ms.
+  - CHARGING -> VANISH: the seal holds and 1000 ms have passed in CHARGING. Crows spawn.
+  - VANISH -> VANISHED: after 2500 ms; output equals the plate.
+  - VANISHED -> REAPPEAR: the seal is released once, then holds for 1000 ms.
+  - REAPPEAR -> IDLE: after 2000 ms. It re-arms only after the seal is released.
+- Errors:
+  - No plate: the seal is ignored and the popup shows a warning.
+  - Engine failure (worker error, or no frame for 500 ms): the output falls back to the raw camera track, in any state.
+  - Camera denied: the original rejection is rethrown.
+  - Audio-only requests pass through untouched.
+  - `stop()` stops the real track, so the camera light turns off.
+
+## Test plan (Vitest, RED first)
+- `sealDetector`, on recorded fixtures:
+  - prayer pose: true
+  - hands apart: false
+  - fists together: false
+  - ratio 0.45: keeps the previous value
+  - fixture scaled by 0.5: same result
+  - a hand with a score below 0.3: false
+  - normalized 16:9 input matches its pixel-space result
+- `vanishStateMachine`:
+  - with no plate, it stays IDLE
+  - seal held 149 ms: IDLE; 150 ms: CHARGING
+  - seal lost for 251 ms: CHARGING returns to IDLE; lost for 200 ms: it stays
+  - 1000 ms in CHARGING reaches VANISH
+  - a seal during VANISH is ignored
+  - VANISHED is reached at 2500 ms
+  - a held seal never triggers REAPPEAR before a release
+  - REAPPEAR returns to IDLE at 2000 ms
+- `compositeCpu`: in VANISHED the output equals the plate; with an empty mask the output equals the input frame.
+- Hook, with a fake `mediaDevices`:
+  - when the engine stops producing frames for 500 ms, the output switches to the raw frames
+  - an audio-only request is untouched
+  - a rejection is rethrown
+  - `stop()` stops the real track
+  - two calls leave one pipeline
+- Fixtures: a popup toggle records 5 s of `{t, w, h, hands}` per frame and downloads the JSON into `test/fixtures/`. Record three poses (prayer, apart, fists) and derive the rest by transform. Replay with `t` as the clock.
+- Manual:
+  - a second participant sees the effect
+  - the camera toggle works
+  - the feed survives 60 s with the tab hidden
+  - fps counter
+  - visual quality
+
+## Milestones
+- **M0 (gate, 1-2 days)**:
+  1. A pattern drawn page-side goes into the generator. A second participant sees it as my camera; it survives a camera toggle and 60 s with the tab hidden; `stop()` turns the camera light off.
+  2. The pattern is drawn in the extension worker. This retires the iframe CSP and frame-crossing risks.
+  3. A wasm probe in MAIN, and one HandLandmarker created in the worker.
+- M1 (2-3 days): three models, core wiring, glow, plate reveal, fps counter, fixture recorder. Retires model loading and the frame budget.
+- M2 (2-3 days): 2000 instanced crows, reappear.
+- M3 (1-2 days): polish (motion blur, sound?).
+
+Total: about 7-11 dev-days.
+
+## Open questions
+None. Remaining unknowns (Meet behaviour, frame crossing, fps) are retired by M0 and M1.
+
+Still to check at implementation time: the MediaPipe model licences (the library is Apache-2.0; each model card states its own terms).
