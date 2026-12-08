@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import { crowSoundPlan, SOUND_WINDOW_S } from "../src/core/crowSound";
+
+const at = (v: number) => () => v;
+
+describe("crowSoundPlan", () => {
+  it("plays 4 caws and 14 flaps over 2.5 s for the vanish, 2 caws and 10 flaps over 2 s for the reappear", () => {
+    const count = (cue: "vanish" | "reappear", kind: string) => crowSoundPlan(cue, Math.random).filter((e) => e.kind === kind).length;
+    expect([count("vanish", "caw"), count("vanish", "flap")]).toEqual([4, 14]);
+    expect([count("reappear", "caw"), count("reappear", "flap")]).toEqual([2, 10]);
+    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2 });
+  });
+
+  it("gives caws 0.25 to 0.4 s, 600 to 900 Hz and gain 0.3 to 0.45", () => {
+    const [low] = crowSoundPlan("vanish", at(0)).filter((e) => e.kind === "caw");
+    expect([low.duration, low.pitch, low.gain]).toEqual([0.25, 600, 0.3]);
+    const [high] = crowSoundPlan("vanish", at(0.999999)).filter((e) => e.kind === "caw");
+    expect(high.duration).toBeCloseTo(0.4, 4);
+    expect(high.pitch).toBeCloseTo(900, 2);
+    expect(high.gain).toBeCloseTo(0.45, 4);
+  });
+
+  it("gives flaps 0.12 s and gain 0.15 to 0.25", () => {
+    const [low] = crowSoundPlan("vanish", at(0)).filter((e) => e.kind === "flap");
+    expect([low.duration, low.gain]).toEqual([0.12, 0.15]);
+    const [high] = crowSoundPlan("vanish", at(0.999999)).filter((e) => e.kind === "flap");
+    expect(high.gain).toBeCloseTo(0.25, 4);
+  });
+
+  it("ends every sound inside its window and starts none before 0", () => {
+    for (const cue of ["vanish", "reappear"] as const) {
+      for (const r of [0, 0.5, 0.999999]) {
+        for (const e of crowSoundPlan(cue, at(r))) {
+          expect(e.at).toBeGreaterThanOrEqual(0);
+          expect(e.at + e.duration).toBeLessThanOrEqual(SOUND_WINDOW_S[cue]);
+        }
+      }
+    }
+  });
+
+  it("lists the events in time order", () => {
+    const plan = crowSoundPlan("vanish", Math.random);
+    expect(plan.map((e) => e.at)).toEqual([...plan.map((e) => e.at)].sort((a, b) => a - b));
+  });
+});

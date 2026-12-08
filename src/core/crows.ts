@@ -68,3 +68,24 @@ export function crowFrame(crow: Crow, s: number, reverse: boolean): CrowFrame | 
     frame: Math.floor((crow.phase + local * FLAPS) * FRAMES) % FRAMES,
   };
 }
+
+const SPAWN_WINDOW = 0.1;
+const TRAIL_STEP = 0.012;
+const TRAIL_ALPHA = [0.35, 0.15];
+
+// Crows spawned late would appear mid-flight all at once: only spawn at the start of a phase.
+export function canSpawnCrows(s: number, reverse: boolean): boolean {
+  return reverse ? s >= 1 - SPAWN_WINDOW : s <= SPAWN_WINDOW;
+}
+
+// Motion blur: fading copies where the crow was a moment ago, oldest first, then the crow.
+export function crowTrail(crow: Crow, s: number, reverse: boolean): CrowFrame[] {
+  const frames: CrowFrame[] = [];
+  for (let i = TRAIL_ALPHA.length; i >= 1; i--) {
+    const f = crowFrame(crow, reverse ? s + i * TRAIL_STEP : s - i * TRAIL_STEP, reverse);
+    if (f) frames.push({ ...f, alpha: f.alpha * TRAIL_ALPHA[i - 1] });
+  }
+  const f = crowFrame(crow, s, reverse);
+  if (f) frames.push(f);
+  return f ? frames : [];
+}

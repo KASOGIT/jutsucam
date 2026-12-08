@@ -1,3 +1,4 @@
+import type { SoundCue } from "../core/crowSound";
 import type { PlateReply } from "../core/capturePanel";
 export const ENGINE_IFRAME_ID = "vanishcam-engine";
 export const CONNECT = "vanishcam-connect";
@@ -17,6 +18,8 @@ export type EngineMessage =
   | { type: "probe"; frame?: VideoFrame; ok?: boolean }
   | { type: "mode"; mode: TransportMode }
   | { type: "log"; message: string }
+  | { type: "cue"; cue: SoundCue }
+  | { type: "sound"; cue: SoundCue; bytes: ArrayBuffer }
   | { type: "error"; message: string };
 
 export async function packFrame(
@@ -57,5 +60,7 @@ export type SignerReply =
 export const PLATE_STATUS = "vanishcam-plate-status";
 export const PLATE_CAPTURE = "vanishcam-plate-capture";
 export type PlateCommand = typeof PLATE_STATUS | typeof PLATE_CAPTURE;
+// engine -> worker: the stored settings, sent at load and on every change.
+export const SETTINGS = "vanishcam-settings";
 export type PlateRequest = { type: PlateCommand; id: number };
 export type PlateWorkerReply = { type: "plate"; id: number; reply: PlateReply | null };

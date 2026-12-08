@@ -1,4 +1,5 @@
 import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "../core/capturePanel";
+import { readSettings, SETTINGS_KEY } from "../core/settings";
 import { PLATE_CAPTURE, PLATE_STATUS, type PlateCommand } from "../engine/protocol";
 
 const REPLY_TIMEOUT_MS = 2000;
@@ -8,6 +9,7 @@ const empty = $("empty");
 const countdown = $("countdown");
 const message = $("message");
 const button = $<HTMLButtonElement>("capture");
+const debug = $<HTMLInputElement>("debug");
 
 let state = initialPanel;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -47,3 +49,14 @@ function render() {
 button.addEventListener("click", () => dispatch({ type: "start" }));
 render();
 ask(PLATE_STATUS).then((reply) => dispatch({ type: "status", reply }));
+
+// The checkbox stays disabled until the stored value is shown, so a click cannot be overwritten by the read.
+debug.disabled = true;
+chrome.storage.local
+  .get(SETTINGS_KEY)
+  .then((stored) => (debug.checked = readSettings(stored[SETTINGS_KEY]).debugOverlay))
+  .catch(() => (debug.checked = false))
+  .finally(() => (debug.disabled = false));
+debug.addEventListener("change", () => {
+  chrome.storage.local.set({ [SETTINGS_KEY]: { debugOverlay: debug.checked } }).catch(() => (debug.checked = !debug.checked));
+});

@@ -13,6 +13,7 @@ Personal Chrome extension (MV3, loaded unpacked) that swaps the Google Meet came
 - `src/page/`: content scripts on meet.google.com. `hook.main.ts` runs in the MAIN world (swaps the camera); `bridge.isolated.ts` injects the hidden engine iframe.
 - `src/engine/`: extension-origin iframe and its worker (MediaPipe, drawing). The page and the worker talk over a MessageChannel; frames travel as VideoFrames or pixel buffers (probed at connect).
 - Browser glue is checked by hand in a real call; console lines start with `[vanishcam]`.
+- `sounds/` is gitignored and optional: `vanish.mp3` and `reappear.mp3` there replace the generated crow sound for that cue (the user supplies them; never commit or download copyrighted audio).
 - `models/` and `fonts/` are gitignored: add a model or font by appending its URL and sha256 (and `dir` for a font) to `scripts/fetch-models.mjs`.
 - UI (`src/popup/`, `src/styles/`) follows the design lock in `.claude/rules/design.md`.
 
