@@ -1,6 +1,7 @@
 import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
+import { CROW_COUNT, crowFrame, sampleMaskPoints, spawnCrows, type Crow } from "../core/crows";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { maskToAlpha } from "../core/mask";
 import { plateFits, revealPlan } from "../core/reveal";
@@ -41,9 +42,9 @@ let faceMs: number[] = [];
 let fps = createFpsCounter();
 let crowRenderer: ReturnType<typeof createCrowRenderer> | undefined;
 let crowMs: number[] = [];
-// Spike: 2000 placeholder crows on a moving grid, to measure the WebGL2 draw plus the composite.
-const SPIKE_CROWS = 2000;
-const spikeData = new Float32Array(SPIKE_CROWS * CROW_FLOATS);
+// Spawned from the first person mask of VANISH or REAPPEAR, dropped when the phase ends.
+let crows: Crow[] | null = null;
+const crowData = new Float32Array(CROW_COUNT * CROW_FLOATS);
 let shownFps = 0;
 // Landmarks are normalized, so a 640 px copy keeps the irises at about 10 px across, enough for the iris model.
 const FACE_WIDTH = 640;
@@ -84,6 +85,7 @@ function resetSession() {
   segMs = [];
   faceMs = [];
   crowMs = [];
+  crows = null;
   lastReportMs = 0;
 }
 
@@ -164,7 +166,8 @@ function faceLandmarks(frame: VideoFrame, t: number): NormalizedLandmark[] | nul
   }
 }
 
-function crowSpike(t: number) {
+function drawCrows(s: number, reverse: boolean) {
+  if (!crows?.length) return;
   if (crowRenderer === undefined) {
     try {
       crowRenderer = createCrowRenderer(() => {
@@ -179,22 +182,25 @@ function crowSpike(t: number) {
   }
   if (!crowRenderer) return;
   const start = performance.now();
-  const { width, height } = canvas;
-  const cols = 50;
-  for (let i = 0; i < SPIKE_CROWS; i++) {
-    const o = i * CROW_FLOATS;
-    spikeData[o] = ((i % cols) / cols) * width + ((t / 10) % (width / cols));
-    spikeData[o + 1] = (Math.floor(i / cols) / (SPIKE_CROWS / cols)) * height;
-    spikeData[o + 2] = 30;
-    spikeData[o + 3] = -0.4;
-    spikeData[o + 4] = 1;
-    spikeData[o + 5] = Math.floor(t / 80 + i) % 4;
+  let count = 0;
+  for (const crow of crows) {
+    const f = crowFrame(crow, s, reverse);
+    if (!f) continue;
+    const o = count++ * CROW_FLOATS;
+    crowData[o] = f.x;
+    crowData[o + 1] = f.y;
+    crowData[o + 2] = f.size;
+    crowData[o + 3] = f.heading;
+    crowData[o + 4] = f.alpha;
+    crowData[o + 5] = f.frame;
   }
-  try {
-    ctx.drawImage(crowRenderer.render(spikeData, SPIKE_CROWS, width, height), 0, 0);
-  } catch (err) {
-    log(`crow render failed, crows off: ${err}`);
-    crowRenderer = null;
+  if (count) {
+    try {
+      ctx.drawImage(crowRenderer.render(crowData, count, canvas.width, canvas.height), 0, 0);
+    } catch (err) {
+      log(`crow render failed, crows off: ${err}`);
+      crowRenderer = null;
+    }
   }
   crowMs.push(performance.now() - start);
 }
@@ -230,7 +236,13 @@ function segment(frame: VideoFrame, t: number): boolean {
       maskCanvas.width = mask.width;
       maskCanvas.height = mask.height;
     }
-    maskPixels = maskToAlpha(mask.getAsFloat32Array(), maskPixels);
+    const confidence = mask.getAsFloat32Array();
+    // The mask is only valid inside this callback: crows sample it here.
+    if (!crows) {
+      const points = sampleMaskPoints(confidence, mask.width, mask.height, CROW_COUNT, Math.random);
+      if (points.length) crows = spawnCrows(points, canvas.width, canvas.height, Math.random);
+    }
+    maskPixels = maskToAlpha(confidence, maskPixels);
     maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
     masked = true;
   });
@@ -367,7 +379,8 @@ function draw(frame: VideoFrame, t: number) {
   const effect = effects.update(state, t);
   reveal(frame, t, effect);
   if (effect.face) eyeGlow(frame, t, effect.glow);
-  if (effect.segmenter) crowSpike(t);
+  if (effect.segmenter) drawCrows(effect.vanish, state === "REAPPEAR");
+  else crows = null;
   shownFps = fps.tick(t);
 
   ctx.font = "bold 48px sans-serif";
