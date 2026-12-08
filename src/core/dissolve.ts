@@ -131,3 +131,14 @@ export function timeAt(times: Float32Array, width: number, height: number, point
   const row = Math.min(height - 1, Math.floor(point.y * height));
   return times[row * width + col];
 }
+
+export type DissolveLock = { scale: number; reach: number | null };
+
+export function createDissolveLock() {
+  return {
+    update(_depthMax: number, _hasEyes: boolean, _reachOf: () => number): DissolveLock {
+      return { scale: 0, reach: null };
+    },
+    reset() {},
+  };
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../src/core/dissolve";
+import { createDissolveLock, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../src/core/dissolve";
 
 // 5x5 mask, a 3x3 person block in the middle.
 const block = () => {
@@ -217,9 +217,55 @@ describe("timeAt", () => {
   });
 });
 
+describe("createDissolveLock", () => {
+  const reachOf = (v: number) => () => v;
+
+  it("freezes the scale and the eye reach from the first frame that found the person", () => {
+    const lock = createDissolveLock();
+    expect(lock.update(30, true, reachOf(80))).toEqual({ scale: 30, reach: 80 });
+    expect(lock.update(45, true, reachOf(120))).toEqual({ scale: 30, reach: 80 });
+  });
+
+  it("freezes nothing from a frame that missed the person, and follows that frame", () => {
+    const lock = createDissolveLock();
+    expect(lock.update(1, true, reachOf(5))).toEqual({ scale: 1, reach: 5 });
+    expect(lock.update(1, false, reachOf(5))).toEqual({ scale: 1, reach: null });
+    expect(lock.update(30, true, reachOf(80))).toEqual({ scale: 30, reach: 80 });
+  });
+
+  it("stays outline inward for the whole phase when the eyes were missing as it locked", () => {
+    const lock = createDissolveLock();
+    expect(lock.update(30, false, reachOf(80))).toEqual({ scale: 30, reach: null });
+    expect(lock.update(30, true, reachOf(80))).toEqual({ scale: 30, reach: null });
+  });
+
+  it("keeps the eye order for the whole phase once locked with eyes, even if the face is lost", () => {
+    const lock = createDissolveLock();
+    lock.update(30, true, reachOf(80));
+    expect(lock.update(30, false, reachOf(0))).toEqual({ scale: 30, reach: 80 });
+  });
+
+  it("computes the reach only while not locked", () => {
+    const lock = createDissolveLock();
+    let calls = 0;
+    const counting = () => (calls++, 80);
+    lock.update(30, true, counting);
+    lock.update(30, true, counting);
+    lock.update(30, true, counting);
+    expect(calls).toBe(1);
+  });
+
+  it("starts over after reset", () => {
+    const lock = createDissolveLock();
+    lock.update(30, false, reachOf(80));
+    lock.reset();
+    expect(lock.update(50, true, reachOf(90))).toEqual({ scale: 50, reach: 90 });
+  });
+});
+
 describe("eyeReach", () => {
   it("is the largest distance from the nearest eye over person pixels", () => {
-    // Row of 6: person on 1..4, eyes at 1 and 4; pixel 0 and 5 are background.
+    // Row of 6: person on 1..4, pixel 0 and 5 are background.
     const depth = new Float32Array([0, 1, 2, 2, 1, 0]);
     expect(eyeReach(depth, 6, [{ x: 2, y: 0 }])).toBe(2);
     expect(eyeReach(depth, 6, [{ x: 1, y: 0 }, { x: 4, y: 0 }])).toBe(1);
@@ -231,7 +277,7 @@ describe("eyeReach", () => {
   });
 
   it("is at least 1, and 1 with no eyes or no person", () => {
-    expect(eyeReach(new Float32Array([1, 1]), 2, [{ x: 0, y: 0 }])).toBe(1);
+    expect(eyeReach(new Float32Array([1]), 1, [{ x: 0.5, y: 0 }])).toBe(1);
     expect(eyeReach(new Float32Array([1, 1, 1]), 3, [])).toBe(1);
     expect(eyeReach(new Float32Array([0, 0, 0]), 3, [{ x: 0, y: 0 }])).toBe(1);
   });
