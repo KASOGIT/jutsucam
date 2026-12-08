@@ -63,8 +63,12 @@ export function noiseField(width: number, height: number, rand: () => number): F
   return out;
 }
 
-// The eye centres in mask px, and the mask width to place each pixel.
-export type EyeFocus = { width: number; points: { x: number; y: number }[] };
+// The eye centres in mask px, the mask width to place each pixel, and the frozen eyeReach.
+export type EyeFocus = { width: number; points: { x: number; y: number }[]; reach: number };
+
+export function eyeReach(_depth: Float32Array, _width: number, _points: { x: number; y: number }[]): number {
+  return 0;
+}
 
 export function dissolveTimes(
   depth: Float32Array,

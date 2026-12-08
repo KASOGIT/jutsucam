@@ -176,7 +176,8 @@ Slice 1, ragged front (`src/core/dissolve.ts`):
 - `dissolveTimes(depth, scale, noise, out?)`: the time in [0, 1] each pixel leaves; deeper pixels later; depth >= scale gives the latest band; noise moves a pixel by at most 0.25.
 - `dissolveAlpha(mask, times, s, out?)`: black RGBA pixels like `maskToAlpha`, alpha = round(confidence x f x 255), f the soft front at s: 0 everywhere at s = 0, full (round(confidence x 255)) at s >= 0.6, never decreasing as s grows, an edge pixel full before the centre.
 - Worker: the plate is laid with that alpha instead of a uniform `globalAlpha = vanish`; depth recomputed every frame so the remaining body follows a moving person.
-Slice 2: eyes last (time biased by distance to the eyes), `eyeGlow` drawn before the reveal so the plate covers the Sharingan.
+Slice 2: eyes last, `eyeGlow` drawn before the reveal so the plate covers the Sharingan.
+- Changed 2026-12-08 (developer, after seeing a bias around the eyes): the eyes must go strictly last: the whole body, then the head, then around the eyes, then the eyes. With eyes found, the time comes from the distance to the nearest eye, not the depth: `eyeReach(depth, width, points)` = the largest distance from the nearest eye over person pixels (depth > 0), at least 1, frozen per phase like the scale; base = 1 - min(1, distance / reach); the noise weight shrinks to 0 at the eyes (weight 0.25 x (1 - base)), so an eye pixel's time is exactly 1. Without eyes it stays outline inward.
 Slice 3: crow delays from the dissolve time of their start point, SPAN 0.4.
 Slice 4: feathers (`src/core/feathers.ts`, same renderer and atlas), `sinceVanishMs` in `Effect`.
 

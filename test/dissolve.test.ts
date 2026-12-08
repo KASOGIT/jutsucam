@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dissolveAlpha, dissolveTimes, distanceInside, maxDepth, noiseField } from "../src/core/dissolve";
+import { dissolveAlpha, dissolveTimes, distanceInside, eyeReach, maxDepth, noiseField } from "../src/core/dissolve";
 
 // 5x5 mask, a 3x3 person block in the middle.
 const block = () => {
@@ -130,47 +130,80 @@ describe("dissolveTimes", () => {
 
 describe("dissolveTimes with the eyes", () => {
   const flat = (v: number, n: number) => new Float32Array(n).fill(v);
-  const ramp = (n: number) => Float32Array.from({ length: n }, (_, i) => i + 1);
+  const eyeAt0 = (width: number, reach: number) => ({ width, points: [{ x: 0, y: 0 }], reach });
 
-  it("makes the pixel on an eye leave after every other pixel, the deepest torso included", () => {
-    const t = dissolveTimes(ramp(20), 8, flat(0.5, 20), { width: 20, points: [{ x: 0, y: 0 }] });
-    for (let i = 1; i < 20; i++) expect(t[0]).toBeGreaterThan(t[i]);
+  it("gives the pixel on an eye the latest time, 1, whatever its noise", () => {
+    for (const n of [0, 0.5, 0.99]) expect(dissolveTimes(flat(3, 10), 8, flat(n, 10), eyeAt0(10, 9))[0]).toBe(1);
   });
 
-  it("delays a pixel more the closer it is to an eye", () => {
-    const t = dissolveTimes(flat(1, 30), 10, flat(0.5, 30), { width: 30, points: [{ x: 0, y: 0 }] });
-    for (let i = 1; i < 10; i++) expect(t[i]).toBeLessThan(t[i - 1]);
+  it("makes pixels leave earlier the farther they are from the eyes, at equal noise", () => {
+    const t = dissolveTimes(flat(1, 30), 10, flat(0.5, 30), eyeAt0(30, 29));
+    for (let i = 1; i < 30; i++) expect(t[i]).toBeLessThan(t[i - 1]);
   });
 
-  it("leaves pixels far from the eyes as if there were no eyes", () => {
-    const depth = ramp(40);
-    const noise = flat(0.3, 40);
-    const withEyes = dissolveTimes(depth, 10, noise, { width: 40, points: [{ x: 0, y: 0 }] });
-    const without = dissolveTimes(depth, 10, noise);
-    expect(withEyes[39]).toBe(without[39]);
-    expect(withEyes[0]).toBeGreaterThan(without[0]);
+  it("ignores depth once the eyes are known: the body goes before the head even at its core", () => {
+    const depth = new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 9, 9]);
+    const t = dissolveTimes(depth, 9, flat(0.5, 10), eyeAt0(10, 9));
+    expect(t[8]).toBeLessThan(t[7]);
+    expect(t[9]).toBeLessThan(t[8]);
+  });
+
+  it("puts a pixel at or past the reach in the earliest band", () => {
+    const t = dissolveTimes(flat(1, 12), 4, flat(0.5, 12), eyeAt0(12, 6));
+    expect(t[6]).toBe(t[11]);
+    expect(t[6]).toBeLessThan(0.25);
+  });
+
+  it("lets noise move a pixel by at most 0.25, and not at all on an eye", () => {
+    const at = (n: number) => dissolveTimes(flat(1, 20), 4, flat(n, 20), eyeAt0(20, 10));
+    const lo = at(0);
+    const hi = at(0.999);
+    expect(hi[0] - lo[0]).toBe(0);
+    expect(hi[5] - lo[5]).toBeGreaterThan(0);
+    for (let i = 0; i < 20; i++) expect(hi[i] - lo[i]).toBeLessThanOrEqual(0.25);
   });
 
   it("counts the nearest of several eyes", () => {
-    const t = dissolveTimes(flat(1, 40), 4, flat(0.5, 40), { width: 40, points: [{ x: 0, y: 0 }, { x: 39, y: 0 }] });
-    expect(t[39]).toBe(t[0]);
-    expect(t[39]).toBeGreaterThan(t[20]);
+    const t = dissolveTimes(flat(1, 40), 4, flat(0.5, 40), { width: 40, points: [{ x: 0, y: 0 }, { x: 39, y: 0 }], reach: 20 });
+    expect(t[39]).toBe(1);
+    expect(t[38]).toBe(t[1]);
+    expect(t[20]).toBeLessThan(t[10]);
   });
 
   it("measures the distance in 2-D from the mask width", () => {
     // 4x4 mask, eye at (0, 0): (0, 1) is 1 px away, (3, 0) is 3 px away.
-    const t = dissolveTimes(flat(1, 16), 4, flat(0.5, 16), { width: 4, points: [{ x: 0, y: 0 }] });
+    const t = dissolveTimes(flat(1, 16), 4, flat(0.5, 16), eyeAt0(4, 5));
     expect(t[4]).toBe(t[1]);
     expect(t[4]).toBeGreaterThan(t[3]);
   });
 
   it("stays in [0, 1]", () => {
-    const t = dissolveTimes(new Float32Array([0, 50, Infinity]), 10, new Float32Array([0.99, 0.99, 0.99]), { width: 3, points: [{ x: 1, y: 0 }] });
+    const t = dissolveTimes(new Float32Array([0, 50, Infinity]), 10, new Float32Array([0.99, 0.99, 0.99]), { width: 3, points: [{ x: 1, y: 0 }], reach: 1 });
     expect(t.length).toBe(3);
     for (const v of t) {
       expect(v).toBeGreaterThanOrEqual(0);
       expect(v).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+describe("eyeReach", () => {
+  it("is the largest distance from the nearest eye over person pixels", () => {
+    // Row of 6: person on 1..4, eyes at 1 and 4; pixel 0 and 5 are background.
+    const depth = new Float32Array([0, 1, 2, 2, 1, 0]);
+    expect(eyeReach(depth, 6, [{ x: 2, y: 0 }])).toBe(2);
+    expect(eyeReach(depth, 6, [{ x: 1, y: 0 }, { x: 4, y: 0 }])).toBe(1);
+  });
+
+  it("measures in 2-D", () => {
+    const depth = new Float32Array([1, 1, 1, 1]);
+    expect(eyeReach(depth, 2, [{ x: 0, y: 0 }])).toBeCloseTo(Math.SQRT2);
+  });
+
+  it("is at least 1, and 1 with no eyes or no person", () => {
+    expect(eyeReach(new Float32Array([1, 1]), 2, [{ x: 0, y: 0 }])).toBe(1);
+    expect(eyeReach(new Float32Array([1, 1, 1]), 3, [])).toBe(1);
+    expect(eyeReach(new Float32Array([0, 0, 0]), 3, [{ x: 0, y: 0 }])).toBe(1);
   });
 });
 

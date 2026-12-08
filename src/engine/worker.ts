@@ -309,7 +309,7 @@ function drawSharingan(eye: SharinganEye, angle: number) {
   ctx.restore();
 }
 
-const focus = (width: number, height: number) => ({ width, points: eyeFocus.map((p) => ({ x: p.x * width, y: p.y * height })) });
+const focus = (width: number, height: number) => ({ width, points: eyeFocus.map((p) => ({ x: p.x * width, y: p.y * height })), reach: 1 });
 
 // Fills maskCanvas with the part of the person the front has passed at s; false if the segmenter gave none.
 function segment(frame: VideoFrame, t: number, s: number): boolean {
