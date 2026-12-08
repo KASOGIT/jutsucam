@@ -1,6 +1,7 @@
 import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
+import { applyGain, backgroundGain, createGainTracker, smoothMask, type Gain } from "../core/plateMatch";
 import { lightningBolts, lightningFrame, lightningOrigins, type Bolt } from "../core/lightning";
 import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow, type CrowFrame } from "../core/crows";
 import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
@@ -80,7 +81,20 @@ let maskPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
 // mask would cost a GPU readback and a loop over every pixel each frame.
 const SEG_WIDTH = 256;
 const segInput = new OffscreenCanvas(SEG_WIDTH, 144);
-const segInputCtx = segInput.getContext("2d")!;
+// Read back at mask size to match the plate to the live camera.
+const segInputCtx = segInput.getContext("2d", { willReadFrequently: true })!;
+const MASK_KEEP = 0.5;
+let smoothBuf: Float32Array | undefined;
+// The plate eased toward the live camera's color: rebuilt on a real change, at most every 250 ms.
+const gainTracker = createGainTracker();
+const GAIN_STEP = 0.02;
+const GAIN_REBUILD_MS = 250;
+let plateBase: Uint8ClampedArray | null = null;
+let plateSmall: Uint8ClampedArray | null = null;
+let matched: OffscreenCanvas | null = null;
+let matchedBuf: Uint8ClampedArray<ArrayBuffer> | undefined;
+let matchedGain: Gain = [1, 1, 1];
+let matchedAtMs = -Infinity;
 const maskCanvas = new OffscreenCanvas(1, 1);
 const maskCtx = maskCanvas.getContext("2d")!;
 const revealCanvas = new OffscreenCanvas(1, 1);
@@ -119,6 +133,8 @@ function resetSession() {
   feathers = null;
   tomoeSpin = createTomoeSpin();
   dissolveLock.reset();
+  smoothBuf = undefined;
+  if (plateCanvas) resetPlateMatch();
   dissolveNoise = null;
   eyeFocus = [];
   lastState = "IDLE";
@@ -134,9 +150,47 @@ const fail = (err: unknown) => send({ type: "error", message: String(err) });
 function setPlate(next: Plate | null) {
   plate = next;
   plateCanvas = null;
+  plateBase = null;
+  resetPlateMatch();
   if (!next) return;
+  plateBase = new Uint8ClampedArray(next.data);
   plateCanvas = new OffscreenCanvas(next.width, next.height);
   plateCanvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(next.data), next.width, next.height), 0, 0);
+}
+
+function resetPlateMatch() {
+  gainTracker.reset();
+  plateSmall = null;
+  matched = null;
+  matchedGain = [1, 1, 1];
+  matchedAtMs = -Infinity;
+}
+
+// The plate at mask size, uncorrected, to compare with the live frame.
+function plateAt(width: number, height: number): Uint8ClampedArray {
+  if (plateSmall?.length !== width * height * 4) {
+    const small = new OffscreenCanvas(width, height);
+    const g = small.getContext("2d", { willReadFrequently: true })!;
+    g.drawImage(plateCanvas!, 0, 0, width, height);
+    plateSmall = g.getImageData(0, 0, width, height).data;
+  }
+  return plateSmall;
+}
+
+function matchedPlate(): OffscreenCanvas {
+  const gain = gainTracker.update(null);
+  const now = performance.now();
+  if (plateBase && gain.some((g, c) => Math.abs(g - matchedGain[c]) > GAIN_STEP) && now - matchedAtMs >= GAIN_REBUILD_MS) {
+    if (!matched || matched.width !== plate!.width || matched.height !== plate!.height) {
+      matched = new OffscreenCanvas(plate!.width, plate!.height);
+      matchedBuf = undefined;
+    }
+    matchedBuf = applyGain(plateBase, gain, matchedBuf ?? new Uint8ClampedArray(plateBase.length)) as Uint8ClampedArray<ArrayBuffer>;
+    matched.getContext("2d")!.putImageData(new ImageData(matchedBuf, plate!.width, plate!.height), 0, 0);
+    matchedGain = gain;
+    matchedAtMs = now;
+  }
+  return matched ?? plateCanvas!;
 }
 
 // Closing a task whose GPU context is lost can throw too: that must not stop the feed.
@@ -457,7 +511,13 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
       maskCanvas.width = mask.width;
       maskCanvas.height = mask.height;
     }
-    const confidence = mask.getAsFloat32Array();
+    // Half the last mask in each new one steadies the edge.
+    const confidence = smoothMask(smoothBuf, mask.getAsFloat32Array(), MASK_KEEP);
+    smoothBuf = confidence;
+    if (segInput.width === mask.width && segInput.height === mask.height) {
+      const live = segInputCtx.getImageData(0, 0, mask.width, mask.height).data;
+      gainTracker.update(backgroundGain(live, plateAt(mask.width, mask.height), confidence));
+    }
     depthBuf = distanceInside(confidence, mask.width, mask.height, depthBuf);
     if (dissolveNoise?.length !== confidence.length) {
       dissolveNoise = noiseField(mask.width, mask.height, Math.random);
@@ -494,7 +554,7 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
   if (plan === "frame") return;
   const { width, height } = canvas;
   if (plan === "plate") {
-    ctx.drawImage(plateCanvas!, 0, 0, width, height);
+    ctx.drawImage(matchedPlate(), 0, 0, width, height);
     return;
   }
   const start = performance.now();
@@ -516,7 +576,7 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
   revealCtx.globalCompositeOperation = "copy";
   revealCtx.drawImage(maskCanvas, 0, 0, width, height);
   revealCtx.globalCompositeOperation = "source-in";
-  revealCtx.drawImage(plateCanvas!, 0, 0, width, height);
+  revealCtx.drawImage(matchedPlate(), 0, 0, width, height);
   ctx.drawImage(revealCanvas, 0, 0);
 }
 
@@ -619,6 +679,7 @@ function draw(frame: VideoFrame, t: number) {
   const effect = effects.update(state, t);
   if (state !== lastState) {
     dissolveLock.reset();
+    smoothBuf = undefined;
     dissolveNoise = null;
     if (state === "IDLE" || state === "CHARGING") eyeFocus = [];
     if (state === "VANISH" || state === "REAPPEAR") send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
