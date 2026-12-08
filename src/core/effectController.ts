@@ -16,9 +16,10 @@ export function createEffectController() {
       }
       const elapsed = tMs - enteredMs;
       return {
-        face: state === "CHARGING",
+        face: state === "CHARGING" || state === "VANISH",
         segmenter: state === "VANISH" || state === "REAPPEAR",
-        glow: state === "CHARGING" ? ramp(elapsed, CHARGE_MS) : 0,
+        // The eyes keep glowing as the crows burst out, and fade with the body.
+        glow: state === "CHARGING" ? ramp(elapsed, CHARGE_MS) : state === "VANISH" ? 1 - ramp(elapsed, VANISH_MS) : 0,
         vanish:
           state === "VANISH" ? ramp(elapsed, VANISH_MS)
           : state === "VANISHED" ? 1

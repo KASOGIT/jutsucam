@@ -1,6 +1,7 @@
 import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
+import { CROW_COUNT, crowFrame, sampleMaskPoints, spawnCrows, type Crow } from "../core/crows";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { maskToAlpha } from "../core/mask";
 import { plateFits, revealPlan } from "../core/reveal";
@@ -10,6 +11,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine } from "../core/vanishStateMachine";
 import { CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply } from "./protocol";
 import { idbPlateBackend } from "./idbPlateBackend";
+import { CROW_FLOATS, createCrowRenderer } from "./crowRenderer";
 
 const canvas = new OffscreenCanvas(1, 1);
 // Buffer transport reads the pixels back every frame.
@@ -38,6 +40,11 @@ let segMs: number[] = [];
 let faceLandmarker: FaceLandmarker | null = null;
 let faceMs: number[] = [];
 let fps = createFpsCounter();
+let crowRenderer: ReturnType<typeof createCrowRenderer> | undefined;
+let crowMs: number[] = [];
+// Spawned from the first person mask of VANISH or REAPPEAR, dropped when the phase ends.
+let crows: Crow[] | null = null;
+const crowData = new Float32Array(CROW_COUNT * CROW_FLOATS);
 let shownFps = 0;
 // Landmarks are normalized, so a 640 px copy keeps the irises at about 10 px across, enough for the iris model.
 const FACE_WIDTH = 640;
@@ -77,6 +84,10 @@ function resetSession() {
   signMs = [];
   segMs = [];
   faceMs = [];
+  crowMs = [];
+  crows = null;
+  // A renderer lost to a GPU reset gets another try with the next camera session.
+  if (crowRenderer === null) crowRenderer = undefined;
   lastReportMs = 0;
 }
 
@@ -157,6 +168,49 @@ function faceLandmarks(frame: VideoFrame, t: number): NormalizedLandmark[] | nul
   }
 }
 
+// Built during CHARGING so the shader compile and the atlas do not stall the first crow frame.
+function ensureCrowRenderer() {
+  if (crowRenderer !== undefined) return;
+  try {
+    crowRenderer = createCrowRenderer(() => {
+      log("crow renderer: WebGL context lost, crows off");
+      crowRenderer = null;
+    });
+    log(crowRenderer ? "crow renderer ready" : "crow renderer: no WebGL2, crows off");
+  } catch (err) {
+    log(`crow renderer failed: ${err}`);
+    crowRenderer = null;
+  }
+}
+
+function drawCrows(s: number, reverse: boolean) {
+  if (!crows?.length) return;
+  ensureCrowRenderer();
+  if (!crowRenderer) return;
+  const start = performance.now();
+  let count = 0;
+  for (const crow of crows) {
+    const f = crowFrame(crow, s, reverse);
+    if (!f) continue;
+    const o = count++ * CROW_FLOATS;
+    crowData[o] = f.x;
+    crowData[o + 1] = f.y;
+    crowData[o + 2] = f.size;
+    crowData[o + 3] = f.heading;
+    crowData[o + 4] = f.alpha;
+    crowData[o + 5] = f.frame;
+  }
+  if (count) {
+    try {
+      ctx.drawImage(crowRenderer.render(crowData, count, canvas.width, canvas.height), 0, 0);
+    } catch (err) {
+      log(`crow render failed, crows off: ${err}`);
+      crowRenderer = null;
+    }
+  }
+  crowMs.push(performance.now() - start);
+}
+
 // Red light on both irises, brighter as the charge builds.
 function eyeGlow(frame: VideoFrame, t: number, glow: number) {
   if (glow <= 0) return;
@@ -188,7 +242,13 @@ function segment(frame: VideoFrame, t: number): boolean {
       maskCanvas.width = mask.width;
       maskCanvas.height = mask.height;
     }
-    maskPixels = maskToAlpha(mask.getAsFloat32Array(), maskPixels);
+    const confidence = mask.getAsFloat32Array();
+    // The mask is only valid inside this callback: crows sample it here.
+    if (!crows) {
+      const points = sampleMaskPoints(confidence, mask.width, mask.height, CROW_COUNT, Math.random);
+      if (points.length) crows = spawnCrows(points, canvas.width, canvas.height, Math.random);
+    }
+    maskPixels = maskToAlpha(confidence, maskPixels);
     maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
     masked = true;
   });
@@ -311,6 +371,8 @@ function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
     canvas.width = frame.displayWidth;
     canvas.height = frame.displayHeight;
+    // Crows live in pixels of the old size: respawn them from the next mask.
+    crows = null;
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -324,7 +386,12 @@ function draw(frame: VideoFrame, t: number) {
   const state = machine.update(sealed, t);
   const effect = effects.update(state, t);
   reveal(frame, t, effect);
-  if (effect.face) eyeGlow(frame, t, effect.glow);
+  if (effect.face) {
+    eyeGlow(frame, t, effect.glow);
+    ensureCrowRenderer();
+  }
+  if (effect.segmenter) drawCrows(effect.vanish, state === "REAPPEAR");
+  else crows = null;
   shownFps = fps.tick(t);
 
   ctx.font = "bold 48px sans-serif";
@@ -344,10 +411,11 @@ function draw(frame: VideoFrame, t: number) {
 
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, ${shownFps} fps`);
     signMs = [];
     segMs = [];
     faceMs = [];
+    crowMs = [];
     lastReportMs = t;
   }
 }

@@ -12,7 +12,7 @@ describe("effectController", () => {
     expect(run([["IDLE", 0]])).toEqual({ face: false, segmenter: false, glow: 0, vanish: 0 });
   });
 
-  it("runs the face model only in CHARGING and ramps the glow over 1000 ms", () => {
+  it("runs the face model in CHARGING and ramps the glow over 1000 ms", () => {
     expect(run([["IDLE", 0], ["CHARGING", 100]])).toEqual({ face: true, segmenter: false, glow: 0, vanish: 0 });
     expect(run([["IDLE", 0], ["CHARGING", 100], ["CHARGING", 600]]).glow).toBeCloseTo(0.5);
     expect(run([["CHARGING", 0], ["CHARGING", 1000]]).glow).toBe(1);
@@ -22,11 +22,13 @@ describe("effectController", () => {
     expect(run([["CHARGING", 0], ["CHARGING", 1400]]).glow).toBe(1);
   });
 
-  it("runs the segmenter in VANISH and ramps vanish over 2500 ms, glow off", () => {
+  it("runs the segmenter and the face model in VANISH, ramps vanish over 2500 ms, and fades the glow out with the body", () => {
     const steps: [VanishState, number][] = [["CHARGING", 0], ["VANISH", 1000]];
-    expect(run(steps)).toEqual({ face: false, segmenter: true, glow: 0, vanish: 0 });
-    expect(run([...steps, ["VANISH", 2250]]).vanish).toBeCloseTo(0.5);
-    expect(run([...steps, ["VANISH", 3500]]).vanish).toBe(1);
+    expect(run(steps)).toEqual({ face: true, segmenter: true, glow: 1, vanish: 0 });
+    const half = run([...steps, ["VANISH", 2250]]);
+    expect(half.vanish).toBeCloseTo(0.5);
+    expect(half.glow).toBeCloseTo(0.5);
+    expect(run([...steps, ["VANISH", 3500]])).toEqual({ face: true, segmenter: true, glow: 0, vanish: 1 });
   });
 
   it("shows the plate in VANISHED with no model running", () => {
