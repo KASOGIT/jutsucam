@@ -1,7 +1,9 @@
 // Instanced crow sprites on a WebGL2 OffscreenCanvas, composited by the caller onto the 2D canvas.
-// Per instance: x, y (px, y down), size (px), heading (rad, 0 = facing right), alpha, flap frame (0-3).
+// Per instance: x, y (px, y down), size (px), heading (rad, 0 = facing right), alpha, atlas cell
+// (0-3 crow flap frames, 4-5 feathers).
 export const CROW_FLOATS = 6;
-const FRAMES = 4;
+const CROW_FRAMES = 4;
+const FRAMES = CROW_FRAMES + 2;
 const CELL = 64;
 
 const VERTEX = `#version 300 es
@@ -13,8 +15,9 @@ out vec2 uv;
 out float alpha;
 void main() {
   float c = cos(posSizeHeading.w), s = sin(posSizeHeading.w);
-  // A crow heading left is mirrored, not turned upside down: its back stays up.
-  vec2 k = c < 0.0 ? vec2(corner.x, -corner.y) : corner;
+  // A crow heading left is mirrored, not turned upside down: its back stays up. A tumbling feather
+  // is not, or it would flip each half turn.
+  vec2 k = c < 0.0 && alphaFrame.y < ${CROW_FRAMES}.0 - 0.5 ? vec2(corner.x, -corner.y) : corner;
   vec2 p = posSizeHeading.xy + mat2(c, s, -s, c) * (k * posSizeHeading.z);
   gl_Position = vec4(p.x / viewport.x * 2.0 - 1.0, 1.0 - p.y / viewport.y * 2.0, 0.0, 1.0);
   uv = vec2((corner.x + 0.5 + floor(alphaFrame.y)) / ${FRAMES}.0, corner.y + 0.5);
@@ -71,6 +74,23 @@ function drawAtlas(): OffscreenCanvas {
       g.quadraticCurveTo(6, side * 10 * reach, 6, 0);
       g.fill();
     }
+    g.restore();
+  });
+  // Two black feathers lying along x: a straight one and a curled one, quill to the left.
+  [0, 0.25].forEach((curl, i) => {
+    g.save();
+    g.translate((CROW_FRAMES + i) * CELL + CELL / 2, CELL / 2);
+    g.beginPath();
+    g.moveTo(-26, 0);
+    g.quadraticCurveTo(-4, -11 - curl * 20, 26, -curl * 24);
+    g.quadraticCurveTo(-2, 9 - curl * 10, -26, 0);
+    g.fill();
+    g.strokeStyle = "#1a1a1a";
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(-30, 1);
+    g.quadraticCurveTo(0, -2 - curl * 12, 26, -curl * 24);
+    g.stroke();
     g.restore();
   });
   return atlas;

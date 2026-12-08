@@ -1,7 +1,8 @@
 import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
-import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow } from "../core/crows";
+import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow, type CrowFrame } from "../core/crows";
+import { FEATHER_COUNT, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
 import type { Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
@@ -11,7 +12,7 @@ import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
-import { createVanishStateMachine } from "../core/vanishStateMachine";
+import { createVanishStateMachine, VANISH_MS } from "../core/vanishStateMachine";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply } from "./protocol";
 import { idbPlateBackend } from "./idbPlateBackend";
 import { CROW_FLOATS, createCrowRenderer } from "./crowRenderer";
@@ -56,8 +57,10 @@ let timesBuf: Float32Array | undefined;
 // Last eye centres seen as fractions of the frame, from the face model: the eyes leave last. Kept from
 // VANISH through REAPPEAR in case the face is lost, cleared when a new seal starts.
 let eyeFocus: { x: number; y: number }[] = [];
-// Each crow draws up to 3 sprites: two trail copies and itself.
-const crowData = new Float32Array(CROW_COUNT * 3 * CROW_FLOATS);
+// Spawned with the crows of VANISH, falling on into VANISHED.
+let feathers: Feather[] | null = null;
+// Each crow draws up to 3 sprites (two trail copies and itself), each feather one.
+const crowData = new Float32Array((CROW_COUNT * 3 + FEATHER_COUNT) * CROW_FLOATS);
 // Off until the engine sends the stored settings: everyone in the call sees the overlay.
 let settings: Settings = { debugOverlay: false };
 let shownFps = 0;
@@ -104,6 +107,7 @@ function resetSession() {
   faceMs = [];
   crowMs = [];
   crows = null;
+  feathers = null;
   tomoeSpin = createTomoeSpin();
   dissolveLock.reset();
   dissolveNoise = null;
@@ -206,23 +210,29 @@ function ensureCrowRenderer() {
   }
 }
 
-function drawCrows(s: number, reverse: boolean) {
-  if (!crows?.length) return;
+// Feathers first, so the crows fly over them.
+function drawSprites(effect: Effect, reverse: boolean) {
+  if (!crows?.length && !feathers?.length) return;
   ensureCrowRenderer();
   if (!crowRenderer) return;
   const start = performance.now();
   let count = 0;
-  for (const crow of crows) {
-    for (const f of crowTrail(crow, s, reverse)) {
-      const o = count++ * CROW_FLOATS;
-      crowData[o] = f.x;
-      crowData[o + 1] = f.y;
-      crowData[o + 2] = f.size;
-      crowData[o + 3] = f.heading;
-      crowData[o + 4] = f.alpha;
-      crowData[o + 5] = f.frame;
+  const put = (f: CrowFrame) => {
+    const o = count++ * CROW_FLOATS;
+    crowData[o] = f.x;
+    crowData[o + 1] = f.y;
+    crowData[o + 2] = f.size;
+    crowData[o + 3] = f.heading;
+    crowData[o + 4] = f.alpha;
+    crowData[o + 5] = f.frame;
+  };
+  if (feathers && effect.sinceVanishMs !== null) {
+    for (const feather of feathers) {
+      const f = featherFrame(feather, effect.sinceVanishMs);
+      if (f) put(f);
     }
   }
+  for (const crow of crows ?? []) for (const f of crowTrail(crow, effect.vanish, reverse)) put(f);
   if (count) {
     try {
       ctx.drawImage(crowRenderer.render(crowData, count, canvas.width, canvas.height), 0, 0);
@@ -338,7 +348,14 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
     if (!crows && crowSpawnOpen) {
       const birth = sampleMaskPoints(confidence, mask.width, mask.height, CROW_COUNT, Math.random);
       const delays = birth.map((p) => frontPassS(timeAt(timesBuf!, mask.width, mask.height, p)));
-      if (birth.length) crows = spawnCrows(birth, canvas.width, canvas.height, Math.random, delays);
+      if (birth.length) {
+        crows = spawnCrows(birth, canvas.width, canvas.height, Math.random, delays);
+        // Feathers only as the body breaks apart, not as it comes back.
+        if (lastState === "VANISH") {
+          const births = delays.slice(0, FEATHER_COUNT).map((d) => d * VANISH_MS);
+          feathers = spawnFeathers(birth.slice(0, FEATHER_COUNT), births, canvas.width, canvas.height, Math.random);
+        }
+      }
     }
     maskPixels = dissolveAlpha(confidence, timesBuf, s, maskPixels);
     maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
@@ -461,8 +478,9 @@ function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
     canvas.width = frame.displayWidth;
     canvas.height = frame.displayHeight;
-    // Crows live in pixels of the old size: respawn them from the next mask.
+    // Crows and feathers live in pixels of the old size: respawn them from the next mask.
     crows = null;
+    feathers = null;
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -489,8 +507,9 @@ function draw(frame: VideoFrame, t: number) {
     ensureCrowRenderer();
   }
   reveal(frame, t, effect);
-  if (effect.segmenter) drawCrows(effect.vanish, state === "REAPPEAR");
-  else crows = null;
+  if (!effect.segmenter) crows = null;
+  if (effect.sinceVanishMs === null) feathers = null;
+  drawSprites(effect, state === "REAPPEAR");
   shownFps = fps.tick(t);
 
   if (settings.debugOverlay) {
