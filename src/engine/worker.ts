@@ -6,7 +6,7 @@ import type { Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, sharinganEyes, tomoePoints, TOMOE_RING, type SharinganEye } from "../core/sharingan";
-import { dissolveAlpha, dissolveTimes, distanceInside, maxDepth, noiseField } from "../core/dissolve";
+import { dissolveAlpha, dissolveTimes, distanceInside, eyeReach, maxDepth, noiseField } from "../core/dissolve";
 import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
@@ -55,6 +55,7 @@ let depthBuf: Float32Array | undefined;
 let timesBuf: Float32Array | undefined;
 // Eye centres of this phase as fractions of the frame, from the face model: the eyes leave last.
 let eyeFocus: { x: number; y: number }[] = [];
+let dissolveReach: number | null = null;
 // Each crow draws up to 3 sprites: two trail copies and itself.
 const crowData = new Float32Array(CROW_COUNT * 3 * CROW_FLOATS);
 // Off until the engine sends the stored settings: everyone in the call sees the overlay.
@@ -106,6 +107,7 @@ function resetSession() {
   tomoeSpin = createTomoeSpin();
   dissolveScale = null;
   dissolveNoise = null;
+  dissolveReach = null;
   eyeFocus = [];
   lastState = "IDLE";
   // A renderer lost to a GPU reset gets another try with the next camera session.
@@ -309,8 +311,6 @@ function drawSharingan(eye: SharinganEye, angle: number) {
   ctx.restore();
 }
 
-const focus = (width: number, height: number) => ({ width, points: eyeFocus.map((p) => ({ x: p.x * width, y: p.y * height })), reach: 1 });
-
 // Fills maskCanvas with the part of the person the front has passed at s; false if the segmenter gave none.
 function segment(frame: VideoFrame, t: number, s: number): boolean {
   const height = Math.round((SEG_WIDTH * frame.displayHeight) / frame.displayWidth);
@@ -334,11 +334,15 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
     if (dissolveNoise?.length !== confidence.length) {
       dissolveNoise = noiseField(mask.width, mask.height, Math.random);
       dissolveScale = null;
+      dissolveReach = null;
     }
     // A first mask that missed the person would freeze a scale of 1 and drop the whole body at once.
     const depth = maxDepth(depthBuf);
     if (depth > 1) dissolveScale ??= depth;
-    timesBuf = dissolveTimes(depthBuf, dissolveScale ?? depth, dissolveNoise, focus(mask.width, mask.height), timesBuf);
+    const points = eyeFocus.map((p) => ({ x: p.x * mask.width, y: p.y * mask.height }));
+    const reach = dissolveReach ?? eyeReach(depthBuf, mask.width, points);
+    if (points.length && depth > 1) dissolveReach = reach;
+    timesBuf = dissolveTimes(depthBuf, dissolveScale ?? depth, dissolveNoise, { width: mask.width, points, reach: dissolveReach ?? reach }, timesBuf);
     maskPixels = dissolveAlpha(confidence, timesBuf, s, maskPixels);
     maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
     masked = true;
@@ -477,6 +481,7 @@ function draw(frame: VideoFrame, t: number) {
   if (state !== lastState) {
     dissolveScale = null;
     dissolveNoise = null;
+    dissolveReach = null;
     eyeFocus = [];
     if (state === "VANISH" || state === "REAPPEAR") send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
   }

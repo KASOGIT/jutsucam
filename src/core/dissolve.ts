@@ -3,10 +3,6 @@
 
 const BACKGROUND = 0.5;
 const NOISE = 0.25;
-// The deepest torso pixel stops short of the latest time, which the eyes keep for themselves.
-const DEPTH_PEAK = 0.85;
-// How far the eyes hold the body back, in units of the dissolve scale.
-const EYE_REACH = 1.5;
 const NOISE_CELL = 8;
 // The front crosses the whole body by this point of the phase; crows born late still need flight time.
 const FRONT_END = 0.6;
@@ -66,8 +62,22 @@ export function noiseField(width: number, height: number, rand: () => number): F
 // The eye centres in mask px, the mask width to place each pixel, and the frozen eyeReach.
 export type EyeFocus = { width: number; points: { x: number; y: number }[]; reach: number };
 
-export function eyeReach(_depth: Float32Array, _width: number, _points: { x: number; y: number }[]): number {
-  return 0;
+type Point = { x: number; y: number };
+
+const nearestEye = (i: number, width: number, points: Point[]) => {
+  const x = i % width;
+  const y = Math.floor(i / width);
+  let nearest = Infinity;
+  for (const p of points) nearest = Math.min(nearest, Math.hypot(x - p.x, y - p.y));
+  return nearest;
+};
+
+// How far the body reaches from the eyes: the farthest person pixel leaves first.
+export function eyeReach(depth: Float32Array, width: number, points: Point[]): number {
+  let reach = 1;
+  if (!points.length) return reach;
+  for (let i = 0; i < depth.length; i++) if (depth[i] > 0) reach = Math.max(reach, nearestEye(i, width, points));
+  return reach;
 }
 
 export function dissolveTimes(
@@ -78,17 +88,15 @@ export function dissolveTimes(
   out?: Float32Array,
 ): Float32Array {
   const t = out && out.length === depth.length ? out : new Float32Array(depth.length);
-  const reach = EYE_REACH * scale;
+  if (!eyes?.points.length) {
+    for (let i = 0; i < depth.length; i++) t[i] = (1 - NOISE) * Math.min(1, depth[i] / scale) + NOISE * noise[i];
+    return t;
+  }
+  // Body first, then the head, then the eyes: the noise fades out toward the eyes so they go strictly last.
   for (let i = 0; i < depth.length; i++) {
-    let base = DEPTH_PEAK * Math.min(1, depth[i] / scale);
-    if (eyes?.points.length) {
-      const x = i % eyes.width;
-      const y = Math.floor(i / eyes.width);
-      let nearest = Infinity;
-      for (const p of eyes.points) nearest = Math.min(nearest, Math.hypot(x - p.x, y - p.y));
-      base = Math.max(base, 1 - nearest / reach);
-    }
-    t[i] = (1 - NOISE) * base + NOISE * noise[i];
+    const base = 1 - Math.min(1, nearestEye(i, eyes.width, eyes.points) / eyes.reach);
+    const w = NOISE * (1 - base);
+    t[i] = (1 - w) * base + w * noise[i];
   }
   return t;
 }
