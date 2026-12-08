@@ -1,6 +1,6 @@
 import { createFrameRelay } from "../core/frameRelay";
 import { connectEngine } from "./engineClient";
-import { installHook, type Pipeline } from "./hook";
+import { disguised, installHook, type Pipeline } from "./hook";
 import { createMicMix, type MicMix } from "./micMix";
 
 declare const MediaStreamTrackProcessor: {
@@ -107,6 +107,31 @@ WebAssembly.compile(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x
   () => console.info("[vanishcam] wasm in page: allowed"),
   (err) => console.info("[vanishcam] wasm in page: blocked", err),
 );
+
+// Diagnostic: which audio track Meet actually sends.
+const describe = (t: MediaStreamTrack | null | undefined, via: string) => {
+  if (t?.kind === "audio") console.info(`[vanishcam] sending audio via ${via}: ${disguised.has(t) ? "mix" : "NOT the mix"} (${t.id.slice(0, 8)}, ${t.readyState})`);
+};
+const addTrack = RTCPeerConnection.prototype.addTrack;
+RTCPeerConnection.prototype.addTrack = function (track, ...streams) {
+  describe(track, "addTrack");
+  return addTrack.call(this, track, ...streams);
+};
+const addTransceiver = RTCPeerConnection.prototype.addTransceiver;
+RTCPeerConnection.prototype.addTransceiver = function (trackOrKind, init) {
+  if (typeof trackOrKind !== "string") describe(trackOrKind, "addTransceiver");
+  return addTransceiver.call(this, trackOrKind, init);
+};
+const replaceTrack = RTCRtpSender.prototype.replaceTrack;
+RTCRtpSender.prototype.replaceTrack = function (track) {
+  describe(track, "replaceTrack");
+  return replaceTrack.call(this, track);
+};
+const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+navigator.mediaDevices.getUserMedia = (c) => {
+  console.info(`[vanishcam] getUserMedia ${JSON.stringify(c)}`);
+  return gum(c);
+};
 
 if (typeof MediaStreamTrackProcessor === "function" && typeof MediaStreamTrackGenerator === "function") {
   installHook(navigator.mediaDevices, {
