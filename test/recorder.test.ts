@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createRecorder } from "../src/core/recorder";
-import type { HandFrame } from "../src/core/sealDetector";
+import type { HandFrame } from "../src/core/handFrame";
 
 const f = (n: number): HandFrame => ({ width: 1280, height: 720, hands: [{ score: n, landmarks: [] }] });
 

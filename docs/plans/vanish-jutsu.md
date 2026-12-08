@@ -80,12 +80,10 @@ Unverified condition: frames must cross from the page to the extension iframe, w
 ## Spec (literals)
 - Input: Meet's `getUserMedia` video request. Output: a MediaStream with processed 1280x720 video at about 30 fps, plus the original audio.
 - Plate: a popup button captures it with nobody in frame. Stored in the extension's IndexedDB.
-- Seal (MediaPipe landmarks: 0 wrist, 9 middle MCP, tips 8/12/16/20, PIPs 6/10/14/18; distances in pixels, not normalized units; two hands by count, not by left/right label). s = mean over both hands of dist(0, 9). The seal is true when all of these hold:
-  - two hands detected, each with a handedness score > 0.3 (the API scores hands, not joints)
-  - dist(wrist A, wrist B) / s < 1.3 (was 0.9; a real held seal measures 0.89 to 0.93, see `test/fixtures/prayer-held.json`)
-  - the mean distance of paired tips divided by s is below 0.35 to enter and above 0.55 to exit
-  - four fingers extended on both hands: dist(tip, wrist) > dist(PIP, wrist)
-  - a dropout grace of 250 ms covers frames where the tracker merges the pressed hands
+- Seal: the Tiger sign (寅: index and middle fingers of both hands up and pressed together, the other fingers interlocked). MediaPipe merges that pose into one hand, so the landmark rule (palms together) was dropped on 2026-12-08 for the Naruto hand-sign model (Kazuhito00/NARUTO-HandSignDetection, YOLOX-Nano ONNX, MIT code) run with onnxruntime-web, approved as a new dependency. Confirmed in Meet the same day.
+  - Input: the frame letterboxed top-left into 416x416 on grey 114, BGR planes, 0-255 floats. Output: 3549 rows of [box, objectness, 16 class scores]; the sign is the class with the best objectness x class score. Model class 2 is Tora(Tiger) (labels.csv read at class + 1).
+  - Seal enters at a Tiger score of 0.5, holds at 0.3, and survives misses (or frames where the model did not run) for 250 ms after the last qualifying sample.
+  - One inference at a time, off the frame path; its result feeds the seal on the next frame.
 - State machine (clock injected):
   - IDLE -> CHARGING: a plate exists and the seal holds for 150 ms. Red iris glow starts.
   - CHARGING -> IDLE: the seal is false for more than 250 ms.
@@ -101,14 +99,7 @@ Unverified condition: frames must cross from the page to the extension iframe, w
   - `stop()` stops the real track, so the camera light turns off.
 
 ## Test plan (Vitest, RED first)
-- `sealDetector`, on recorded fixtures:
-  - prayer pose: true
-  - hands apart: false
-  - fists together: false
-  - ratio 0.45: keeps the previous value
-  - fixture scaled by 0.5: same result
-  - a hand with a score below 0.3: false
-  - normalized 16:9 input matches its pixel-space result
+- `yolox` (letterbox size, BGR CHW conversion, best class decoding, labels) and `signSeal` (enter 0.5, hold 0.3, 250 ms grace, null samples).
 - `vanishStateMachine`:
   - with no plate, it stays IDLE
   - seal held 149 ms: IDLE; 150 ms: CHARGING

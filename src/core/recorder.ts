@@ -1,4 +1,4 @@
-import type { Hand, HandFrame } from "./sealDetector";
+import type { Hand, HandFrame } from "./handFrame";
 
 export type RecordedFrame = { t: number; w: number; h: number; hands: Hand[] };
 export type Recording = { frames: RecordedFrame[] };

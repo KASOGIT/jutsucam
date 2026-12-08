@@ -1,4 +1,6 @@
-import type { HandFrame } from "./sealDetector";
+export type Point = { x: number; y: number };
+export type Hand = { score: number; landmarks: Point[] };
+export type HandFrame = { width: number; height: number; hands: Hand[] };
 
 export type HandLandmarkerLike = {
   landmarks: { x: number; y: number }[][];
