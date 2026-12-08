@@ -201,8 +201,10 @@ Developer picks (2026-12-08): three-blade pinwheel, transformation at the end of
 Developer picks (2026-12-08): red tint plus vignette, on from the charge through the vanish, shockwave ripple from between the eyes.
 
 - `Effect.atmosphere`: ramps 0 to 1 over the 1000 ms charge, 1 to 0 over the 2500 ms vanish, 0 elsewhere (the empty room and the reappear look normal).
-- `Effect.shock`: progress 0 to 1 over the first 500 ms of VANISH, null elsewhere.
-- `shockCenter(eyes, w, h)`: midpoint of the tracked eyes in px, else the frame center.
-- `shockRing(p, center, w, h)`: radius p times the distance to the farthest frame corner, alpha 1 - p, band width shrinking with p and scaled to the height.
-- Drawing (worker), after the plate composite and before the crows: first the shockwave, the frame zoomed about 4% inside the ring band (a lens ripple) with a faint light edge, its origin fixed where the seal fired; then colors pulled toward red with a `color` blend and a dark red vignette over everything (so the zoomed copy carries no doubled vignette). Its cost is logged every 5 s as `atmosphere avg`.
+- Changed 2026-12-08 at the developer's request: the shockwave ripple is replaced by black-purple lightning from the eyes ("strike out, crackle, fade").
+- `Effect.lightning`: progress 0 to 1 over the first 800 ms of VANISH, null elsewhere.
+- `lightningOrigins(eyes, w, h)`: each tracked eye in px, else the frame center. Fixed where the seal fired.
+- `lightningBolts(origins, w, h, seed)`: 8 bolts split evenly between the origins, spread all around, each a jagged line from its origin to a frame edge with at least one fork leaving from one of its points, all inside the frame; deterministic per seed.
+- `lightningFrame(p)` (p over 800 ms): reach 0 to 1 over the first 300 ms at full brightness; then a new strike (new seed) every 100 ms; brightness fades to 0 at 800 ms.
+- Drawing (worker), after the plate composite and before the crows: colors pulled toward red with a `color` blend and a dark red vignette, then the bolts on top (a wide translucent purple glow under a thin near-black core, so the tint does not turn them red). Its cost is logged every 5 s as `atmosphere avg`.
 - An aborted charge (CHARGING back to IDLE) drops the atmosphere in one frame, like the glow.

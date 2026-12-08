@@ -1,7 +1,6 @@
 import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
-import { shockCenter, shockRing } from "../core/atmosphere";
 import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow, type CrowFrame } from "../core/crows";
 import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
 import type { Settings } from "../core/settings";
@@ -48,8 +47,6 @@ let fps = createFpsCounter();
 let crowRenderer: ReturnType<typeof createCrowRenderer> | undefined;
 let crowMs: number[] = [];
 let atmosphereMs: number[] = [];
-// Where the seal fired: the shockwave keeps this origin while the head moves.
-let shockOrigin: { x: number; y: number } | null = null;
 // Spawned from the first person mask of VANISH or REAPPEAR, dropped when the phase ends.
 let crows: Crow[] | null = null;
 let crowSpawnOpen = false;
@@ -61,7 +58,6 @@ let timesBuf: Float32Array | undefined;
 // Last eye centres seen as fractions of the frame, from the face model: the eyes leave last. Kept from
 // VANISH through REAPPEAR in case the face is lost, cleared when a new seal starts.
 let eyeFocus: { x: number; y: number }[] = [];
-const SHOCK_ZOOM = 0.04;
 // Spawned with the crows of VANISH, falling on into VANISHED.
 let feathers: Feather[] | null = null;
 // Each crow draws up to 3 sprites (two trail copies and itself), each feather one.
@@ -112,7 +108,6 @@ function resetSession() {
   faceMs = [];
   crowMs = [];
   atmosphereMs = [];
-  shockOrigin = null;
   crows = null;
   feathers = null;
   tomoeSpin = createTomoeSpin();
@@ -217,37 +212,12 @@ function ensureCrowRenderer() {
   }
 }
 
-// The genjutsu: colors pulled toward red, dark red edges closing in, and the seal's shockwave.
+// The genjutsu: colors pulled toward red and dark red edges closing in.
 function drawAtmosphere(effect: Effect) {
   const a = effect.atmosphere;
   const { width: w, height: h } = canvas;
-  if (effect.shock === null) shockOrigin = null;
-  if (a <= 0 && effect.shock === null) return;
+  if (a <= 0) return;
   const start = performance.now();
-  if (effect.shock !== null) {
-    shockOrigin ??= shockCenter(eyeFocus, w, h);
-    const ring = shockRing(effect.shock, shockOrigin, w, h);
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(ring.x, ring.y, ring.radius + ring.width / 2, 0, Math.PI * 2);
-    ctx.arc(ring.x, ring.y, Math.max(0, ring.radius - ring.width / 2), 0, Math.PI * 2, true);
-    ctx.clip();
-    // A lens ripple: the frame inside the band, zoomed about the center.
-    const zoom = 1 + SHOCK_ZOOM * ring.alpha;
-    ctx.translate(ring.x, ring.y);
-    ctx.scale(zoom, zoom);
-    ctx.translate(-ring.x, -ring.y);
-    ctx.drawImage(canvas, 0, 0);
-    ctx.restore();
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    ctx.strokeStyle = `rgba(255, 120, 100, ${0.35 * ring.alpha})`;
-    ctx.lineWidth = Math.max(1, ring.width * 0.15);
-    ctx.beginPath();
-    ctx.arc(ring.x, ring.y, ring.radius + ring.width / 2, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-  }
   if (a > 0) {
     ctx.save();
     ctx.globalCompositeOperation = "color";
