@@ -10,6 +10,11 @@ const EYES: [number, number[]][] = [
 const TOMOE_SPEED = 3 * Math.PI;
 const MAX_STEP_MS = 100;
 export const TOMOE_RING = 0.55;
+const BLADE_STEPS = 12;
+const BLADE_ROOT = 0.15;
+const BLADE_TIP = 0.92;
+const BLADE_SWEEP = 1.6;
+const BLADE_WIDTH = 1.2;
 
 export function sharinganEyes(landmarks: Point[], width: number, height: number, glow: number): SharinganEye[] {
   if (glow <= 0 || landmarks.length < FACE_POINTS_WITH_IRIS) return [];
@@ -46,11 +51,24 @@ export function tomoePoints(x: number, y: number, radius: number, angle: number)
 }
 
 // The tomoe whirl faster as they merge into the Mangekyō: triple speed halfway through, normal before and after.
-export function spinRate(_glow: number, _morph: number): number {
-  return 0;
+export function spinRate(glow: number, morph: number): number {
+  return glow * (1 + 8 * morph * (1 - morph));
 }
 
 // Three curved blades around the pupil, each a closed outline from the pupil out to a point near the iris rim.
-export function pinwheelBlades(_x: number, _y: number, _radius: number, _angle: number): Point[][] {
-  return [];
+export function pinwheelBlades(x: number, y: number, radius: number, angle: number): Point[][] {
+  const at = (rho: number, theta: number) => ({ x: x + rho * radius * Math.cos(theta), y: y + rho * radius * Math.sin(theta) });
+  return [0, 1, 2].map((k) => {
+    const a = angle + (k * 2 * Math.PI) / 3;
+    const outer: Point[] = [];
+    const inner: Point[] = [];
+    for (let i = 0; i <= BLADE_STEPS; i++) {
+      const u = i / BLADE_STEPS;
+      const rho = BLADE_ROOT + (BLADE_TIP - BLADE_ROOT) * u;
+      outer.push(at(rho, a + BLADE_SWEEP * u));
+      // The trailing edge lags behind, so the blade is wide at the pupil and sharp at its tip.
+      inner.push(at(rho, a + BLADE_SWEEP * u - BLADE_WIDTH * (1 - u)));
+    }
+    return [...outer, ...inner.reverse().slice(1)];
+  });
 }
