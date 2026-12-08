@@ -707,17 +707,18 @@ function draw(frame: VideoFrame, t: number) {
     if (volume !== null && (state === "VANISH" || state === "REAPPEAR")) send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear", volume });
   }
   lastState = state;
-  crowSpawnOpen = effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
+  const crowsOn = settings.jutsus.crowVanish.crows;
+  crowSpawnOpen = crowsOn && effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
   // The eyes go under the reveal, so the plate covers the Sharingan as the face dissolves.
   if (effect.face) {
     eyeGlow(frame, t, effect);
-    ensureCrowRenderer();
+    if (crowsOn) ensureCrowRenderer();
   }
   reveal(frame, t, effect);
   drawAtmosphere(effect);
   if (!effect.segmenter) crows = null;
   if (effect.sinceVanishMs === null) feathers = null;
-  if (settings.jutsus.crowVanish.crows) drawSprites(effect, state === "REAPPEAR");
+  if (crowsOn) drawSprites(effect, state === "REAPPEAR");
   shownFps = fps.tick(t);
 
   if (settings.debugOverlay) {
