@@ -213,8 +213,8 @@ Developer picks (2026-12-08): red tint plus vignette, on from the charge through
 
 Defaults (developer said "go" with no picks): steadier edges by smoothing the person mask over time, and the plate matched to the live camera's color and brightness.
 
-- `smoothMask(prev, next, 0.5)`: each segmenter mask blended half and half with the last one, in place; a first mask or a new size starts from the new mask. Reset with the dissolve lock on each state change.
+- `smoothMask(prev, next, 0.5)`: a shrinking edge is eased, half the last mask and half the new one; a growing edge takes the new value at once (no half-visible strip ahead of a moving person); in place; a first mask or a new size starts from the new mask. Reset with the dissolve lock on each state change.
 - `backgroundGain(frame, plate, confidence)`: at mask size, per-channel sum(live) / sum(plate) over background pixels (confidence < 0.2), clamped to 0.7-1.4, 1 for a black plate channel; null when under 5% of the pixels are background.
 - `createGainTracker()`: starts at [1, 1, 1], moves a fifth of the way toward each measure, holds without one; reset on a new camera session or a new plate, kept across seals.
 - `applyGain(src, gain, out?)`: RGB scaled, rounded and clamped, alpha kept.
-- Worker: the live frame at mask size is the segmenter input canvas; the plate at mask size is cached. The full-size corrected plate is rebuilt when a channel moves more than 0.02 from the gain it was built with, at most every 250 ms; VANISHED keeps the last one.
+- Worker: the live frame at mask size is the segmenter input canvas; the plate at mask size is cached. The full-size corrected plate is rebuilt when a channel moves more than 0.02 from the gain it was built with, at most every 250 ms, plus once without the limit on entering VANISHED, which then keeps it. The live frame is read from a separate small CPU canvas at most every 250 ms, so the segmenter input stays on the GPU.

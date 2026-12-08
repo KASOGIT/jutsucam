@@ -11,11 +11,15 @@ describe("smoothMask", () => {
     expect(out).not.toBe(next);
   });
 
-  it("blends half of the last mask into the new one, in place", () => {
-    const prev = new Float32Array([0, 1, 1]);
-    const out = smoothMask(prev, new Float32Array([1, 1, 0]), 0.5);
+  it("eases a shrinking edge with half of the last mask, in place, but takes a growing edge at once", () => {
+    const prev = new Float32Array([0, 1, 1, 0.5]);
+    const out = smoothMask(prev, new Float32Array([1, 1, 0, 0.25]), 0.5);
     expect(out).toBe(prev);
-    expect(Array.from(out)).toEqual([0.5, 1, 0.5]);
+    expect(Array.from(out)).toEqual([1, 1, 0.5, 0.375]);
+  });
+
+  it("keeps the given share of the last mask", () => {
+    expect(Array.from(smoothMask(new Float32Array([1]), new Float32Array([0]), 0.75))).toEqual([0.75]);
   });
 
   it("starts over when the mask size changes", () => {
@@ -27,10 +31,11 @@ describe("smoothMask", () => {
 describe("backgroundGain", () => {
   it("is the per-channel ratio of live to plate over the background only", () => {
     // Two background pixels (conf < 0.2), one person pixel that must not count.
-    const frame = rgba([[110, 90, 100], [110, 90, 100], [255, 0, 0]]);
-    const plate = rgba([[100, 100, 100], [100, 100, 100], [10, 200, 50]]);
+    // Red sums 120 + 80 over 100 + 50: 4/3, not the mean of the ratios (1.4).
+    const frame = rgba([[120, 90, 100], [80, 90, 100], [255, 0, 0]]);
+    const plate = rgba([[100, 100, 100], [50, 100, 100], [10, 200, 50]]);
     const g = backgroundGain(frame, plate, new Float32Array([0, 0.1, 0.9]))!;
-    expect(g[0]).toBeCloseTo(1.1);
+    expect(g[0]).toBeCloseTo(4 / 3);
     expect(g[1]).toBeCloseTo(0.9);
     expect(g[2]).toBeCloseTo(1);
   });
