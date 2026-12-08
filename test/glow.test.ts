@@ -4,7 +4,7 @@ import { createFpsCounter, GLOW_SCALE, irisGlow } from "../src/core/glow";
 type P = { x: number; y: number };
 
 // 478 face mesh points: 468 and 473 are the iris centers, 469-472 and 474-477 their rings.
-function face(left: P, right: P, ringX: number, ringY: number, rightRing = ringX): P[] {
+function face(left: P, right: P, ringX: number, ringY: number, rightRing?: number): P[] {
   const points: P[] = Array.from({ length: 478 }, () => ({ x: 0, y: 0 }));
   const iris = (center: number, c: P, ringX: number, ringY: number) => {
     points[center] = c;
@@ -14,7 +14,7 @@ function face(left: P, right: P, ringX: number, ringY: number, rightRing = ringX
     points[center + 4] = { x: c.x, y: c.y - ringY };
   };
   iris(468, left, ringX, ringY);
-  iris(473, right, rightRing, rightRing);
+  iris(473, right, rightRing ?? ringX, rightRing ?? ringY);
   return points;
 }
 
