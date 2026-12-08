@@ -3,7 +3,7 @@ import type { Pipeline } from "./hook";
 
 const RESUME_TIMEOUT_MS = 300;
 
-export type MicMix = Pipeline & { play(cue: SoundCue): void };
+export type MicMix = Pipeline & { play(cue: SoundCue): void; load(cue: SoundCue, bytes: ArrayBuffer): void };
 
 // Mic -> destination, plus the crow sounds -> destination. A context that is not running would
 // send silence, so the caller gets null and keeps the raw mic.
@@ -35,12 +35,27 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
     ctx.resume().catch((err) => console.warn("[vanishcam] audio context did not resume", err));
   };
 
+  const files: Partial<Record<SoundCue, AudioBuffer>> = {};
+
   return {
     output: dest.stream.getAudioTracks()[0],
+    load(cue, bytes) {
+      // decodeAudioData detaches its input: decode a copy so every mix can use the same bytes.
+      ctx.decodeAudioData(bytes.slice(0)).then(
+        (buffer) => (files[cue] = buffer),
+        (err) => console.warn(`[vanishcam] sounds/${cue}.mp3 could not be decoded`, err),
+      );
+    },
     play(cue) {
-      const out = dest.stream.getAudioTracks()[0];
-      console.info(`[vanishcam] mix: context ${ctx.state}, track ${out.readyState}${out.enabled ? "" : " disabled"}${out.muted ? " muted" : ""}`);
       const start = ctx.currentTime + 0.02;
+      const file = files[cue];
+      if (file) {
+        const src = ctx.createBufferSource();
+        src.buffer = file;
+        src.connect(fx);
+        src.start(start);
+        return;
+      }
       for (const e of crowSoundPlan(cue, Math.random)) (e.kind === "caw" ? caw : flap)(ctx, fx, noise, e, start + e.at);
     },
     close() {

@@ -3,6 +3,7 @@ import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
 import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow } from "../core/crows";
 import type { Settings } from "../core/settings";
+import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { maskToAlpha } from "../core/mask";
 import { plateFits, revealPlan } from "../core/reveal";
@@ -468,6 +469,31 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
   }
 }
 
+// Optional user sound files (sounds/vanish.mp3, sounds/reappear.mp3, gitignored): the page plays
+// them instead of the generated crows. A missing file leaves the generated sound for that cue.
+let soundFiles: Promise<[SoundCue, ArrayBuffer][]> | null = null;
+const loadSoundFiles = () =>
+  Promise.all(
+    (["vanish", "reappear"] as const).map((cue) =>
+      fetch(`sounds/${cue}.mp3`)
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .catch(() => null)
+        .then((bytes) => (bytes ? ([cue, bytes] as [SoundCue, ArrayBuffer]) : null)),
+    ),
+  ).then((found) => found.filter((f): f is [SoundCue, ArrayBuffer] => f !== null));
+
+function sendSoundFiles(to: MessagePort) {
+  soundFiles ??= loadSoundFiles();
+  soundFiles.then((files) => {
+    if (port !== to) return;
+    for (const [cue, bytes] of files) {
+      const copy = bytes.slice(0);
+      send({ type: "sound", cue, bytes: copy }, [copy]);
+    }
+    log(`sound files: ${files.map(([cue]) => cue).join(", ") || "none, using generated crows"}`);
+  });
+}
+
 // One page connection at a time: a new pipeline (camera toggle) replaces the previous port.
 self.onmessage = (event: MessageEvent) => {
   if (event.data?.type === SETTINGS) {
@@ -486,6 +512,7 @@ self.onmessage = (event: MessageEvent) => {
   // A VideoFrame from another agent cluster cannot be deserialized here: tell the page to copy pixels.
   port.onmessageerror = () => send({ type: "probe", ok: false });
   log("worker connected");
+  sendSoundFiles(port);
   if (!signer) startSigner();
   modelsLoading ??= loadModels();
 };

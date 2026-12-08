@@ -6,13 +6,14 @@ const PROBE_TIMEOUT_MS = 1000;
 type Handlers = {
   onFrame(frame: VideoFrame, sentMs: number): void;
   onCue?(cue: SoundCue): void;
+  onSound?(cue: SoundCue, bytes: ArrayBuffer): void;
   onFail(err: unknown): void;
 };
 
 // Page side of the engine link. The first frame sent opens the channel and probes whether a
 // VideoFrame can be transferred to the extension worker; otherwise frames travel as pixel buffers.
 // The worker answers every probe, so a probe timeout means the engine is not there: fail.
-export function connectEngine({ onFrame, onFail, onCue }: Handlers) {
+export function connectEngine({ onFrame, onFail, onCue, onSound }: Handlers) {
   let state: "idle" | "connecting" | "ready" | "closed" = "idle";
   let port: MessagePort | null = null;
   let mode: TransportMode = "buffer";
@@ -37,6 +38,7 @@ export function connectEngine({ onFrame, onFail, onCue }: Handlers) {
     const msg = event.data;
     if (msg.type === "probe") setMode(msg.ok ? "frame" : "buffer");
     else if (msg.type === "cue") onCue?.(msg.cue);
+    else if (msg.type === "sound") onSound?.(msg.cue, msg.bytes);
     else if (msg.type === "log") console.info(`[vanishcam engine] ${msg.message}`);
     else if (msg.type === "error") fail(new Error(msg.message));
     else if (msg.type === "frame") {

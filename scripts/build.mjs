@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { existsSync } from "node:fs";
 import { copyFile, cp, mkdir } from "node:fs/promises";
 
 const WASM = "node_modules/@mediapipe/tasks-vision/wasm";
@@ -30,4 +31,6 @@ for (const f of ["vision_wasm_internal.js", "vision_wasm_internal.wasm"]) await 
 await mkdir("dist/ort", { recursive: true });
 await copyFile("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", "dist/ort/ort-wasm-simd-threaded.wasm");
 await cp("models", "dist/models", { recursive: true });
+// Optional user sound files, gitignored.
+if (existsSync("sounds")) await cp("sounds", "dist/sounds", { recursive: true });
 console.log("built dist/");

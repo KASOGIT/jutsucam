@@ -19,6 +19,7 @@ export type EngineMessage =
   | { type: "mode"; mode: TransportMode }
   | { type: "log"; message: string }
   | { type: "cue"; cue: SoundCue }
+  | { type: "sound"; cue: SoundCue; bytes: ArrayBuffer }
   | { type: "error"; message: string };
 
 export async function packFrame(

@@ -2,6 +2,7 @@ import { createFrameRelay } from "../core/frameRelay";
 import { connectEngine } from "./engineClient";
 import { disguised, installHook, type Pipeline } from "./hook";
 import { createMicMix, type MicMix } from "./micMix";
+import type { SoundCue } from "../core/crowSound";
 
 declare const MediaStreamTrackProcessor: {
   new (init: { track: MediaStreamTrack }): { readable: ReadableStream<VideoFrame> };
@@ -14,11 +15,13 @@ const ENGINE_TIMEOUT_MS = 500;
 const STATS_EVERY_MS = 5000;
 
 const mixes = new Set<MicMix>();
+const soundFiles = new Map<SoundCue, ArrayBuffer>();
 
 async function createAudioPipeline(raw: MediaStreamTrack): Promise<Pipeline | null> {
   const mix = await createMicMix(raw);
   if (!mix) return null;
   mixes.add(mix);
+  for (const [cue, bytes] of soundFiles) mix.load(cue, bytes);
   console.info("[vanishcam] mic mix on");
   return {
     output: mix.output,
@@ -56,6 +59,10 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
         processed = 0;
         roundTripMs = 0;
       }
+    },
+    onSound(cue, bytes) {
+      soundFiles.set(cue, bytes);
+      for (const mix of mixes) mix.load(cue, bytes);
     },
     onCue(cue) {
       console.info(`[vanishcam] sound: ${cue} on ${mixes.size} mic mix(es)`);
