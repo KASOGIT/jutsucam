@@ -9,6 +9,7 @@ const run = (steps: [VanishState, number][]) => {
 
 describe("effectController", () => {
   it("keeps the Sharingan for the first 600 ms of the charge, then turns it into the Mangekyō by the end of the charge", () => {
+    expect(run([["CHARGING", 0], ["CHARGING", 300]]).morph).toBe(0);
     expect(run([["CHARGING", 0], ["CHARGING", 600]]).morph).toBe(0);
     expect(run([["CHARGING", 0], ["CHARGING", 800]]).morph).toBeCloseTo(0.5);
     expect(run([["CHARGING", 0], ["CHARGING", 1000]]).morph).toBe(1);

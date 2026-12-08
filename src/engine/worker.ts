@@ -335,9 +335,11 @@ function drawSharingan(eye: SharinganEye, angle: number, morph: number) {
     }
   }
   const tomoeAlpha = eye.alpha * (1 - morph);
+  // The tomoe and their ring slide in toward the pupil as they merge.
+  const rr = r * (1 - 0.6 * morph);
   ctx.globalAlpha = tomoeAlpha * 0.7;
   ctx.beginPath();
-  ctx.arc(x, y, r * TOMOE_RING, 0, Math.PI * 2);
+  ctx.arc(x, y, rr * TOMOE_RING, 0, Math.PI * 2);
   ctx.stroke();
   ctx.globalAlpha = eye.alpha;
   ctx.beginPath();
@@ -348,9 +350,7 @@ function drawSharingan(eye: SharinganEye, angle: number, morph: number) {
     return;
   }
   ctx.globalAlpha = tomoeAlpha;
-  const d = r * 0.14;
-  // The tomoe slide in toward the pupil as they merge.
-  const rr = r * (1 - 0.6 * morph);
+  const d = rr * 0.14;
   for (const p of tomoePoints(x, y, rr, angle)) {
     const a = Math.atan2(p.y - y, p.x - x);
     const n = { x: Math.cos(a), y: Math.sin(a) };

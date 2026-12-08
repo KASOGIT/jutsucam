@@ -136,6 +136,18 @@ describe("pinwheelBlades", () => {
     expect(polar(tip).a).toBeLessThan(Math.PI);
   });
 
+  it("gives each blade a wide root that narrows to its tip", () => {
+    const [blade] = pinwheelBlades(100, 50, 20, 0);
+    const root = blade.filter((p) => polar(p).r <= 20 * 0.25).map((p) => polar(p).a);
+    expect(Math.max(...root) - Math.min(...root)).toBeGreaterThanOrEqual(1);
+    let area = 0;
+    blade.forEach((p, i) => {
+      const q = blade[(i + 1) % blade.length];
+      area += p.x * q.y - q.x * p.y;
+    });
+    expect(Math.abs(area) / 2).toBeGreaterThan(20 * 20 * 0.1);
+  });
+
   it("spaces the blades a third of a turn apart and turns with the angle", () => {
     const blades = pinwheelBlades(100, 50, 20, 0);
     const turned = pinwheelBlades(100, 50, 20, (2 * Math.PI) / 3);
