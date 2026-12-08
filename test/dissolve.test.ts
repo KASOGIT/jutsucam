@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDissolveLock, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../src/core/dissolve";
+import { createDissolveLock, dilateMask, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../src/core/dissolve";
 
 // 5x5 mask, a 3x3 person block in the middle.
 const block = () => {
@@ -292,12 +292,29 @@ describe("dissolveAlpha", () => {
     expect(Array.from(a)).toEqual(new Array(16).fill(0));
   });
 
-  it("is the full confidence at s = 0.6 and after", () => {
-    for (const s of [0.6, 0.8, 1]) {
+  // Changed 2026-12-08: the soft edge of the mask left the person's outline showing after the dissolve.
+  it("covers the person's soft edge fully once the front has passed (confidence 0.5 and up)", () => {
+    for (const s of [0.6, 0.75]) {
       const a = dissolveAlpha(mask, times, s);
-      expect([0, 1, 2, 3].map((i) => alphaAt(a, i))).toEqual([255, 255, 153, 0]);
+      expect([0, 1, 2, 3].map((i) => alphaAt(a, i))).toEqual([255, 255, 255, 0]);
       expect([a[0], a[1], a[2]]).toEqual([0, 0, 0]);
     }
+  });
+
+  it("ramps the plate in from confidence 0.1 to 0.5", () => {
+    const edge = new Float32Array([0.1, 0.3, 0.5]);
+    const a = dissolveAlpha(edge, new Float32Array(3), 0.7);
+    expect([0, 1, 2].map((i) => alphaAt(a, i))).toEqual([0, 128, 255]);
+  });
+
+  it("fades the whole frame to the plate over the last quarter, so no outline is left when it ends", () => {
+    const bg = new Float32Array([0]);
+    const t = new Float32Array([0.5]);
+    expect(alphaAt(dissolveAlpha(bg, t, 0.75), 0)).toBe(0);
+    expect(alphaAt(dissolveAlpha(bg, t, 0.875), 0)).toBe(128);
+    expect(alphaAt(dissolveAlpha(bg, t, 1), 0)).toBe(255);
+    // A person pixel the front has not reached yet (cannot happen past 0.6, but the fade still applies).
+    expect(alphaAt(dissolveAlpha(new Float32Array([1]), new Float32Array([5]), 0.875), 0)).toBe(128);
   });
 
   it("covers an edge pixel before the centre", () => {
@@ -318,5 +335,30 @@ describe("dissolveAlpha", () => {
   it("reuses the out buffer when it has the right size", () => {
     const out = new Uint8ClampedArray(16);
     expect(dissolveAlpha(mask, times, 0.5, out)).toBe(out);
+  });
+});
+
+describe("dilateMask", () => {
+  it("spreads each pixel to its 8 neighbours, taking the highest", () => {
+    // 4x3, one 1 at (1,1) and a 0.5 at (3,2).
+    const m = new Float32Array(12);
+    m[5] = 1;
+    m[11] = 0.5;
+    const out = dilateMask(m, 4, 3);
+    expect(Array.from(out)).toEqual([1, 1, 1, 0, 1, 1, 1, 0.5, 1, 1, 1, 0.5]);
+  });
+
+  it("keeps a lone pixel in a corner inside the frame", () => {
+    const m = new Float32Array(9);
+    m[0] = 0.8;
+    expect(Array.from(dilateMask(m, 3, 3))).toEqual([0.8, 0.8, 0, 0.8, 0.8, 0, 0, 0, 0].map(Math.fround));
+  });
+
+  it("writes into the given buffer, never the input", () => {
+    const m = new Float32Array([0, 1, 0]);
+    const out = new Float32Array(3);
+    expect(dilateMask(m, 3, 1, out)).toBe(out);
+    expect(Array.from(m)).toEqual([0, 1, 0]);
+    expect(Array.from(out)).toEqual([1, 1, 1]);
   });
 });

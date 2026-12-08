@@ -150,3 +150,8 @@ export function createDissolveLock() {
     },
   };
 }
+
+// Grows the person mask by one pixel, taking the highest of each 3x3 neighbourhood.
+export function dilateMask(_mask: Float32Array, _width: number, _height: number, _out?: Float32Array): Float32Array {
+  return new Float32Array(0);
+}

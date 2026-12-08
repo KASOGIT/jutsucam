@@ -218,3 +218,10 @@ Defaults (developer said "go" with no picks): steadier edges by smoothing the pe
 - `createGainTracker()`: starts at [1, 1, 1], moves a fifth of the way toward each measure, holds without one; reset on a new camera session or a new plate, kept across seals.
 - `applyGain(src, gain, out?)`: RGB scaled, rounded and clamped, alpha kept.
 - Worker: the live frame at mask size is the segmenter input canvas; the plate at mask size is cached. The full-size corrected plate is rebuilt when a channel moves more than 0.02 from the gain it was built with, at most every 250 ms, plus once without the limit on entering VANISHED, which then keeps it. The live frame is read from a separate small CPU canvas at most every 250 ms, so the segmenter input stays on the GPU.
+
+### Fix 2026-12-08: outline left after the dissolve
+
+Developer report: at the end of the vanish and the start of the reappear, the person's shape stays visible though transparent. Causes: (1) the plate alpha was the raw confidence times the front, so the soft mask edge (confidence 0.2 to 0.8, about 5 px at 1280 after upscaling the 256 px mask) kept the live person showing as an outline; (2) inside the shape the plate never matches the live room exactly (exposure, white balance, compression), and the switch to the full plate at the end of VANISH was abrupt.
+
+- `dissolveAlpha`: coverage = clamp((confidence - 0.1) / 0.4), so 0.5 and up is fully covered once the front has passed; and the whole frame fades to the plate over s 0.75 to 1 (alpha = max(coverage x front, (s - 0.75) / 0.25)). Same formula in REAPPEAR, where s runs back from 1.
+- `dilateMask(mask, w, h, out?)`: 3x3 max, applied to the mask fed to `dissolveAlpha` only (the distances, times and crow births keep the plain mask), so the plate also covers the hair fringe one mask pixel out.
