@@ -6,7 +6,7 @@ const ramp = (elapsedMs: number, durationMs: number) => Math.min(1, elapsedMs / 
 // The Mangekyō forms over the last 400 ms of the charge.
 const MORPH_START_MS = 600;
 const FLARE_MS = 300;
-const SHOCK_MS = 500;
+const LIGHTNING_MS = 800;
 
 // Which extra models run and how far the glow and the vanish have gone, from the state and the time spent in it.
 export function createEffectController() {
@@ -48,7 +48,7 @@ export function createEffectController() {
           state === "CHARGING" ? ramp(elapsed, CHARGE_MS)
           : state === "VANISH" ? 1 - ramp(elapsed, VANISH_MS)
           : 0,
-        lightning: -1,
+        lightning: state === "VANISH" && elapsed < LIGHTNING_MS ? elapsed / LIGHTNING_MS : null,
       };
     },
   };
