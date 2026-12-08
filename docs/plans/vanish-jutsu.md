@@ -143,7 +143,14 @@ Unverified condition: frames must cross from the page to the extension iframe, w
   - Each crow: start point, unit direction away from the mask centroid plus an upward bias, speed 0.6 to 1.4 screen widths per flight, delay 0 to 0.4 of `s`, flight span 0.6 of `s`, size 18 to 42 px at 720p, flap phase.
   - `crowFrame(crow, s)`: hidden before its delay and after its span; position = start + direction * speed * local, rising by 0.25 * local^2; alpha ramps in over the first 15% of the local flight and out over the last 30%; size grows from 0.6x to 1.2x; flap frame cycles 4 frames, 6 flaps per flight; heading follows the direction.
   - Renderer: WebGL2 on its own OffscreenCanvas in the worker, one instanced quad per crow, a 4-frame black crow atlas drawn procedurally with Canvas2D, composited onto the 2D canvas after the plate reveal and before the overlay text. If WebGL2 is not available, crows are skipped and the vanish still runs.
-- M3 (1-2 days): polish (motion blur, sound?).
+- M2 result (2026-12-08, real Meet call): passed. 2000 crows burst out and fly back at 30 fps; the eyes stay red through VANISH (face model now runs in CHARGING and VANISH).
+- M3 (1-2 days): polish. Done: debug overlay off by default (popup toggle, `chrome.storage.local`), crow motion trail, crows spawn only in the first 10% of a phase.
+- M3 sound (decided 2026-12-08: mixed into the outgoing mic so the call hears it). Spec:
+  - Hook: any `getUserMedia` call with `audio` gets its audio track swapped for a Web Audio mix (mic source -> destination, plus the effect sounds -> destination), disguised like the video track (label, settings, constraints forwarded to the raw mic; the mic stops when the last clone stops). Video-only and audio-only calls are both handled; Meet may ask for them separately.
+  - Cue: the worker posts `{type: "cue", cue: "vanish" | "reappear"}` on the port when the state enters VANISH or REAPPEAR; the page forwards it to every live audio mix.
+  - Sound: procedural, no asset. A pure `crowSoundPlan(cue, rand)` lists timed events (caws: pitch-swept filtered noise bursts; flaps: amplitude-modulated noise), about 2.5 s for vanish and 2 s for reappear, and the page renders them with Web Audio.
+  - Failure: if the AudioContext cannot start or the mix fails, the raw mic is returned untouched.
+  - Known risk: Meet's noise suppression may soften the caws; check in a call.
 
 Total: about 7-11 dev-days.
 
