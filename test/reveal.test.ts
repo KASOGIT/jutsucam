@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { plateFits, revealPlan } from "../src/core/reveal";
 
-const effect = (vanish: number, segmenter: boolean) => ({ face: false, segmenter, glow: 0, vanish });
+const effect = (vanish: number, segmenter: boolean) => ({ face: false, segmenter, glow: 0, vanish, sinceVanishMs: null });
 
 describe("revealPlan", () => {
   it("shows the frame when vanish is 0", () => {
