@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import { createEffectController } from "../src/core/effectController";
+import type { VanishState } from "../src/core/vanishStateMachine";
+
+const run = (steps: [VanishState, number][]) => {
+  const c = createEffectController();
+  return steps.map(([s, t]) => c.update(s, t)).at(-1)!;
+};
+
+describe("effectController", () => {
+  it("runs no extra model and shows nothing in IDLE", () => {
+    expect(run([["IDLE", 0]])).toEqual({ face: false, segmenter: false, glow: 0, vanish: 0 });
+  });
+
+  it("runs the face model only in CHARGING and ramps the glow over 1000 ms", () => {
+    expect(run([["IDLE", 0], ["CHARGING", 100]])).toEqual({ face: true, segmenter: false, glow: 0, vanish: 0 });
+    expect(run([["IDLE", 0], ["CHARGING", 100], ["CHARGING", 600]]).glow).toBeCloseTo(0.5);
+    expect(run([["CHARGING", 0], ["CHARGING", 1000]]).glow).toBe(1);
+  });
+
+  it("clamps the glow at 1 past 1000 ms", () => {
+    expect(run([["CHARGING", 0], ["CHARGING", 1400]]).glow).toBe(1);
+  });
+
+  it("runs the segmenter in VANISH and ramps vanish over 2500 ms, glow off", () => {
+    const steps: [VanishState, number][] = [["CHARGING", 0], ["VANISH", 1000]];
+    expect(run(steps)).toEqual({ face: false, segmenter: true, glow: 0, vanish: 0 });
+    expect(run([...steps, ["VANISH", 2250]]).vanish).toBeCloseTo(0.5);
+    expect(run([...steps, ["VANISH", 3500]]).vanish).toBe(1);
+  });
+
+  it("shows the plate in VANISHED with no model running", () => {
+    expect(run([["VANISH", 0], ["VANISHED", 2500]])).toEqual({ face: false, segmenter: false, glow: 0, vanish: 1 });
+  });
+
+  it("runs the segmenter in REAPPEAR and brings vanish back from 1 to 0 over 2000 ms", () => {
+    const steps: [VanishState, number][] = [["VANISHED", 0], ["REAPPEAR", 5000]];
+    expect(run(steps)).toEqual({ face: false, segmenter: true, glow: 0, vanish: 1 });
+    expect(run([...steps, ["REAPPEAR", 6500]]).vanish).toBeCloseTo(0.25);
+    expect(run([...steps, ["REAPPEAR", 7000]]).vanish).toBe(0);
+    expect(run([...steps, ["REAPPEAR", 9000]]).vanish).toBe(0);
+  });
+
+  it("restarts a ramp when its state is entered again", () => {
+    expect(
+      run([["CHARGING", 0], ["CHARGING", 800], ["IDLE", 900], ["CHARGING", 2000], ["CHARGING", 2250]]).glow,
+    ).toBeCloseTo(0.25);
+  });
+});
