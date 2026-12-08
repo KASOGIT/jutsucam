@@ -25,19 +25,25 @@ const hasTwoHands = (frame: HandFrame) =>
 
 export type SealMeasure = { wristRatio: number; tipRatio: number; extended: [boolean, boolean]; minScore: number };
 
-export function measureSeal(_frame: HandFrame): SealMeasure | null {
-  return null;
+export function measureSeal(frame: HandFrame): SealMeasure | null {
+  if (frame.hands.length !== 2) return null;
+  const [a, b] = frame.hands.map((h) => toPixels(h, frame.width, frame.height));
+  const s = (dist(a[WRIST], a[MIDDLE_MCP]) + dist(b[WRIST], b[MIDDLE_MCP])) / 2;
+  return {
+    wristRatio: dist(a[WRIST], b[WRIST]) / s,
+    tipRatio: TIPS.reduce((sum, tip) => sum + dist(a[tip], b[tip]), 0) / TIPS.length / s,
+    extended: [fingersExtended(a), fingersExtended(b)],
+    minScore: Math.min(frame.hands[0].score, frame.hands[1].score),
+  };
 }
 
 export function evaluateSeal(frame: HandFrame, previous: boolean): boolean {
   if (!hasTwoHands(frame)) return false;
-  const [a, b] = frame.hands.map((h) => toPixels(h, frame.width, frame.height));
-  const s = (dist(a[WRIST], a[MIDDLE_MCP]) + dist(b[WRIST], b[MIDDLE_MCP])) / 2;
-  if (dist(a[WRIST], b[WRIST]) / s >= MAX_WRIST_RATIO) return false;
-  if (!fingersExtended(a) || !fingersExtended(b)) return false;
-  const tipRatio = TIPS.reduce((sum, tip) => sum + dist(a[tip], b[tip]), 0) / TIPS.length / s;
-  if (tipRatio < ENTER_TIP_RATIO) return true;
-  if (tipRatio > EXIT_TIP_RATIO) return false;
+  const m = measureSeal(frame)!;
+  if (m.wristRatio >= MAX_WRIST_RATIO) return false;
+  if (!m.extended[0] || !m.extended[1]) return false;
+  if (m.tipRatio < ENTER_TIP_RATIO) return true;
+  if (m.tipRatio > EXIT_TIP_RATIO) return false;
   return previous;
 }
 

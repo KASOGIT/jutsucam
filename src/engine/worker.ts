@@ -1,7 +1,7 @@
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 import { toHandFrame } from "../core/handFrame";
 import { createRecorder } from "../core/recorder";
-import { createSealDetector } from "../core/sealDetector";
+import { createSealDetector, measureSeal } from "../core/sealDetector";
 import { createVanishStateMachine } from "../core/vanishStateMachine";
 import { CONNECT, packFrame, unpackFrame, type EngineMessage, type TransportMode } from "./protocol";
 
@@ -83,6 +83,18 @@ function draw(frame: VideoFrame, t: number) {
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
   ctx.fillText(`${state}  hands ${hands.hands.length}${sealed ? "  SEAL" : ""}`, 40, 90);
+  // Live readout of what the seal rule sees: wrist < 0.9, tips < 0.35 to enter (> 0.55 exits), fingers both.
+  const m = measureSeal(hands);
+  ctx.font = "bold 40px monospace";
+  ctx.fillStyle = "yellow";
+  ctx.fillText(
+    m
+      ? `wrist ${m.wristRatio.toFixed(2)}  tips ${m.tipRatio.toFixed(2)}  fingers ${m.extended.map((e) => (e ? "Y" : "N")).join("")}`
+      : `need 2 hands, see ${hands.hands.length}`,
+    40,
+    150,
+  );
+  ctx.font = "bold 64px sans-serif";
   if (t < recordingUntil) {
     ctx.fillStyle = "red";
     ctx.fillText("● REC", width - 260, 90);
