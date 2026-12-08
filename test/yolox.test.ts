@@ -8,6 +8,9 @@ describe("letterboxSize", () => {
   it("fits a portrait frame by its height", () => {
     expect(letterboxSize(720, 1280)).toEqual({ width: 234, height: 416 });
   });
+  it("floors a fractional side", () => {
+    expect(letterboxSize(1366, 768)).toEqual({ width: 416, height: 233 });
+  });
   it("keeps a square frame square", () => {
     expect(letterboxSize(640, 640)).toEqual({ width: 416, height: 416 });
   });

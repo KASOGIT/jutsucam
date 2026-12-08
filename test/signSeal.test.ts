@@ -43,4 +43,18 @@ describe("signSealDetector", () => {
     d.update(tiger(0.4), 0);
     expect(d.update(tiger(0.4), 100)).toBe(false);
   });
+
+  it("refreshes the grace on a held sample between 0.3 and 0.5", () => {
+    const d = createSignSealDetector();
+    d.update(tiger(0.9), 0);
+    d.update(tiger(0.4), 200);
+    expect(d.update(null, 400)).toBe(true);
+  });
+
+  it("needs 0.5 again to re-enter once the grace has expired", () => {
+    const d = createSignSealDetector();
+    d.update(tiger(0.9), 0);
+    expect(d.update(null, 300)).toBe(false);
+    expect(d.update(tiger(0.4), 350)).toBe(false);
+  });
 });
