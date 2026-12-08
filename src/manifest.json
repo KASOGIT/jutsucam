@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VanishCam",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Hand seal, crows, empty room: vanish from your Google Meet camera.",
   "content_scripts": [
     {
@@ -9,6 +9,20 @@
       "js": ["hook.js"],
       "run_at": "document_start",
       "world": "MAIN"
+    },
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["bridge.js"],
+      "run_at": "document_start"
     }
-  ]
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["engine.html"],
+      "matches": ["https://meet.google.com/*"]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
 }
