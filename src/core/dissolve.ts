@@ -174,6 +174,32 @@ export function dilateMask(mask: Float32Array, width: number, height: number, ou
 }
 
 // Softens the alpha with a 5-tap binomial blur both ways, at mask size, so its pixel steps upscale smooth.
-export function blurAlpha(_rgba: Uint8ClampedArray, _width: number, _height: number, _out?: Uint8ClampedArray<ArrayBuffer>): Uint8ClampedArray<ArrayBuffer> {
-  return new Uint8ClampedArray(0);
+const TAPS = [1 / 16, 4 / 16, 6 / 16, 4 / 16, 1 / 16];
+let blurTmp = new Float32Array(0);
+
+export function blurAlpha(rgba: Uint8ClampedArray, width: number, height: number, out?: Uint8ClampedArray<ArrayBuffer>): Uint8ClampedArray<ArrayBuffer> {
+  const res = out && out.length === rgba.length ? out : new Uint8ClampedArray(rgba.length);
+  const n = width * height;
+  if (blurTmp.length < n) blurTmp = new Float32Array(n);
+  const tmp = blurTmp;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      let a = 0;
+      for (let k = -2; k <= 2; k++) a += TAPS[k + 2] * rgba[(row + Math.min(width - 1, Math.max(0, x + k))) * 4 + 3];
+      tmp[row + x] = a;
+    }
+  }
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let a = 0;
+      for (let k = -2; k <= 2; k++) a += TAPS[k + 2] * tmp[Math.min(height - 1, Math.max(0, y + k)) * width + x];
+      const i = (y * width + x) * 4;
+      res[i] = 0;
+      res[i + 1] = 0;
+      res[i + 2] = 0;
+      res[i + 3] = Math.round(a);
+    }
+  }
+  return res;
 }

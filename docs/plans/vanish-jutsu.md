@@ -225,3 +225,4 @@ Developer report: at the end of the vanish and the start of the reappear, the pe
 
 - `dissolveAlpha`: coverage = clamp((confidence - 0.1) / 0.4), so 0.5 and up is fully covered once the front has passed; and the whole frame fades to the plate over s 0.75 to 1 (alpha = max(coverage x front, (s - 0.75) / 0.25)). Same formula in REAPPEAR, where s runs back from 1.
 - `dilateMask(mask, w, h, out?)`: 3x3 max, applied to the mask fed to `dissolveAlpha` only (the distances, times and crow births keep the plain mask), so the plate also covers the hair fringe one mask pixel out.
+- Follow-up (developer report, square edging): the steep 0.1 to 0.5 ramp made the 256 px mask's pixel steps show as a staircase once scaled 5x. `blurAlpha(rgba, w, h, out?)`: 5-tap binomial blur (1 4 6 4 1)/16 both ways on the alpha at mask size, edges clamped, after `dissolveAlpha`.

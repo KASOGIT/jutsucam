@@ -9,7 +9,7 @@ import type { Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, pinwheelBlades, type SharinganEye, sharinganEyes, spinRate, TOMOE_RING, tomoePoints } from "../core/sharingan";
-import { createDissolveLock, dilateMask, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../core/dissolve";
+import { blurAlpha, createDissolveLock, dilateMask, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../core/dissolve";
 import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
@@ -89,6 +89,7 @@ let gainReadMs = -Infinity;
 const MASK_KEEP = 0.5;
 let smoothBuf: Float32Array | undefined;
 let dilated: Float32Array | undefined;
+let blurred: Uint8ClampedArray<ArrayBuffer> | undefined;
 // The plate eased toward the live camera's color: rebuilt on a real change, at most every 250 ms.
 const gainTracker = createGainTracker();
 const GAIN_STEP = 0.02;
@@ -554,7 +555,9 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
     // One mask pixel more, so the plate also covers the hair fringe.
     dilated = dilateMask(confidence, mask.width, mask.height, dilated);
     maskPixels = dissolveAlpha(dilated, timesBuf, s, maskPixels);
-    maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
+    // Softens the mask's pixel steps, which would otherwise show as a staircase once scaled up 5x.
+    blurred = blurAlpha(maskPixels, mask.width, mask.height, blurred);
+    maskCtx.putImageData(new ImageData(blurred, mask.width, mask.height), 0, 0);
     masked = true;
   });
   return masked;
