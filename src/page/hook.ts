@@ -61,20 +61,18 @@ function disguise(output: MediaStreamTrack, slot: Slot, current: Active): MediaS
 export function installHook(mediaDevices: MediaDevices, deps: HookDeps): void {
   const original = mediaDevices.getUserMedia.bind(mediaDevices);
   const video: Slot = { active: null };
-  const audio: Slot = { active: null };
 
+  // Unlike the camera, every mic request gets its own mix: Meet holds two mic streams at once (one
+  // with browser processing, one raw for its own pipeline) and sends the call from either.
   const swapAudio = async (raw: MediaStreamTrack): Promise<MediaStreamTrack> => {
-    shutdown(audio);
     const pipeline = await deps.createAudioPipeline!(raw).catch((err: unknown) => {
       console.warn("[vanishcam] mic mix failed, sending the raw mic", err);
       return null;
     });
     if (!pipeline) return raw;
-    // Another audio request may have finished while this one awaited: the latest one wins.
-    shutdown(audio);
     const current = { raw, pipeline };
-    audio.active = current;
-    return disguise(pipeline.output, audio, current);
+    const slot: Slot = { active: current };
+    return disguise(pipeline.output, slot, current);
   };
 
   mediaDevices.getUserMedia = async (constraints?: MediaStreamConstraints) => {

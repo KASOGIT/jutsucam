@@ -151,6 +151,7 @@ Unverified condition: frames must cross from the page to the extension iframe, w
   - Sound: procedural, no asset. A pure `crowSoundPlan(cue, rand)` lists timed events (caws: pitch-swept filtered noise bursts; flaps: amplitude-modulated noise), about 2.5 s for vanish and 2 s for reappear, and the page renders them with Web Audio.
   - Failure: if the AudioContext cannot start or the mix fails, the raw mic is returned untouched.
   - Known risk: Meet's noise suppression may soften the caws; check in a call.
+  - Found in a call (2026-12-08): Meet holds two mic streams at once, one with browser processing and one raw (all processing off, latency 0.01) for its own audio pipeline, and sends that pipeline's output (`replaceTrack` with a track that is not ours). So each mic request keeps its own mix until its own output stops; the camera keeps "latest request wins".
 
 Total: about 7-11 dev-days.
 
