@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest";
+import { dissolveAlpha, dissolveTimes, distanceInside, maxDepth, noiseField } from "../src/core/dissolve";
+
+// 5x5 mask, a 3x3 person block in the middle.
+const block = () => {
+  const m = new Float32Array(25);
+  for (let y = 1; y <= 3; y++) for (let x = 1; x <= 3; x++) m[y * 5 + x] = 1;
+  return m;
+};
+const seeded = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+const alphaAt = (rgba: Uint8ClampedArray, i: number) => rgba[i * 4 + 3];
+
+describe("distanceInside", () => {
+  it("gives 0 outside, 1 on the person's ring and 2 at its centre", () => {
+    const d = distanceInside(block(), 5, 5);
+    expect(d[0]).toBe(0);
+    expect(d[1 * 5 + 1]).toBe(1);
+    expect(d[1 * 5 + 2]).toBe(1);
+    expect(d[2 * 5 + 2]).toBe(2);
+  });
+
+  it("treats confidence below 0.5 as background", () => {
+    const m = new Float32Array([0.49, 0.5, 0.9]);
+    expect(Array.from(distanceInside(m, 3, 1))).toEqual([0, 1, 2]);
+  });
+
+  it("never counts the frame border as background", () => {
+    // Person fills the bottom two rows: depth grows upward from the background row only.
+    const m = new Float32Array([0, 0, 0, 1, 1, 1, 1, 1, 1]);
+    expect(Array.from(distanceInside(m, 3, 3))).toEqual([0, 0, 0, 1, 1, 1, 2, 2, 2]);
+  });
+
+  it("is Infinity everywhere when the mask has no background", () => {
+    expect(Array.from(distanceInside(new Float32Array([1, 1, 1, 1]), 2, 2))).toEqual([Infinity, Infinity, Infinity, Infinity]);
+  });
+
+  it("reuses the out buffer when it has the right size", () => {
+    const out = new Float32Array(25);
+    expect(distanceInside(block(), 5, 5, out)).toBe(out);
+  });
+});
+
+describe("maxDepth", () => {
+  it("is the largest finite depth", () => {
+    expect(maxDepth(new Float32Array([0, 3, 7, Infinity, 2]))).toBe(7);
+  });
+
+  it("is at least 1, for an empty or all-background or all-person mask", () => {
+    expect(maxDepth(new Float32Array(0))).toBe(1);
+    expect(maxDepth(new Float32Array([0, 0]))).toBe(1);
+    expect(maxDepth(new Float32Array([Infinity]))).toBe(1);
+  });
+});
+
+describe("noiseField", () => {
+  it("fills width x height values in [0, 1)", () => {
+    const n = noiseField(20, 10, seeded(1));
+    expect(n.length).toBe(200);
+    expect(Math.min(...n)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...n)).toBeLessThan(1);
+  });
+
+  it("is smooth: neighbours differ far less than the full range", () => {
+    const n = noiseField(64, 64, seeded(2));
+    let worst = 0;
+    for (let i = 0; i < 63; i++) worst = Math.max(worst, Math.abs(n[i + 1] - n[i]));
+    expect(worst).toBeLessThan(0.25);
+  });
+
+  it("is the same for the same seed", () => {
+    const a = noiseField(16, 16, seeded(3));
+    expect(a.length).toBe(256);
+    expect(a).toEqual(noiseField(16, 16, seeded(3)));
+    expect(a).not.toEqual(noiseField(16, 16, seeded(4)));
+  });
+});
+
+describe("dissolveTimes", () => {
+  const flat = (v: number, n: number) => new Float32Array(n).fill(v);
+
+  it("stays in [0, 1]", () => {
+    const t = dissolveTimes(new Float32Array([0, 5, 40, 100, Infinity]), 40, new Float32Array([0, 0.99, 0.5, 0.99, 0.99]));
+    expect(t.length).toBe(5);
+    for (const v of t) {
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("makes deeper pixels leave later at equal noise", () => {
+    const t = dissolveTimes(new Float32Array([1, 10, 20, 39]), 40, flat(0.5, 4));
+    expect(t[0]).toBeLessThan(t[1]);
+    expect(t[1]).toBeLessThan(t[2]);
+    expect(t[2]).toBeLessThan(t[3]);
+  });
+
+  it("puts depth at or past the scale in the same latest band", () => {
+    const t = dissolveTimes(new Float32Array([40, 80, Infinity]), 40, flat(0.3, 3));
+    expect(t[0]).toBeGreaterThan(0.5);
+    expect(t[1]).toBe(t[0]);
+    expect(t[2]).toBe(t[0]);
+  });
+
+  it("depends on the frozen scale, not on the deepest pixel of this frame", () => {
+    const a = dissolveTimes(new Float32Array([10, 12]), 40, flat(0.5, 2));
+    const b = dissolveTimes(new Float32Array([10, 35]), 40, flat(0.5, 2));
+    expect(a[0]).toBeGreaterThan(0);
+    expect(a[0]).toBe(b[0]);
+  });
+
+  it("lets noise move a pixel by at most 0.25", () => {
+    const [lo] = dissolveTimes(new Float32Array([20]), 40, new Float32Array([0]));
+    const [hi] = dissolveTimes(new Float32Array([20]), 40, new Float32Array([0.999]));
+    expect(hi).toBeGreaterThan(lo);
+    expect(hi - lo).toBeLessThanOrEqual(0.25);
+  });
+});
+
+describe("dissolveAlpha", () => {
+  const mask = new Float32Array([1, 1, 0.6, 0]);
+  const times = new Float32Array([0.1, 0.9, 0.5, 0.5]);
+
+  it("is black and fully transparent at s = 0", () => {
+    const a = dissolveAlpha(mask, times, 0);
+    expect(Array.from(a)).toEqual(new Array(16).fill(0));
+  });
+
+  it("is the full confidence at s = 0.6 and after", () => {
+    for (const s of [0.6, 0.8, 1]) {
+      const a = dissolveAlpha(mask, times, s);
+      expect([0, 1, 2, 3].map((i) => alphaAt(a, i))).toEqual([255, 255, 153, 0]);
+      expect([a[0], a[1], a[2]]).toEqual([0, 0, 0]);
+    }
+  });
+
+  it("covers an edge pixel before the centre", () => {
+    const a = dissolveAlpha(mask, times, 0.3);
+    expect(alphaAt(a, 0)).toBe(255);
+    expect(alphaAt(a, 1)).toBe(0);
+  });
+
+  it("never decreases as s grows", () => {
+    let prev = dissolveAlpha(mask, times, 0);
+    for (let s = 0.02; s <= 1; s += 0.02) {
+      const next = dissolveAlpha(mask, times, s);
+      for (let i = 0; i < 4; i++) expect(alphaAt(next, i)).toBeGreaterThanOrEqual(alphaAt(prev, i));
+      prev = next;
+    }
+  });
+
+  it("reuses the out buffer when it has the right size", () => {
+    const out = new Uint8ClampedArray(16);
+    expect(dissolveAlpha(mask, times, 0.5, out)).toBe(out);
+  });
+});
