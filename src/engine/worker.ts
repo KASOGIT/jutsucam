@@ -2,7 +2,7 @@ import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmar
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
 import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow, type CrowFrame } from "../core/crows";
-import { FEATHER_COUNT, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
+import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
 import type { Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
@@ -12,7 +12,7 @@ import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
-import { createVanishStateMachine, VANISH_MS } from "../core/vanishStateMachine";
+import { createVanishStateMachine } from "../core/vanishStateMachine";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply } from "./protocol";
 import { idbPlateBackend } from "./idbPlateBackend";
 import { CROW_FLOATS, createCrowRenderer } from "./crowRenderer";
@@ -352,8 +352,7 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
         crows = spawnCrows(birth, canvas.width, canvas.height, Math.random, delays);
         // Feathers only as the body breaks apart, not as it comes back.
         if (lastState === "VANISH") {
-          const births = delays.slice(0, FEATHER_COUNT).map((d) => d * VANISH_MS);
-          feathers = spawnFeathers(birth.slice(0, FEATHER_COUNT), births, canvas.width, canvas.height, Math.random);
+          feathers = spawnFeathers(birth.slice(0, FEATHER_COUNT), featherBirths(delays), canvas.width, canvas.height, Math.random);
         }
       }
     }

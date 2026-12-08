@@ -1,4 +1,5 @@
 import type { CrowFrame } from "./crows";
+import { VANISH_MS } from "./vanishStateMachine";
 
 // A black feather in pixels, y down, falling from where the dissolve front broke the body.
 export type Feather = { x0: number; y0: number; birthMs: number; fall: number; sway: number; swayPhase: number; spin: number; angle0: number; size: number; variant: number };
@@ -17,8 +18,9 @@ const SIZE_RANGE_720 = 8;
 // Atlas cells after the 4 crow frames.
 const FIRST_CELL = 4;
 
-export function featherBirths(_delays: number[]): number[] {
-  return [];
+// Feathers are born with the first crows' delays, as ms since VANISH began.
+export function featherBirths(delays: number[]): number[] {
+  return delays.slice(0, FEATHER_COUNT).map((d) => d * VANISH_MS);
 }
 
 export function spawnFeathers(points: { x: number; y: number }[], birthsMs: number[], width: number, height: number, rand: () => number): Feather[] {
@@ -43,7 +45,8 @@ export function featherFrame(f: Feather, sinceVanishMs: number): CrowFrame | nul
   if (age <= 0 || age >= LIFE_MS) return null;
   const a = age / 1000;
   return {
-    x: f.x0 + f.sway * Math.sin(f.swayPhase + a * SWAY_RATE),
+    // The swing starts from the birth point.
+    x: f.x0 + f.sway * (Math.sin(f.swayPhase + a * SWAY_RATE) - Math.sin(f.swayPhase)),
     y: f.y0 + f.fall * a,
     size: f.size,
     heading: f.angle0 + f.spin * a,
