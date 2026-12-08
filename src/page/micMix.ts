@@ -2,6 +2,8 @@ import { crowSoundPlan, type SoundCue, type SoundEvent } from "../core/crowSound
 import type { Pipeline } from "./hook";
 
 const RESUME_TIMEOUT_MS = 300;
+// Playback level of the user's sound files, tuned by ear in a call.
+const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1 };
 
 export type MicMix = Pipeline & { play(cue: SoundCue): void; load(cue: SoundCue, bytes: ArrayBuffer): void };
 
@@ -52,7 +54,9 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
       if (file) {
         const src = ctx.createBufferSource();
         src.buffer = file;
-        src.connect(fx);
+        const level = ctx.createGain();
+        level.gain.value = FILE_GAIN[cue];
+        src.connect(level).connect(fx);
         src.start(start);
         return;
       }
