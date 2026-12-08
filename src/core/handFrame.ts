@@ -5,6 +5,13 @@ export type HandLandmarkerLike = {
   handedness: { score: number }[][];
 };
 
-export function toHandFrame(_result: HandLandmarkerLike, width: number, height: number): HandFrame {
-  return { width, height, hands: [] };
+export function toHandFrame(result: HandLandmarkerLike, width: number, height: number): HandFrame {
+  return {
+    width,
+    height,
+    hands: result.landmarks.map((points, i) => ({
+      score: result.handedness[i]?.[0]?.score ?? 0,
+      landmarks: points.map(({ x, y }) => ({ x, y })),
+    })),
+  };
 }

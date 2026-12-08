@@ -1,4 +1,8 @@
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
+import { toHandFrame } from "../core/handFrame";
+import { createRecorder } from "../core/recorder";
+import { createSealDetector } from "../core/sealDetector";
+import { createVanishStateMachine } from "../core/vanishStateMachine";
 import { CONNECT, packFrame, unpackFrame, type EngineMessage, type TransportMode } from "./protocol";
 
 const canvas = new OffscreenCanvas(1, 1);
@@ -9,6 +13,11 @@ let landmarker: HandLandmarker | null = null;
 let landmarkerLoading: Promise<void> | null = null;
 let detectMs: number[] = [];
 let lastReportMs = 0;
+const seal = createSealDetector();
+// No plate capture until slice 3: run the whole sequence so it can be watched on the feed.
+const machine = createVanishStateMachine({ hasPlate: () => true });
+const recorder = createRecorder();
+let recordingUntil = -Infinity;
 
 const send = (msg: EngineMessage, transfer: Transferable[] = []) => port?.postMessage(msg, transfer);
 const log = (message: string) => send({ type: "log", message });
@@ -44,15 +53,28 @@ function draw(frame: VideoFrame, t: number) {
   ctx.fillStyle = "white";
   ctx.fillRect(((t / 4) % (width + 40)) - 40, 0, 40, height);
   ctx.font = "bold 48px sans-serif";
-  ctx.fillText(`VANISHCAM M0 worker (${mode})`, 40, height - 40);
+  ctx.fillText(`VANISHCAM M1 (${mode})`, 40, height - 40);
 
   if (!landmarker) return;
   const start = performance.now();
   const result = landmarker.detectForVideo(frame, t);
   detectMs.push(performance.now() - start);
-  ctx.fillStyle = "lime";
+  const hands = toHandFrame(result, width, height);
+  const sealed = seal.update(hands, t);
+  const state = machine.update(sealed, t);
+  const recording = recorder.push(t, hands);
+  if (recording) send({ type: "recording", recording });
+
+  ctx.fillStyle = sealed ? "red" : "lime";
   for (const hand of result.landmarks) {
     for (const p of hand) ctx.fillRect(p.x * width - 5, p.y * height - 5, 10, 10);
+  }
+  ctx.font = "bold 64px sans-serif";
+  ctx.fillStyle = state === "IDLE" ? "white" : "red";
+  ctx.fillText(`${state}  hands ${hands.hands.length}${sealed ? "  SEAL" : ""}`, 40, 90);
+  if (t < recordingUntil) {
+    ctx.fillStyle = "red";
+    ctx.fillText("● REC", width - 260, 90);
   }
   if (t - lastReportMs > 5000) {
     const avg = detectMs.reduce((a, b) => a + b, 0) / detectMs.length;
@@ -73,7 +95,14 @@ async function reply(t: number, timestamp: number) {
   send({ type: "frame", t, buffer: data.buffer, init }, [data.buffer]);
 }
 
+let pendingRecordMs = 0;
+
 async function onFrame(msg: Extract<EngineMessage, { type: "frame" }>) {
+  if (pendingRecordMs) {
+    recorder.start(msg.t, pendingRecordMs);
+    recordingUntil = msg.t + pendingRecordMs;
+    pendingRecordMs = 0;
+  }
   const frame = unpackFrame(msg);
   try {
     draw(frame, msg.t);
@@ -93,6 +122,8 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
     mode = msg.mode;
   } else if (msg.type === "frame") {
     onFrame(msg).catch(fail);
+  } else if (msg.type === "record") {
+    pendingRecordMs = msg.ms;
   }
 }
 
