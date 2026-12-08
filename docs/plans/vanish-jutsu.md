@@ -68,9 +68,9 @@ Unverified condition: frames must cross from the page to the extension iframe, w
   - `popup/`: plate capture, warnings, fixture recorder toggle.
 - Inference gated by state, to fit the frame budget:
   - hand-sign model in its own worker, one request in flight (about 1 frame in 3); the MediaPipe hand tracker was dropped on 2026-12-08 once the seal came from the sign model
-  - face landmarks only in CHARGING
+  - face landmarks in CHARGING and VANISH (changed 2026-12-08: the eyes stay red while the crows burst out)
   - segmenter only in VANISH and REAPPEAR (VANISHED shows the plate as is)
-  - `effectController` turns the state and the time spent in it into the gating above, the glow (0 to 1 over CHARGING) and the vanish (0 to 1 over VANISH, 1 in VANISHED, 1 to 0 over REAPPEAR), all linear
+  - `effectController` turns the state and the time spent in it into the gating above, the glow (0 to 1 over CHARGING, 1 to 0 over VANISH) and the vanish (0 to 1 over VANISH, 1 in VANISHED, 1 to 0 over REAPPEAR), all linear
 - Rendering: Canvas2D in M1 for the glow and the plate reveal (decided 2026-12-08); WebGL2 arrives with the crows in M2. M2 target: WebGL2 on its own canvas, about 2000 instanced crow sprites sampled from the mask. MediaPipe keeps its own OffscreenCanvas context.
 - Toolchain: TypeScript, esbuild and Vitest.
   - `scripts/build.mjs` bundles one IIFE per entry, then copies the manifest, HTML, `vision_wasm_internal.{js,wasm}` and `models/*` into `dist/`.
