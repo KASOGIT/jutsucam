@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canSpawnCrows, crowFrame, crowTrail, sampleMaskPoints, spawnCrows, type Crow } from "../src/core/crows";
+import { frontPassS } from "../src/core/dissolve";
 
 // Returns the given values in order, then repeats the last one.
 const seq = (...values: number[]) => {
@@ -74,6 +75,16 @@ describe("spawnCrows", () => {
     [1.4 * 1280, 0.2, 18, 0.25].forEach((v, i) => expect([mixed.speed, mixed.delay, mixed.size, mixed.phase][i]).toBeCloseTo(v));
   });
 
+  it("takes each crow's delay from the given delays, in point order", () => {
+    const [a, b] = spawnCrows([{ x: 0.25, y: 0.5 }, { x: 0.75, y: 0.5 }], 1280, 720, seq(0.5), [0, 0.57]);
+    expect([a.delay, b.delay]).toEqual([0, 0.57]);
+  });
+
+  it("still draws speed, size and phase from the random source when delays are given", () => {
+    const [c] = spawnCrows([{ x: 0.5, y: 0.5 }], 1280, 720, seq(1, 0, 0.25), [0.3]);
+    expect([c.speed, c.size, c.phase, c.delay]).toEqual([1.4 * 1280, 18, 0.25, 0.3]);
+  });
+
   it("scales the size to the frame height (18 to 42 px at 720p) and the rise to the width", () => {
     const c = spawnCrows([{ x: 0.5, y: 0.5 }], 640, 360, seq(1))[0];
     expect(c.size).toBeCloseTo(21);
@@ -82,37 +93,37 @@ describe("spawnCrows", () => {
 });
 
 describe("crowFrame", () => {
-  it("hides the crow before its delay and once its 0.6 flight span is over", () => {
+  it("hides the crow before its delay and once its 0.4 flight span is over", () => {
     expect(crowFrame(crow({ delay: 0.2 }), 0.2, false)).toBeNull();
     expect(crowFrame(crow({ delay: 0.2 }), 0.1, false)).toBeNull();
-    expect(crowFrame(crow({ delay: 0.2 }), 0.8, false)).toBeNull();
-    expect(crowFrame(crow({ delay: 0.2 }), 0.79, false)).not.toBeNull();
+    expect(crowFrame(crow({ delay: 0.2 }), 0.601, false)).toBeNull();
+    expect(crowFrame(crow({ delay: 0.2 }), 0.59, false)).not.toBeNull();
   });
 
   it("moves along its direction by speed * local and rises (y decreases) by rise * local^2", () => {
-    // s 0.3 with delay 0: local 0.5.
-    const f = crowFrame(crow(), 0.3, false)!;
+    // s 0.2 with delay 0: local 0.5.
+    const f = crowFrame(crow(), 0.2, false)!;
     expect(f.x).toBeCloseTo(100 + 600 * 0.5);
     expect(f.y).toBeCloseTo(200 - 320 * 0.25);
   });
 
   it("fades in over the first 15% of its flight and out over the last 30%", () => {
-    expect(crowFrame(crow(), 0.6 * 0.075, false)!.alpha).toBeCloseTo(0.5);
-    expect(crowFrame(crow(), 0.6 * 0.5, false)!.alpha).toBe(1);
-    expect(crowFrame(crow(), 0.6 * 0.85, false)!.alpha).toBeCloseTo(0.5);
+    expect(crowFrame(crow(), 0.4 * 0.075, false)!.alpha).toBeCloseTo(0.5);
+    expect(crowFrame(crow(), 0.4 * 0.5, false)!.alpha).toBe(1);
+    expect(crowFrame(crow(), 0.4 * 0.85, false)!.alpha).toBeCloseTo(0.5);
   });
 
   it("grows from 0.6x to 1.2x its size over the flight", () => {
-    expect(crowFrame(crow(), 0.6 * 0.5, false)!.size).toBeCloseTo(30 * 0.9);
+    expect(crowFrame(crow(), 0.4 * 0.5, false)!.size).toBeCloseTo(30 * 0.9);
   });
 
   it("faces its velocity: forward plus the climb", () => {
     // At local 0.5: velocity (600, -320) per flight.
-    expect(crowFrame(crow(), 0.3, false)!.heading).toBeCloseTo(Math.atan2(-320, 600));
+    expect(crowFrame(crow(), 0.2, false)!.heading).toBeCloseTo(Math.atan2(-320, 600));
   });
 
   it("turns around when the flight plays backward, so crows fly head first", () => {
-    expect(crowFrame(crow(), 0.3, true)!.heading).toBeCloseTo(Math.atan2(-320, 600) + Math.PI);
+    expect(crowFrame(crow(), 0.2, true)!.heading).toBeCloseTo(Math.atan2(-320, 600) + Math.PI);
     const forward = crowFrame(crow(), 0.3, false)!;
     const backward = crowFrame(crow(), 0.3, true)!;
     expect([backward.x, backward.y, backward.alpha, backward.size]).toEqual([forward.x, forward.y, forward.alpha, forward.size]);
@@ -120,10 +131,18 @@ describe("crowFrame", () => {
 
   it("cycles 4 flap frames 6 times per flight, offset by the phase", () => {
     // local 0.5: 3 flaps done, frame 0; a phase of 0.25 shifts it by one frame.
-    expect(crowFrame(crow(), 0.3, false)!.frame).toBe(0);
-    expect(crowFrame(crow({ phase: 0.25 }), 0.3, false)!.frame).toBe(1);
+    expect(crowFrame(crow(), 0.2, false)!.frame).toBe(0);
+    expect(crowFrame(crow({ phase: 0.25 }), 0.2, false)!.frame).toBe(1);
     // local 0.6: 3.6 flaps, 0.6 of a cycle is frame 2.
-    expect(crowFrame(crow(), 0.6 * 0.6, false)!.frame).toBe(2);
+    expect(crowFrame(crow(), 0.4 * 0.6, false)!.frame).toBe(2);
+  });
+});
+
+describe("crows born on the dissolve front", () => {
+  it("leaves no crow in the air at the end of the phase, even the last one born", () => {
+    const last = crow({ delay: frontPassS(1) });
+    expect(crowFrame(last, 0.999, false)).toBeNull();
+    expect(crowFrame(last, frontPassS(1) + 0.01, false)).not.toBeNull();
   });
 });
 
@@ -163,8 +182,8 @@ describe("crowTrail", () => {
   it("drops copies outside the flight and returns nothing for a hidden crow", () => {
     // delay 0: s 0.02 and its first copy at 0.008 are in flight, the second copy at -0.004 is not.
     expect(crowTrail(crow(), 0.02, false)).toHaveLength(2);
-    // s 0.61: the crow has landed but both copies (0.586, 0.598) are still in flight.
-    expect(crowTrail(crow(), 0.61, false)).toEqual([]);
+    // s 0.41: the crow has landed but both copies (0.386, 0.398) are still in flight.
+    expect(crowTrail(crow(), 0.41, false)).toEqual([]);
     // Backward, just before the delay: the crow is hidden, its copies at 0.202 and 0.214 are not.
     expect(crowTrail(crow({ delay: 0.2 }), 0.19, true)).toEqual([]);
   });

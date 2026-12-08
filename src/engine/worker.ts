@@ -1,12 +1,13 @@
 import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
-import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow } from "../core/crows";
+import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow, type CrowFrame } from "../core/crows";
+import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
 import type { Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, sharinganEyes, tomoePoints, TOMOE_RING, type SharinganEye } from "../core/sharingan";
-import { maskToAlpha } from "../core/mask";
+import { createDissolveLock, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../core/dissolve";
 import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
@@ -48,8 +49,18 @@ let crowMs: number[] = [];
 // Spawned from the first person mask of VANISH or REAPPEAR, dropped when the phase ends.
 let crows: Crow[] | null = null;
 let crowSpawnOpen = false;
-// Each crow draws up to 3 sprites: two trail copies and itself.
-const crowData = new Float32Array(CROW_COUNT * 3 * CROW_FLOATS);
+// Locked per phase, so the front speed, order and raggedness stay stable while the mask moves.
+const dissolveLock = createDissolveLock();
+let dissolveNoise: Float32Array | null = null;
+let depthBuf: Float32Array | undefined;
+let timesBuf: Float32Array | undefined;
+// Last eye centres seen as fractions of the frame, from the face model: the eyes leave last. Kept from
+// VANISH through REAPPEAR in case the face is lost, cleared when a new seal starts.
+let eyeFocus: { x: number; y: number }[] = [];
+// Spawned with the crows of VANISH, falling on into VANISHED.
+let feathers: Feather[] | null = null;
+// Each crow draws up to 3 sprites (two trail copies and itself), each feather one.
+const crowData = new Float32Array((CROW_COUNT * 3 + FEATHER_COUNT) * CROW_FLOATS);
 // Off until the engine sends the stored settings: everyone in the call sees the overlay.
 let settings: Settings = { debugOverlay: false };
 let shownFps = 0;
@@ -96,7 +107,11 @@ function resetSession() {
   faceMs = [];
   crowMs = [];
   crows = null;
+  feathers = null;
   tomoeSpin = createTomoeSpin();
+  dissolveLock.reset();
+  dissolveNoise = null;
+  eyeFocus = [];
   lastState = "IDLE";
   // A renderer lost to a GPU reset gets another try with the next camera session.
   if (crowRenderer === null) crowRenderer = undefined;
@@ -195,23 +210,29 @@ function ensureCrowRenderer() {
   }
 }
 
-function drawCrows(s: number, reverse: boolean) {
-  if (!crows?.length) return;
+// Feathers first, so the crows fly over them.
+function drawSprites(effect: Effect, reverse: boolean) {
+  if (!crows?.length && !feathers?.length) return;
   ensureCrowRenderer();
   if (!crowRenderer) return;
   const start = performance.now();
   let count = 0;
-  for (const crow of crows) {
-    for (const f of crowTrail(crow, s, reverse)) {
-      const o = count++ * CROW_FLOATS;
-      crowData[o] = f.x;
-      crowData[o + 1] = f.y;
-      crowData[o + 2] = f.size;
-      crowData[o + 3] = f.heading;
-      crowData[o + 4] = f.alpha;
-      crowData[o + 5] = f.frame;
+  const put = (f: CrowFrame) => {
+    const o = count++ * CROW_FLOATS;
+    crowData[o] = f.x;
+    crowData[o + 1] = f.y;
+    crowData[o + 2] = f.size;
+    crowData[o + 3] = f.heading;
+    crowData[o + 4] = f.alpha;
+    crowData[o + 5] = f.frame;
+  };
+  if (feathers && effect.sinceVanishMs !== null) {
+    for (const feather of feathers) {
+      const f = featherFrame(feather, effect.sinceVanishMs);
+      if (f) put(f);
     }
   }
+  for (const crow of crows ?? []) for (const f of crowTrail(crow, effect.vanish, reverse)) put(f);
   if (count) {
     try {
       ctx.drawImage(crowRenderer.render(crowData, count, canvas.width, canvas.height), 0, 0);
@@ -223,11 +244,13 @@ function drawCrows(s: number, reverse: boolean) {
   crowMs.push(performance.now() - start);
 }
 
-// Red light on both irises, brighter as the charge builds.
+// Red light on both irises, brighter as the charge builds. The eyes are tracked even before they glow
+// (first frame of REAPPEAR), so the dissolve starts from where they are now.
 function eyeGlow(frame: VideoFrame, t: number, glow: number) {
-  if (glow <= 0) return;
   const landmarks = faceLandmarks(frame, t);
   if (!landmarks) return;
+  eyeFocus = sharinganEyes(landmarks, canvas.width, canvas.height, 1).map((eye) => ({ x: eye.x / canvas.width, y: eye.y / canvas.height }));
+  if (glow <= 0) return;
   const angle = tomoeSpin.update(t, glow);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
@@ -297,8 +320,8 @@ function drawSharingan(eye: SharinganEye, angle: number) {
   ctx.restore();
 }
 
-// Fills maskCanvas with the person mask of this frame; false if the segmenter gave none.
-function segment(frame: VideoFrame, t: number): boolean {
+// Fills maskCanvas with the part of the person the front has passed at s; false if the segmenter gave none.
+function segment(frame: VideoFrame, t: number, s: number): boolean {
   const height = Math.round((SEG_WIDTH * frame.displayHeight) / frame.displayWidth);
   if (segInput.height !== height) segInput.height = height;
   segInputCtx.drawImage(frame, 0, 0, SEG_WIDTH, height);
@@ -311,20 +334,37 @@ function segment(frame: VideoFrame, t: number): boolean {
       maskCanvas.height = mask.height;
     }
     const confidence = mask.getAsFloat32Array();
-    // The mask is only valid inside this callback: crows sample it here.
-    if (!crows && crowSpawnOpen) {
-      const points = sampleMaskPoints(confidence, mask.width, mask.height, CROW_COUNT, Math.random);
-      if (points.length) crows = spawnCrows(points, canvas.width, canvas.height, Math.random);
+    depthBuf = distanceInside(confidence, mask.width, mask.height, depthBuf);
+    if (dissolveNoise?.length !== confidence.length) {
+      dissolveNoise = noiseField(mask.width, mask.height, Math.random);
+      dissolveLock.reset();
     }
-    maskPixels = maskToAlpha(confidence, maskPixels);
+    // Mask pixels are indexed by their corner: shift the eye centres by half a pixel to match.
+    const points = eyeFocus.map((p) => ({ x: p.x * mask.width - 0.5, y: p.y * mask.height - 0.5 }));
+    const depth = depthBuf;
+    const { scale, reach } = dissolveLock.update(maxDepth(depth), points.length > 0, () => eyeReach(depth, mask.width, points));
+    timesBuf = dissolveTimes(depth, scale, dissolveNoise, reach === null ? undefined : { width: mask.width, points, reach }, timesBuf);
+    // The mask is only valid inside this callback: crows sample it here, each taking off as the front passes its point.
+    if (!crows && crowSpawnOpen) {
+      const birth = sampleMaskPoints(confidence, mask.width, mask.height, CROW_COUNT, Math.random);
+      const delays = birth.map((p) => frontPassS(timeAt(timesBuf!, mask.width, mask.height, p)));
+      if (birth.length) {
+        crows = spawnCrows(birth, canvas.width, canvas.height, Math.random, delays);
+        // Feathers only as the body breaks apart, not as it comes back.
+        if (lastState === "VANISH") {
+          feathers = spawnFeathers(birth.slice(0, FEATHER_COUNT), featherBirths(delays), canvas.width, canvas.height, Math.random);
+        }
+      }
+    }
+    maskPixels = dissolveAlpha(confidence, timesBuf, s, maskPixels);
     maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
     masked = true;
   });
   return masked;
 }
 
-// out = frame + (plate - frame) * mask * vanish, the blend compositeCpu specifies: the plate is cut
-// to the person's shape, then laid over the frame at the vanish opacity.
+// out = frame + (plate - frame) * alpha, alpha the person mask cut by the dissolve front: the plate
+// covers the body from its outline inward.
 function reveal(frame: VideoFrame, t: number, effect: Effect) {
   const plan = revealPlan(effect, hasPlate(), segmenter !== null);
   if (plan === "frame") return;
@@ -336,7 +376,7 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
   const start = performance.now();
   let masked = false;
   try {
-    masked = segment(frame, t);
+    masked = segment(frame, t, effect.vanish);
   } catch (err) {
     // Inference can fail after a successful load (GPU context lost): drop the segmenter, keep the feed.
     log(`segmenter failed, reveal off: ${err}`);
@@ -353,9 +393,7 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
   revealCtx.drawImage(maskCanvas, 0, 0, width, height);
   revealCtx.globalCompositeOperation = "source-in";
   revealCtx.drawImage(plateCanvas!, 0, 0, width, height);
-  ctx.globalAlpha = effect.vanish;
   ctx.drawImage(revealCanvas, 0, 0);
-  ctx.globalAlpha = 1;
 }
 
 const replyPlate = (id: number, reply: PlateReply | null) => self.postMessage({ type: "plate", id, reply } satisfies PlateWorkerReply);
@@ -439,8 +477,9 @@ function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
     canvas.width = frame.displayWidth;
     canvas.height = frame.displayHeight;
-    // Crows live in pixels of the old size: respawn them from the next mask.
+    // Crows and feathers live in pixels of the old size: respawn them from the next mask.
     crows = null;
+    feathers = null;
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -453,16 +492,23 @@ function draw(frame: VideoFrame, t: number) {
   freshSign = null;
   const state = machine.update(sealed, t);
   const effect = effects.update(state, t);
-  if (state !== lastState && (state === "VANISH" || state === "REAPPEAR")) send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
+  if (state !== lastState) {
+    dissolveLock.reset();
+    dissolveNoise = null;
+    if (state === "IDLE" || state === "CHARGING") eyeFocus = [];
+    if (state === "VANISH" || state === "REAPPEAR") send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
+  }
   lastState = state;
   crowSpawnOpen = effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
-  reveal(frame, t, effect);
+  // The eyes go under the reveal, so the plate covers the Sharingan as the face dissolves.
   if (effect.face) {
     eyeGlow(frame, t, effect.glow);
     ensureCrowRenderer();
   }
-  if (effect.segmenter) drawCrows(effect.vanish, state === "REAPPEAR");
-  else crows = null;
+  reveal(frame, t, effect);
+  if (!effect.segmenter) crows = null;
+  if (effect.sinceVanishMs === null) feathers = null;
+  drawSprites(effect, state === "REAPPEAR");
   shownFps = fps.tick(t);
 
   if (settings.debugOverlay) {

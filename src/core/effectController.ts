@@ -1,6 +1,6 @@
 import { CHARGE_MS, REAPPEAR_MS, VANISH_MS, type VanishState } from "./vanishStateMachine";
 
-export type Effect = { face: boolean; segmenter: boolean; glow: number; vanish: number };
+export type Effect = { face: boolean; segmenter: boolean; glow: number; vanish: number; sinceVanishMs: number | null };
 
 const ramp = (elapsedMs: number, durationMs: number) => Math.min(1, elapsedMs / durationMs);
 
@@ -8,11 +8,15 @@ const ramp = (elapsedMs: number, durationMs: number) => Math.min(1, elapsedMs / 
 export function createEffectController() {
   let current: VanishState | null = null;
   let enteredMs = 0;
+  // Feathers keep falling after the body is gone: a clock from the start of VANISH through VANISHED.
+  let vanishStartMs: number | null = null;
   return {
     update(state: VanishState, tMs: number): Effect {
       if (state !== current) {
         current = state;
         enteredMs = tMs;
+        if (state === "VANISH") vanishStartMs = tMs;
+        else if (state !== "VANISHED") vanishStartMs = null;
       }
       const elapsed = tMs - enteredMs;
       return {
@@ -29,6 +33,7 @@ export function createEffectController() {
           : state === "VANISHED" ? 1
           : state === "REAPPEAR" ? 1 - ramp(elapsed, REAPPEAR_MS)
           : 0,
+        sinceVanishMs: vanishStartMs === null ? null : tMs - vanishStartMs,
       };
     },
   };
