@@ -5,7 +5,7 @@ import { applyGain, backgroundGain, createGainTracker, smoothMask, type Gain } f
 import { lightningBolts, lightningFrame, lightningOrigins, type Bolt } from "../core/lightning";
 import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow, type CrowFrame } from "../core/crows";
 import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
-import type { Settings } from "../core/settings";
+import { DEFAULT_SETTINGS, type Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, pinwheelBlades, type SharinganEye, sharinganEyes, spinRate, TOMOE_RING, tomoePoints } from "../core/sharingan";
@@ -70,7 +70,7 @@ let feathers: Feather[] | null = null;
 // Each crow draws up to 3 sprites (two trail copies and itself), each feather one.
 const crowData = new Float32Array((CROW_COUNT * 3 + FEATHER_COUNT) * CROW_FLOATS);
 // Off until the engine sends the stored settings: everyone in the call sees the overlay.
-let settings: Settings = { debugOverlay: false };
+let settings: Settings = DEFAULT_SETTINGS;
 let shownFps = 0;
 // Landmarks are normalized, so a 640 px copy keeps the irises at about 10 px across, enough for the iris model.
 const FACE_WIDTH = 640;
