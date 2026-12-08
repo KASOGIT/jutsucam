@@ -17,12 +17,22 @@ const shutdown = (slot: Slot) => {
 };
 
 // The output stands in for the real device: Meet reads its label and settings and adapts it with
-// applyConstraints. The device stops once the output and every clone of it are stopped.
+// applyConstraints. The device stops once the output and every clone of it are stopped, and when
+// the device itself ends (unplugged, revoked) the output ends too so Meet can pick another one.
 function disguise(output: MediaStreamTrack, slot: Slot, current: Active): MediaStreamTrack {
   const { raw } = current;
   let live = 0;
+  const wrapped: MediaStreamTrack[] = [];
+  raw.addEventListener("ended", () => {
+    for (const track of wrapped) {
+      track.stop();
+      track.dispatchEvent(new Event("ended"));
+    }
+    if (slot.active === current) shutdown(slot);
+  });
   const wrap = (track: MediaStreamTrack): MediaStreamTrack => {
     live++;
+    wrapped.push(track);
     let stopped = false;
     const stop = track.stop.bind(track);
     const clone = track.clone.bind(track);
@@ -56,6 +66,8 @@ export function installHook(mediaDevices: MediaDevices, deps: HookDeps): void {
       return null;
     });
     if (!pipeline) return raw;
+    // Another audio request may have finished while this one awaited: the latest one wins.
+    shutdown(audio);
     const current = { raw, pipeline };
     audio.active = current;
     return disguise(pipeline.output, audio, current);

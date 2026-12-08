@@ -12,6 +12,10 @@ type FakeTrack = {
   getConstraints(): MediaTrackConstraints;
   applyConstraints(c?: MediaTrackConstraints): Promise<void>;
   applied?: MediaTrackConstraints;
+  listeners: Record<string, (() => void)[]>;
+  addEventListener(type: string, fn: () => void): void;
+  dispatchEvent(e: { type: string }): boolean;
+  fire(type: string): void;
 };
 const track = (kind: string, label = ""): FakeTrack => ({
   kind,
@@ -23,6 +27,10 @@ const track = (kind: string, label = ""): FakeTrack => ({
   getCapabilities: () => ({}),
   getConstraints: () => ({}),
   async applyConstraints(c) { this.applied = c; },
+  listeners: {},
+  addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+  dispatchEvent(e) { this.fire(e.type); return true; },
+  fire(type) { for (const fn of this.listeners[type] ?? []) fn(); },
 });
 const camera = () => {
   const t = track("video", "FaceTime HD Camera");
@@ -273,5 +281,29 @@ describe("getUserMedia hook, microphone mix", () => {
     expect(mixes[1].close).not.toHaveBeenCalled();
     expect(pipelines[0].close).not.toHaveBeenCalled();
     expect(cam.stopped).toBe(false);
+  });
+
+  it("closes the first mix when two audio requests overlap", async () => {
+    const mics = [mic(), mic()];
+    let i = 0;
+    const { gum, mixes } = setup(async () => stream([mics[i++]]), "ok");
+    await Promise.all([gum({ audio: true }), gum({ audio: true })]);
+    expect(mixes).toHaveLength(2);
+    expect(mixes[0].close).toHaveBeenCalled();
+    expect(mics[0].stopped).toBe(true);
+    expect(mixes[1].close).not.toHaveBeenCalled();
+    expect(mics[1].stopped).toBe(false);
+  });
+
+  it("ends the output and closes the mix when the real mic ends", async () => {
+    const raw = mic();
+    const { gum, mixes } = setup(async () => stream([raw]), "ok");
+    const out = (await gum({ audio: true })).getTracks()[0];
+    let ended = 0;
+    out.addEventListener("ended", () => ended++);
+    raw.fire("ended");
+    expect(ended).toBe(1);
+    expect(out.stopped).toBe(true);
+    expect(mixes[0].close).toHaveBeenCalled();
   });
 });

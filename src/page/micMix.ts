@@ -9,18 +9,31 @@ export type MicMix = Pipeline & { play(cue: SoundCue): void };
 // send silence, so the caller gets null and keeps the raw mic.
 export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null> {
   const ctx = new AudioContext();
-  await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, RESUME_TIMEOUT_MS))]);
-  if (ctx.state !== "running") {
-    console.warn(`[vanishcam] audio context ${ctx.state}, sending the raw mic`);
+  let dest: MediaStreamAudioDestinationNode;
+  let fx: GainNode;
+  let noise: AudioBuffer;
+  try {
+    await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, RESUME_TIMEOUT_MS))]);
+    if (ctx.state !== "running") {
+      console.warn(`[vanishcam] audio context ${ctx.state}, sending the raw mic`);
+      void ctx.close();
+      return null;
+    }
+    dest = ctx.createMediaStreamDestination();
+    ctx.createMediaStreamSource(new MediaStream([raw])).connect(dest);
+    fx = ctx.createGain();
+    fx.connect(dest);
+    noise = noiseBuffer(ctx);
+  } catch (err) {
     void ctx.close();
-    return null;
+    throw err;
   }
-  const dest = ctx.createMediaStreamDestination();
-  ctx.createMediaStreamSource(new MediaStream([raw])).connect(dest);
-  const fx = ctx.createGain();
-  fx.connect(dest);
-  const noise = noiseBuffer(ctx);
-  ctx.onstatechange = () => console.info(`[vanishcam] audio context ${ctx.state}`);
+  // A context that stops later (OS audio session, device change) would mute the call: restart it.
+  ctx.onstatechange = () => {
+    if (ctx.state === "running" || ctx.state === "closed") return;
+    console.warn(`[vanishcam] audio context ${ctx.state}, resuming`);
+    ctx.resume().catch((err) => console.warn("[vanishcam] audio context did not resume", err));
+  };
 
   return {
     output: dest.stream.getAudioTracks()[0],

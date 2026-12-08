@@ -113,7 +113,7 @@ Unverified condition: frames must cross from the page to the extension iframe, w
 - `compositeCpu`: in VANISHED the output equals the plate; with an empty mask the output equals the input frame.
 - Hook, with a fake `mediaDevices`:
   - when the engine stops producing frames for 500 ms, the output switches to the raw frames
-  - an audio-only request is untouched
+  - an audio-only request is untouched (until M3 sound: with the mic mix, its mic is swapped for the mix)
   - a rejection is rethrown
   - `stop()` stops the real track
   - two calls leave one pipeline
