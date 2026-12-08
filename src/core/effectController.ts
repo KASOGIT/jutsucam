@@ -1,11 +1,12 @@
 import { CHARGE_MS, REAPPEAR_MS, VANISH_MS, type VanishState } from "./vanishStateMachine";
 
-export type Effect = { face: boolean; segmenter: boolean; glow: number; vanish: number; sinceVanishMs: number | null; morph: number; flare: number };
+export type Effect = { face: boolean; segmenter: boolean; glow: number; vanish: number; sinceVanishMs: number | null; morph: number; flare: number; atmosphere: number; lightning: number | null };
 
 const ramp = (elapsedMs: number, durationMs: number) => Math.min(1, elapsedMs / durationMs);
 // The Mangekyō forms over the last 400 ms of the charge.
 const MORPH_START_MS = 600;
 const FLARE_MS = 300;
+const LIGHTNING_MS = 800;
 
 // Which extra models run and how far the glow and the vanish have gone, from the state and the time spent in it.
 export function createEffectController() {
@@ -42,6 +43,12 @@ export function createEffectController() {
           : state === "IDLE" ? 0
           : 1,
         flare: state === "VANISH" ? 1 - ramp(elapsed, FLARE_MS) : 0,
+        // The genjutsu builds with the charge and lifts as the body goes, leaving a plain empty room.
+        atmosphere:
+          state === "CHARGING" ? ramp(elapsed, CHARGE_MS)
+          : state === "VANISH" ? 1 - ramp(elapsed, VANISH_MS)
+          : 0,
+        lightning: state === "VANISH" && elapsed < LIGHTNING_MS ? elapsed / LIGHTNING_MS : null,
       };
     },
   };

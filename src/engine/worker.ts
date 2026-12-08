@@ -1,6 +1,7 @@
 import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
+import { lightningBolts, lightningFrame, lightningOrigins, type Bolt } from "../core/lightning";
 import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow, type CrowFrame } from "../core/crows";
 import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
 import type { Settings } from "../core/settings";
@@ -46,6 +47,12 @@ let faceMs: number[] = [];
 let fps = createFpsCounter();
 let crowRenderer: ReturnType<typeof createCrowRenderer> | undefined;
 let crowMs: number[] = [];
+let atmosphereMs: number[] = [];
+// The lightning keeps the origins where the seal fired; each re-strike draws a new set of bolts.
+let boltOrigins: { x: number; y: number }[] | null = null;
+let boltSeed = 0;
+let boltStrike = -1;
+let bolts: Bolt[] = [];
 // Spawned from the first person mask of VANISH or REAPPEAR, dropped when the phase ends.
 let crows: Crow[] | null = null;
 let crowSpawnOpen = false;
@@ -106,6 +113,8 @@ function resetSession() {
   segMs = [];
   faceMs = [];
   crowMs = [];
+  atmosphereMs = [];
+  boltOrigins = null;
   crows = null;
   feathers = null;
   tomoeSpin = createTomoeSpin();
@@ -208,6 +217,70 @@ function ensureCrowRenderer() {
     log(`crow renderer failed: ${err}`);
     crowRenderer = null;
   }
+}
+
+// The genjutsu: colors pulled toward red, dark red edges closing in, and the seal's lightning.
+function drawAtmosphere(effect: Effect) {
+  const a = effect.atmosphere;
+  const { width: w, height: h } = canvas;
+  if (effect.lightning === null) boltOrigins = null;
+  if (a <= 0 && effect.lightning === null) return;
+  const start = performance.now();
+  if (a > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = "color";
+    ctx.globalAlpha = 0.7 * a;
+    ctx.fillStyle = "#b00000";
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    const r = Math.hypot(w, h) / 2;
+    const vignette = ctx.createRadialGradient(w / 2, h / 2, r * 0.35, w / 2, h / 2, r);
+    vignette.addColorStop(0, "rgba(20, 0, 0, 0)");
+    vignette.addColorStop(1, `rgba(20, 0, 0, ${0.85 * a})`);
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+  if (effect.lightning !== null) drawLightning(effect.lightning, w, h);
+  atmosphereMs.push(performance.now() - start);
+}
+
+function drawLightning(p: number, w: number, h: number) {
+  const { reach, alpha, strike } = lightningFrame(p);
+  if (alpha <= 0) return;
+  if (!boltOrigins) {
+    boltOrigins = lightningOrigins(eyeFocus, w, h);
+    boltSeed = (Math.random() * 2 ** 32) >>> 0;
+    boltStrike = -1;
+  }
+  if (strike !== boltStrike) {
+    bolts = lightningBolts(boltOrigins, w, h, boltSeed + strike);
+    boltStrike = strike;
+  }
+  const paths: { x: number; y: number }[][] = [];
+  for (const bolt of bolts) {
+    const shown = Math.max(2, Math.ceil(reach * (bolt.main.length - 1)) + 1);
+    paths.push(bolt.main.slice(0, shown));
+    // A fork shows once the bolt has passed the point it leaves from.
+    for (const branch of bolt.branches) if (bolt.main.indexOf(branch[0]) < shown - 1) paths.push(branch);
+  }
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  // A wide purple glow, a brighter inner glow, then a near-black core.
+  for (const [width, color] of [
+    [h * 0.016, `rgba(130, 40, 255, ${0.35 * alpha})`],
+    [h * 0.007, `rgba(185, 110, 255, ${0.6 * alpha})`],
+    [Math.max(1, h * 0.0025), `rgba(12, 0, 22, ${alpha})`],
+  ] as const) {
+    ctx.lineWidth = width;
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    for (const path of paths) path.forEach((pt, i) => (i ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y)));
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // Feathers first, so the crows fly over them.
@@ -557,6 +630,7 @@ function draw(frame: VideoFrame, t: number) {
     ensureCrowRenderer();
   }
   reveal(frame, t, effect);
+  drawAtmosphere(effect);
   if (!effect.segmenter) crows = null;
   if (effect.sinceVanishMs === null) feathers = null;
   drawSprites(effect, state === "REAPPEAR");
@@ -581,11 +655,12 @@ function draw(frame: VideoFrame, t: number) {
 
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, ${shownFps} fps`);
     signMs = [];
     segMs = [];
     faceMs = [];
     crowMs = [];
+    atmosphereMs = [];
     lastReportMs = t;
   }
 }
