@@ -5,6 +5,8 @@ export type HandLandmarkerLike = {
   handedness: { score: number }[][];
 };
 
+// The handedness score is the left/right confidence, not presence: hands below the landmarker's
+// minHandPresenceConfidence are already absent from the result.
 export function toHandFrame(result: HandLandmarkerLike, width: number, height: number): HandFrame {
   return {
     width,

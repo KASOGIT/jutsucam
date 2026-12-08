@@ -28,6 +28,7 @@ function download(recording: Recording) {
 // Dev tool, from the Meet console: vanishcam.record(5) saves 5 s of hand landmarks as a fixture.
 (window as unknown as { vanishcam: unknown }).vanishcam = {
   record(seconds = 5) {
+    if (!(seconds > 0 && seconds <= 30)) return console.info("[vanishcam] record(seconds): 0 < seconds <= 30");
     const ok = currentEngine?.record(seconds * 1000) ?? false;
     console.info(ok ? `[vanishcam] recording ${seconds} s` : "[vanishcam] engine not ready, turn the camera on");
   },
@@ -40,18 +41,19 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
   const relay = createFrameRelay({ engineTimeoutMs: ENGINE_TIMEOUT_MS, inFlightTimeoutMs: ENGINE_TIMEOUT_MS });
   let latest: VideoFrame | null = null;
   let shown: VideoFrame | null = null;
-  let statsStartMs = performance.now();
+  let statsStartMs = -1;
   let processed = 0;
   let roundTripMs = 0;
 
   const engine = connectEngine({
     onFrame(frame, sentMs) {
       const now = performance.now();
+      if (statsStartMs < 0) statsStartMs = now;
+      processed += 1;
+      roundTripMs += now - sentMs;
       if (!relay.onProcessed(sentMs, now)) return frame.close();
       latest?.close();
       latest = frame;
-      processed += 1;
-      roundTripMs += now - sentMs;
       if (now - statsStartMs >= STATS_EVERY_MS) {
         const fps = (processed * 1000) / (now - statsStartMs);
         console.info(`[vanishcam] processed ${fps.toFixed(1)} fps, round trip ${(roundTripMs / processed).toFixed(1)} ms`);

@@ -13,11 +13,21 @@ let landmarker: HandLandmarker | null = null;
 let landmarkerLoading: Promise<void> | null = null;
 let detectMs: number[] = [];
 let lastReportMs = 0;
-const seal = createSealDetector();
+let seal = createSealDetector();
 // No plate capture until slice 3: run the whole sequence so it can be watched on the feed.
-const machine = createVanishStateMachine({ hasPlate: () => true });
-const recorder = createRecorder();
+let machine = createVanishStateMachine({ hasPlate: () => true });
+let recorder = createRecorder();
 let recordingUntil = -Infinity;
+let pendingRecordMs = 0;
+
+// A new connection is a new camera session: no state carries over from the previous one.
+function resetSession() {
+  seal = createSealDetector();
+  machine = createVanishStateMachine({ hasPlate: () => true });
+  recorder = createRecorder();
+  recordingUntil = -Infinity;
+  pendingRecordMs = 0;
+}
 
 const send = (msg: EngineMessage, transfer: Transferable[] = []) => port?.postMessage(msg, transfer);
 const log = (message: string) => send({ type: "log", message });
@@ -95,8 +105,6 @@ async function reply(t: number, timestamp: number) {
   send({ type: "frame", t, buffer: data.buffer, init }, [data.buffer]);
 }
 
-let pendingRecordMs = 0;
-
 async function onFrame(msg: Extract<EngineMessage, { type: "frame" }>) {
   if (pendingRecordMs) {
     recorder.start(msg.t, pendingRecordMs);
@@ -123,7 +131,8 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
   } else if (msg.type === "frame") {
     onFrame(msg).catch(fail);
   } else if (msg.type === "record") {
-    pendingRecordMs = msg.ms;
+    if (landmarker) pendingRecordMs = msg.ms;
+    else log("hand landmarker not ready, nothing recorded");
   }
 }
 
@@ -131,6 +140,7 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 self.onmessage = (event: MessageEvent) => {
   if (event.data?.type !== CONNECT) return;
   port?.close();
+  resetSession();
   port = event.ports[0];
   port.onmessage = onPortMessage;
   // A VideoFrame from another agent cluster cannot be deserialized here: tell the page to copy pixels.
