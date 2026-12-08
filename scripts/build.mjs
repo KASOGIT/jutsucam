@@ -11,6 +11,7 @@ await build({
     engine: "src/engine/engine.ts",
     worker: "src/engine/worker.ts",
     signer: "src/engine/signer.ts",
+    popup: "src/popup/popup.ts",
   },
   outdir: "dist",
   bundle: true,
@@ -21,6 +22,10 @@ await build({
 });
 await copyFile("src/manifest.json", "dist/manifest.json");
 await copyFile("src/engine/engine.html", "dist/engine.html");
+await copyFile("src/popup/popup.html", "dist/popup.html");
+await copyFile("src/popup/popup.css", "dist/popup.css");
+await cp("src/styles", "dist/styles", { recursive: true });
+await cp("fonts", "dist/fonts", { recursive: true });
 for (const f of ["vision_wasm_internal.js", "vision_wasm_internal.wasm"]) await copyFile(`${WASM}/${f}`, `dist/wasm/${f}`);
 await mkdir("dist/ort", { recursive: true });
 await copyFile("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", "dist/ort/ort-wasm-simd-threaded.wasm");

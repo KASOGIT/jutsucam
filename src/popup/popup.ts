@@ -1,0 +1,48 @@
+import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "../core/capturePanel";
+import { PLATE_CAPTURE, PLATE_STATUS, type PlateCommand } from "../engine/protocol";
+
+const REPLY_TIMEOUT_MS = 2000;
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const preview = $<HTMLImageElement>("preview");
+const empty = $("empty");
+const countdown = $("countdown");
+const message = $("message");
+const button = $<HTMLButtonElement>("capture");
+
+let state = initialPanel;
+let timer: ReturnType<typeof setInterval> | undefined;
+
+// The engine iframe in a Meet tab answers; no Meet tab, or none with a live camera, means null.
+function ask(type: PlateCommand): Promise<PlateReply | null> {
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), REPLY_TIMEOUT_MS));
+  const reply = chrome.runtime.sendMessage({ type }).then((r: PlateReply | undefined) => r ?? null, () => null);
+  return Promise.race([reply, timeout]);
+}
+
+function dispatch(event: PanelEvent) {
+  const before = state.phase;
+  state = panelReducer(state, event);
+  render();
+  if (before === "idle" && state.phase === "counting") timer = setInterval(() => dispatch({ type: "tick" }), 1000);
+  if (before === "counting" && state.phase === "capturing") {
+    clearInterval(timer);
+    ask(PLATE_CAPTURE).then((reply) => dispatch({ type: "captured", reply }));
+  }
+}
+
+function render() {
+  preview.hidden = !state.preview;
+  if (state.preview) preview.src = state.preview;
+  empty.hidden = Boolean(state.preview);
+  countdown.hidden = state.phase === "idle";
+  countdown.textContent = state.phase === "counting" ? String(state.remaining) : "...";
+  message.hidden = !state.message;
+  message.textContent = state.message?.text ?? "";
+  if (state.message) message.dataset.kind = state.message.kind;
+  button.disabled = state.phase !== "idle";
+  button.textContent = state.hasPlate ? "Recapture empty room" : "Capture empty room";
+}
+
+button.addEventListener("click", () => dispatch({ type: "start" }));
+render();
+ask(PLATE_STATUS).then((reply) => dispatch({ type: "status", reply }));

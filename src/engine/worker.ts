@@ -1,8 +1,11 @@
+import type { PlateReply } from "../core/capturePanel";
 import { createEffectController } from "../core/effectController";
+import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine } from "../core/vanishStateMachine";
-import { CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode } from "./protocol";
+import { CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply } from "./protocol";
+import { idbPlateBackend } from "./idbPlateBackend";
 
 const canvas = new OffscreenCanvas(1, 1);
 // Buffer transport reads the pixels back every frame.
@@ -21,8 +24,15 @@ let shownSign: SignSample | null = null;
 let signMs: number[] = [];
 const signCanvas = new OffscreenCanvas(YOLOX_SIZE, YOLOX_SIZE);
 const signCtx = signCanvas.getContext("2d", { willReadFrequently: true })!;
-// No plate capture until slice 3: run the whole sequence so it can be watched on the feed.
-let machine = createVanishStateMachine({ hasPlate: () => true });
+const plates = createPlateStore(idbPlateBackend());
+let plate: Plate | null = null;
+const plateLoading = plates.load().then((p) => (plate = p));
+let pendingCaptures: number[] = [];
+let lastFrameMs = -Infinity;
+const CAMERA_LIVE_MS = 1000;
+const PREVIEW_WIDTH = 240;
+const hasPlate = () => plate !== null;
+let machine = createVanishStateMachine({ hasPlate });
 let effects = createEffectController();
 
 // A new connection is a new camera session: no state carries over from the previous one.
@@ -31,13 +41,55 @@ function resetSession() {
   seal = createSignSealDetector();
   freshSign = null;
   shownSign = null;
-  machine = createVanishStateMachine({ hasPlate: () => true });
+  machine = createVanishStateMachine({ hasPlate });
   effects = createEffectController();
 }
 
 const send = (msg: EngineMessage, transfer: Transferable[] = []) => port?.postMessage(msg, transfer);
 const log = (message: string) => send({ type: "log", message });
 const fail = (err: unknown) => send({ type: "error", message: String(err) });
+
+const replyPlate = (id: number, reply: PlateReply | null) => self.postMessage({ type: "plate", id, reply } satisfies PlateWorkerReply);
+
+async function preview(p: Plate): Promise<string> {
+  const height = Math.round((p.height * PREVIEW_WIDTH) / p.width);
+  const full = new OffscreenCanvas(p.width, p.height);
+  full.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(p.data), p.width, p.height), 0, 0);
+  const small = new OffscreenCanvas(PREVIEW_WIDTH, height);
+  small.getContext("2d")!.drawImage(full, 0, 0, PREVIEW_WIDTH, height);
+  const blob = await small.convertToBlob({ type: "image/jpeg", quality: 0.8 });
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function plateStatus(): Promise<PlateReply> {
+  await plateLoading;
+  return plate ? { has: true, preview: await preview(plate) } : { has: false };
+}
+
+async function onPlateRequest({ type, id }: PlateRequest) {
+  if (type !== PLATE_CAPTURE) return replyPlate(id, await plateStatus());
+  if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyPlate(id, null);
+  pendingCaptures.push(id);
+}
+
+// The raw frame, before any overlay, becomes the plate.
+async function capturePlate(ids: number[]) {
+  const { width, height } = canvas;
+  const next: Plate = { width, height, data: ctx.getImageData(0, 0, width, height).data };
+  try {
+    await plates.save(next);
+    plate = next;
+    const status = await plateStatus();
+    for (const id of ids) replyPlate(id, status);
+  } catch (err) {
+    for (const id of ids) replyPlate(id, { has: hasPlate(), error: `plate not saved: ${err}` });
+  }
+}
 
 function startSigner() {
   signer = new Worker(new URL("./signer.js", self.location.href).href);
@@ -82,6 +134,10 @@ function draw(frame: VideoFrame, t: number) {
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
+  if (pendingCaptures.length) {
+    capturePlate(pendingCaptures);
+    pendingCaptures = [];
+  }
   ctx.fillStyle = "rgba(0, 0, 180, 0.25)";
   ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = "white";
@@ -95,7 +151,7 @@ function draw(frame: VideoFrame, t: number) {
   const state = machine.update(sealed, t);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${state}${sealed ? "  SEAL" : ""}`, 40, 90);
+  ctx.fillText(`${state}${sealed ? "  SEAL" : ""}${plate ? "" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
@@ -126,6 +182,7 @@ async function reply(t: number, timestamp: number) {
 }
 
 async function onFrame(msg: Extract<EngineMessage, { type: "frame" }>) {
+  lastFrameMs = performance.now();
   const frame = unpackFrame(msg);
   try {
     draw(frame, msg.t);
@@ -150,6 +207,10 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 
 // One page connection at a time: a new pipeline (camera toggle) replaces the previous port.
 self.onmessage = (event: MessageEvent) => {
+  if (event.data?.type === PLATE_STATUS || event.data?.type === PLATE_CAPTURE) {
+    onPlateRequest(event.data).catch((err) => replyPlate(event.data.id, { has: hasPlate(), error: String(err) }));
+    return;
+  }
   if (event.data?.type !== CONNECT) return;
   port?.close();
   resetSession();

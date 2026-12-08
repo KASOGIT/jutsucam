@@ -1,3 +1,4 @@
+import type { PlateReply } from "../core/capturePanel";
 export const ENGINE_IFRAME_ID = "vanishcam-engine";
 export const CONNECT = "vanishcam-connect";
 export const MEET_ORIGIN = "https://meet.google.com";
@@ -51,3 +52,10 @@ export type SignerReply =
   | { type: "failed"; message: string }
   | { type: "sign"; id: number; sample: { classId: number; score: number }; ms: number }
   | { type: "error"; id: number; message: string };
+
+// Popup -> engine page (chrome.runtime) -> worker. A capture reply of null means this engine has no live camera.
+export const PLATE_STATUS = "vanishcam-plate-status";
+export const PLATE_CAPTURE = "vanishcam-plate-capture";
+export type PlateCommand = typeof PLATE_STATUS | typeof PLATE_CAPTURE;
+export type PlateRequest = { type: PlateCommand; id: number };
+export type PlateWorkerReply = { type: "plate"; id: number; reply: PlateReply | null };
