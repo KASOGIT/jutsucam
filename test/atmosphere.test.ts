@@ -3,7 +3,9 @@ import { shockCenter, shockRing } from "../src/core/atmosphere";
 
 describe("shockCenter", () => {
   it("sits between the eyes in pixels", () => {
-    expect(shockCenter([{ x: 0.4, y: 0.3 }, { x: 0.6, y: 0.4 }], 1280, 720)).toEqual({ x: 640, y: 252 });
+    const c = shockCenter([{ x: 0.4, y: 0.3 }, { x: 0.6, y: 0.4 }], 1280, 720);
+    expect(c.x).toBeCloseTo(640);
+    expect(c.y).toBeCloseTo(252);
   });
 
   it("falls back to the frame center with no eyes", () => {

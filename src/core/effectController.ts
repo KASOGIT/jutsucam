@@ -6,6 +6,7 @@ const ramp = (elapsedMs: number, durationMs: number) => Math.min(1, elapsedMs / 
 // The Mangekyō forms over the last 400 ms of the charge.
 const MORPH_START_MS = 600;
 const FLARE_MS = 300;
+const SHOCK_MS = 500;
 
 // Which extra models run and how far the glow and the vanish have gone, from the state and the time spent in it.
 export function createEffectController() {
@@ -42,8 +43,12 @@ export function createEffectController() {
           : state === "IDLE" ? 0
           : 1,
         flare: state === "VANISH" ? 1 - ramp(elapsed, FLARE_MS) : 0,
-        atmosphere: -1,
-        shock: -1,
+        // The genjutsu builds with the charge and lifts as the body goes, leaving a plain empty room.
+        atmosphere:
+          state === "CHARGING" ? ramp(elapsed, CHARGE_MS)
+          : state === "VANISH" ? 1 - ramp(elapsed, VANISH_MS)
+          : 0,
+        shock: state === "VANISH" && elapsed < SHOCK_MS ? elapsed / SHOCK_MS : null,
       };
     },
   };

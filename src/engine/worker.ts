@@ -1,6 +1,7 @@
 import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
+import { shockCenter, shockRing } from "../core/atmosphere";
 import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow, type CrowFrame } from "../core/crows";
 import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
 import type { Settings } from "../core/settings";
@@ -57,6 +58,7 @@ let timesBuf: Float32Array | undefined;
 // Last eye centres seen as fractions of the frame, from the face model: the eyes leave last. Kept from
 // VANISH through REAPPEAR in case the face is lost, cleared when a new seal starts.
 let eyeFocus: { x: number; y: number }[] = [];
+const SHOCK_ZOOM = 0.04;
 // Spawned with the crows of VANISH, falling on into VANISHED.
 let feathers: Feather[] | null = null;
 // Each crow draws up to 3 sprites (two trail copies and itself), each feather one.
@@ -208,6 +210,52 @@ function ensureCrowRenderer() {
     log(`crow renderer failed: ${err}`);
     crowRenderer = null;
   }
+}
+
+// The genjutsu: colors pulled toward red, dark red edges closing in, and the seal's shockwave.
+function drawAtmosphere(effect: Effect) {
+  const a = effect.atmosphere;
+  const { width: w, height: h } = canvas;
+  if (effect.shock !== null) {
+    const ring = shockRing(effect.shock, shockCenter(eyeFocus, w, h), w, h);
+    if (ring.alpha > 0 && ring.width > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, ring.radius + ring.width / 2, 0, Math.PI * 2);
+      ctx.arc(ring.x, ring.y, Math.max(0, ring.radius - ring.width / 2), 0, Math.PI * 2, true);
+      ctx.clip();
+      // A lens ripple: the frame inside the band, zoomed about the center.
+      const zoom = 1 + SHOCK_ZOOM * ring.alpha;
+      ctx.translate(ring.x, ring.y);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-ring.x, -ring.y);
+      ctx.drawImage(canvas, 0, 0);
+      ctx.restore();
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = `rgba(255, 120, 100, ${0.35 * ring.alpha})`;
+      ctx.lineWidth = Math.max(1, ring.width * 0.15);
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, ring.radius + ring.width / 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  if (a <= 0) return;
+  ctx.save();
+  ctx.globalCompositeOperation = "color";
+  ctx.globalAlpha = 0.7 * a;
+  ctx.fillStyle = "#b00000";
+  ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = 1;
+  const r = Math.hypot(w, h) / 2;
+  const vignette = ctx.createRadialGradient(w / 2, h / 2, r * 0.35, w / 2, h / 2, r);
+  vignette.addColorStop(0, "rgba(20, 0, 0, 0)");
+  vignette.addColorStop(1, `rgba(20, 0, 0, ${0.85 * a})`);
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
 }
 
 // Feathers first, so the crows fly over them.
@@ -557,6 +605,7 @@ function draw(frame: VideoFrame, t: number) {
     ensureCrowRenderer();
   }
   reveal(frame, t, effect);
+  drawAtmosphere(effect);
   if (!effect.segmenter) crows = null;
   if (effect.sinceVanishMs === null) feathers = null;
   drawSprites(effect, state === "REAPPEAR");
