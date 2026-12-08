@@ -30,7 +30,7 @@ export function sampleMaskPoints(mask: Float32Array, width: number, height: numb
   });
 }
 
-export function spawnCrows(points: Point[], width: number, height: number, rand: () => number): Crow[] {
+export function spawnCrows(points: Point[], width: number, height: number, rand: () => number, _delays?: number[]): Crow[] {
   if (!points.length) return [];
   const px = points.map((p) => ({ x: p.x * width, y: p.y * height }));
   const cx = px.reduce((a, p) => a + p.x, 0) / px.length;

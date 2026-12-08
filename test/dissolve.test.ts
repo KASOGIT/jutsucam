@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dissolveAlpha, dissolveTimes, distanceInside, eyeReach, maxDepth, noiseField } from "../src/core/dissolve";
+import { dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../src/core/dissolve";
 
 // 5x5 mask, a 3x3 person block in the middle.
 const block = () => {
@@ -184,6 +184,36 @@ describe("dissolveTimes with the eyes", () => {
       expect(v).toBeGreaterThanOrEqual(0);
       expect(v).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+describe("frontPassS", () => {
+  it("is when the front is halfway through a pixel: its alpha is neither 0 nor full", () => {
+    for (const time of [0, 0.3, 0.7, 1]) {
+      const a = dissolveAlpha(new Float32Array([1]), new Float32Array([time]), frontPassS(time))[3];
+      expect(a).toBeGreaterThan(0);
+      expect(a).toBeLessThan(255);
+    }
+  });
+
+  it("comes later for a later pixel, and by 0.6 for the last one", () => {
+    expect(frontPassS(0)).toBeGreaterThan(0);
+    expect(frontPassS(0.5)).toBeGreaterThan(frontPassS(0.2));
+    expect(frontPassS(1)).toBeLessThanOrEqual(0.6);
+  });
+});
+
+describe("timeAt", () => {
+  it("reads the time of the mask pixel under a normalized point", () => {
+    // 4x2 mask: the point (0.6, 0.75) falls in column 2, row 1.
+    const times = new Float32Array([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]);
+    expect(timeAt(times, 4, 2, { x: 0.6, y: 0.75 })).toBeCloseTo(0.6);
+    expect(timeAt(times, 4, 2, { x: 0.01, y: 0.01 })).toBe(0);
+  });
+
+  it("clamps a point on the far edge to the last pixel", () => {
+    const times = new Float32Array([0, 0.1, 0.2, 0.3]);
+    expect(timeAt(times, 2, 2, { x: 1, y: 1 })).toBeCloseTo(0.3);
   });
 });
 

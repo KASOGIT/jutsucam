@@ -119,3 +119,11 @@ export function dissolveAlpha(
   }
   return rgba;
 }
+
+export function frontPassS(_time: number): number {
+  return 0;
+}
+
+export function timeAt(_times: Float32Array, _width: number, _height: number, _point: { x: number; y: number }): number {
+  return -1;
+}
