@@ -1,5 +1,5 @@
 type Point = { x: number; y: number };
-export type Bolt = { main: Point[]; branches: Point[][] };
+export type Bolt = { main: Point[]; branches: { from: number; points: Point[] }[] };
 export type LightningFrame = { reach: number; alpha: number; strike: number };
 
 export const BOLT_COUNT = 8;
@@ -11,11 +11,14 @@ const JAG = 0.06;
 const BRANCHES = 2;
 const BRANCH_STEPS = 8;
 const BRANCH_LENGTH = 0.2;
+// An eye at the frame edge would fire half its bolts along the border.
+const EDGE_INSET = 0.02;
 
 // Each tracked eye in px, else the frame center; eyes are fractions of the frame.
 export function lightningOrigins(eyes: Point[], width: number, height: number): Point[] {
   if (!eyes.length) return [{ x: width / 2, y: height / 2 }];
-  return eyes.map((e) => ({ x: e.x * width, y: e.y * height }));
+  const inset = (v: number) => Math.min(1 - EDGE_INSET, Math.max(EDGE_INSET, v));
+  return eyes.map((e) => ({ x: inset(e.x) * width, y: inset(e.y) * height }));
 }
 
 // Forked bolts from the origins to the frame edges, evenly spread around; the same seed gives the same bolts.
@@ -44,10 +47,11 @@ export function lightningBolts(origins: Point[], width: number, height: number, 
     const main = jagged(o, edgePoint(o, angle, width, height), STEPS);
     const len = Math.hypot(main[STEPS].x - o.x, main[STEPS].y - o.y);
     const branches = Array.from({ length: BRANCHES }, () => {
-      const from = main[Math.floor(STEPS * (0.3 + 0.4 * rand()))];
+      const from = Math.floor(STEPS * (0.3 + 0.4 * rand()));
+      const start = main[from];
       const a = angle + (rand() < 0.5 ? -1 : 1) * (0.4 + 0.4 * rand());
-      const to = clamp({ x: from.x + Math.cos(a) * len * BRANCH_LENGTH, y: from.y + Math.sin(a) * len * BRANCH_LENGTH });
-      return jagged(from, to, BRANCH_STEPS);
+      const to = clamp({ x: start.x + Math.cos(a) * len * BRANCH_LENGTH, y: start.y + Math.sin(a) * len * BRANCH_LENGTH });
+      return { from, points: jagged(start, to, BRANCH_STEPS) };
     });
     return { main, branches };
   });

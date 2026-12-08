@@ -263,7 +263,7 @@ function drawLightning(p: number, w: number, h: number) {
     const shown = Math.max(2, Math.ceil(reach * (bolt.main.length - 1)) + 1);
     paths.push(bolt.main.slice(0, shown));
     // A fork shows once the bolt has passed the point it leaves from.
-    for (const branch of bolt.branches) if (bolt.main.indexOf(branch[0]) < shown - 1) paths.push(branch);
+    for (const branch of bolt.branches) if (branch.from < shown - 1) paths.push(branch.points);
   }
   ctx.save();
   ctx.lineJoin = "round";
@@ -601,9 +601,10 @@ function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
     canvas.width = frame.displayWidth;
     canvas.height = frame.displayHeight;
-    // Crows and feathers live in pixels of the old size: respawn them from the next mask.
+    // Crows, feathers and bolts live in pixels of the old size: respawn them from the next mask.
     crows = null;
     feathers = null;
+    boltOrigins = null;
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
