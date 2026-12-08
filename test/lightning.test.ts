@@ -18,6 +18,14 @@ describe("lightningOrigins", () => {
   it("falls back to the frame center with no eyes", () => {
     expect(lightningOrigins([], W, H)).toEqual([{ x: 640, y: 360 }]);
   });
+
+  it("keeps an eye at or past the frame edge 2% inside it", () => {
+    const [a, b] = lightningOrigins([{ x: -0.1, y: 0.5 }, { x: 1, y: 1.2 }], W, H);
+    expect(a.x).toBeCloseTo(W * 0.02);
+    expect(a.y).toBeCloseTo(360);
+    expect(b.x).toBeCloseTo(W * 0.98);
+    expect(b.y).toBeCloseTo(H * 0.98);
+  });
 });
 
 describe("lightningBolts", () => {
@@ -33,6 +41,9 @@ describe("lightningBolts", () => {
       expect(b.main.length).toBeGreaterThan(10);
       expect(onEdge(b.main.at(-1)!)).toBe(true);
     }
+    // Ends land along the edges, not piled into the corners by a clamp.
+    const nearCorner = (p: { x: number; y: number }) => Math.min(Math.hypot(p.x, p.y), Math.hypot(W - p.x, p.y), Math.hypot(p.x, H - p.y), Math.hypot(W - p.x, H - p.y)) < 5;
+    expect(bolts.filter((b) => nearCorner(b.main.at(-1)!)).length).toBeLessThanOrEqual(1);
   });
 
   it("spreads the bolts all around, not into one side of the frame", () => {
@@ -52,9 +63,13 @@ describe("lightningBolts", () => {
       const off = b.main.map((p) => Math.abs((z.x - a.x) * (a.y - p.y) - (a.x - p.x) * (z.y - a.y)) / len);
       expect(Math.max(...off)).toBeGreaterThan(len * 0.01);
       expect(b.branches.length).toBeGreaterThan(0);
-      for (const p of [...b.main, ...b.branches.flat()]) expect(inside(p)).toBe(true);
-      // Each fork leaves from a point of its bolt.
-      for (const br of b.branches) expect(b.main.some((p) => p.x === br[0].x && p.y === br[0].y)).toBe(true);
+      for (const p of [...b.main, ...b.branches.flatMap((br) => br.points)]) expect(inside(p)).toBe(true);
+      // Each fork leaves from a point of its bolt, past the eye and before the edge.
+      for (const br of b.branches) {
+        expect(br.from).toBeGreaterThan(0);
+        expect(br.from).toBeLessThan(b.main.length - 1);
+        expect(br.points[0]).toEqual(b.main[br.from]);
+      }
     }
   });
 
