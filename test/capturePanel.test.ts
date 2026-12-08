@@ -40,7 +40,7 @@ describe("capturePanel", () => {
   });
 
   it("saves the plate and shows its preview on success", () => {
-    const s = play({ type: "start" }, { type: "tick" }, { type: "tick" }, { type: "tick" }, { type: "captured", reply: { has: true, preview: "data:x" } });
+    const s = play({ type: "status", reply: { has: true, preview: "data:old" } }, { type: "start" }, { type: "tick" }, { type: "tick" }, { type: "tick" }, { type: "captured", reply: { has: true, preview: "data:x" } });
     expect(s).toEqual({ phase: "idle", remaining: 0, hasPlate: true, preview: "data:x", message: { kind: "success", text: "Plate saved." } });
   });
 
@@ -48,7 +48,7 @@ describe("capturePanel", () => {
     const s = play(
       { type: "status", reply: { has: true, preview: "data:old" } },
       { type: "start" }, { type: "tick" }, { type: "tick" }, { type: "tick" },
-      { type: "captured", reply: { has: true, error: "camera off" } },
+      { type: "captured", reply: { has: false, error: "camera off" } },
     );
     expect(s).toMatchObject({ phase: "idle", hasPlate: true, preview: "data:old", message: { kind: "error", text: "camera off" } });
   });
@@ -56,5 +56,16 @@ describe("capturePanel", () => {
   it("asks for a Meet call when no engine answers the capture", () => {
     const s = play({ type: "start" }, { type: "tick" }, { type: "tick" }, { type: "tick" }, { type: "captured", reply: null });
     expect(s).toMatchObject({ phase: "idle", message: { kind: "error", text: NO_ENGINE } });
+  });
+
+  it("clears an earlier message when a plate status arrives", () => {
+    expect(play({ type: "status", reply: null }, { type: "status", reply: { has: true, preview: "data:p" } }).message).toBeNull();
+  });
+
+  it("shows a status error instead of the no-plate warning", () => {
+    expect(play({ type: "status", reply: { has: false, error: "storage unavailable" } }).message).toEqual({
+      kind: "error",
+      text: "storage unavailable",
+    });
   });
 });
