@@ -1,3 +1,4 @@
+import type { SoundCue } from "../core/crowSound";
 import type { PlateReply } from "../core/capturePanel";
 export const ENGINE_IFRAME_ID = "vanishcam-engine";
 export const CONNECT = "vanishcam-connect";
@@ -17,6 +18,7 @@ export type EngineMessage =
   | { type: "probe"; frame?: VideoFrame; ok?: boolean }
   | { type: "mode"; mode: TransportMode }
   | { type: "log"; message: string }
+  | { type: "cue"; cue: SoundCue }
   | { type: "error"; message: string };
 
 export async function packFrame(

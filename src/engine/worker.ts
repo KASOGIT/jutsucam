@@ -74,6 +74,8 @@ const hasPlate = () => plate !== null && plateFits(plate, canvas.width, canvas.h
 let machine = createVanishStateMachine({ hasPlate });
 let effects = createEffectController();
 
+let lastState = "IDLE";
+
 // A new connection is a new camera session: no state carries over from the previous one.
 function resetSession() {
   // A capture asked for in the previous session must not grab the first frame of the next one.
@@ -91,6 +93,7 @@ function resetSession() {
   faceMs = [];
   crowMs = [];
   crows = null;
+  lastState = "IDLE";
   // A renderer lost to a GPU reset gets another try with the next camera session.
   if (crowRenderer === null) crowRenderer = undefined;
   lastReportMs = 0;
@@ -390,6 +393,8 @@ function draw(frame: VideoFrame, t: number) {
   freshSign = null;
   const state = machine.update(sealed, t);
   const effect = effects.update(state, t);
+  if (state !== lastState && (state === "VANISH" || state === "REAPPEAR")) send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
+  lastState = state;
   crowSpawnOpen = effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
   reveal(frame, t, effect);
   if (effect.face) {

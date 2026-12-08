@@ -1,6 +1,7 @@
 import { createFrameRelay } from "../core/frameRelay";
 import { connectEngine } from "./engineClient";
 import { installHook, type Pipeline } from "./hook";
+import { createMicMix, type MicMix } from "./micMix";
 
 declare const MediaStreamTrackProcessor: {
   new (init: { track: MediaStreamTrack }): { readable: ReadableStream<VideoFrame> };
@@ -11,6 +12,22 @@ declare const MediaStreamTrackGenerator: {
 
 const ENGINE_TIMEOUT_MS = 500;
 const STATS_EVERY_MS = 5000;
+
+const mixes = new Set<MicMix>();
+
+async function createAudioPipeline(raw: MediaStreamTrack): Promise<Pipeline | null> {
+  const mix = await createMicMix(raw);
+  if (!mix) return null;
+  mixes.add(mix);
+  console.info("[vanishcam] mic mix on");
+  return {
+    output: mix.output,
+    close() {
+      mixes.delete(mix);
+      mix.close();
+    },
+  };
+}
 
 function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
   const processor = new MediaStreamTrackProcessor({ track: raw });
@@ -39,6 +56,9 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
         processed = 0;
         roundTripMs = 0;
       }
+    },
+    onCue(cue) {
+      for (const mix of mixes) mix.play(cue);
     },
     onFail(err) {
       console.error("[vanishcam] engine failed, falling back to the raw camera", err);
@@ -91,6 +111,7 @@ if (typeof MediaStreamTrackProcessor === "function" && typeof MediaStreamTrackGe
   installHook(navigator.mediaDevices, {
     createPipeline: createEnginePipeline,
     createStream: (tracks) => new MediaStream(tracks),
+    createAudioPipeline,
   });
 } else {
   console.warn("[vanishcam] insertable streams unavailable, camera left untouched");

@@ -1,8 +1,23 @@
 export type SoundCue = "vanish" | "reappear";
 export type SoundEvent = { at: number; kind: "caw" | "flap"; duration: number; pitch: number; gain: number };
 
-export const SOUND_WINDOW_S: Record<SoundCue, number> = { vanish: 0, reappear: 0 };
+export const SOUND_WINDOW_S: Record<SoundCue, number> = { vanish: 2.5, reappear: 2 };
+const COUNTS: Record<SoundCue, { caws: number; flaps: number }> = { vanish: { caws: 4, flaps: 14 }, reappear: { caws: 2, flaps: 10 } };
+const FLAP_S = 0.12;
 
-export function crowSoundPlan(_cue: SoundCue, _rand: () => number): SoundEvent[] {
-  return [];
+// Times in seconds from the cue; every sound ends inside the cue's window.
+export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
+  const window = SOUND_WINDOW_S[cue];
+  const events: SoundEvent[] = [];
+  for (let i = 0; i < COUNTS[cue].caws; i++) {
+    const duration = 0.25 + 0.15 * rand();
+    const pitch = 600 + 300 * rand();
+    const gain = 0.3 + 0.15 * rand();
+    events.push({ at: rand() * (window - duration), kind: "caw", duration, pitch, gain });
+  }
+  for (let i = 0; i < COUNTS[cue].flaps; i++) {
+    const gain = 0.15 + 0.1 * rand();
+    events.push({ at: rand() * (window - FLAP_S), kind: "flap", duration: FLAP_S, pitch: 0, gain });
+  }
+  return events.sort((a, b) => a.at - b.at);
 }
