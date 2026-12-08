@@ -3,6 +3,10 @@
 
 const BACKGROUND = 0.5;
 const NOISE = 0.25;
+// The deepest torso pixel stops short of the latest time, which the eyes keep for themselves.
+const DEPTH_PEAK = 0.85;
+// How far the eyes hold the body back, in units of the dissolve scale.
+const EYE_REACH = 1.5;
 const NOISE_CELL = 8;
 // The front crosses the whole body by this point of the phase; crows born late still need flight time.
 const FRONT_END = 0.6;
@@ -66,11 +70,22 @@ export function dissolveTimes(
   depth: Float32Array,
   scale: number,
   noise: Float32Array,
-  _eyes?: EyeFocus,
+  eyes?: EyeFocus,
   out?: Float32Array,
 ): Float32Array {
   const t = out && out.length === depth.length ? out : new Float32Array(depth.length);
-  for (let i = 0; i < depth.length; i++) t[i] = (1 - NOISE) * Math.min(1, depth[i] / scale) + NOISE * noise[i];
+  const reach = EYE_REACH * scale;
+  for (let i = 0; i < depth.length; i++) {
+    let base = DEPTH_PEAK * Math.min(1, depth[i] / scale);
+    if (eyes?.points.length) {
+      const x = i % eyes.width;
+      const y = Math.floor(i / eyes.width);
+      let nearest = Infinity;
+      for (const p of eyes.points) nearest = Math.min(nearest, Math.hypot(x - p.x, y - p.y));
+      base = Math.max(base, 1 - nearest / reach);
+    }
+    t[i] = (1 - NOISE) * base + NOISE * noise[i];
+  }
   return t;
 }
 

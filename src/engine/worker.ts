@@ -53,6 +53,8 @@ let dissolveScale: number | null = null;
 let dissolveNoise: Float32Array | null = null;
 let depthBuf: Float32Array | undefined;
 let timesBuf: Float32Array | undefined;
+// Eye centres of this phase as fractions of the frame, from the face model: the eyes leave last.
+let eyeFocus: { x: number; y: number }[] = [];
 // Each crow draws up to 3 sprites: two trail copies and itself.
 const crowData = new Float32Array(CROW_COUNT * 3 * CROW_FLOATS);
 // Off until the engine sends the stored settings: everyone in the call sees the overlay.
@@ -104,6 +106,7 @@ function resetSession() {
   tomoeSpin = createTomoeSpin();
   dissolveScale = null;
   dissolveNoise = null;
+  eyeFocus = [];
   lastState = "IDLE";
   // A renderer lost to a GPU reset gets another try with the next camera session.
   if (crowRenderer === null) crowRenderer = undefined;
@@ -247,7 +250,9 @@ function eyeGlow(frame: VideoFrame, t: number, glow: number) {
     ctx.fillRect(spot.x - spot.radius, spot.y - spot.radius, spot.radius * 2, spot.radius * 2);
   }
   ctx.restore();
-  for (const eye of sharinganEyes(landmarks, canvas.width, canvas.height, glow)) drawSharingan(eye, angle);
+  const eyes = sharinganEyes(landmarks, canvas.width, canvas.height, glow);
+  eyeFocus = eyes.map((eye) => ({ x: eye.x / canvas.width, y: eye.y / canvas.height }));
+  for (const eye of eyes) drawSharingan(eye, angle);
 }
 
 // Iris clipped to the eye opening so the lids cover it: red disk, dark rims, pupil, three tomoe.
@@ -304,6 +309,8 @@ function drawSharingan(eye: SharinganEye, angle: number) {
   ctx.restore();
 }
 
+const focus = (width: number, height: number) => ({ width, points: eyeFocus.map((p) => ({ x: p.x * width, y: p.y * height })) });
+
 // Fills maskCanvas with the part of the person the front has passed at s; false if the segmenter gave none.
 function segment(frame: VideoFrame, t: number, s: number): boolean {
   const height = Math.round((SEG_WIDTH * frame.displayHeight) / frame.displayWidth);
@@ -331,7 +338,7 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
     // A first mask that missed the person would freeze a scale of 1 and drop the whole body at once.
     const depth = maxDepth(depthBuf);
     if (depth > 1) dissolveScale ??= depth;
-    timesBuf = dissolveTimes(depthBuf, dissolveScale ?? depth, dissolveNoise, undefined, timesBuf);
+    timesBuf = dissolveTimes(depthBuf, dissolveScale ?? depth, dissolveNoise, focus(mask.width, mask.height), timesBuf);
     maskPixels = dissolveAlpha(confidence, timesBuf, s, maskPixels);
     maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
     masked = true;
@@ -470,15 +477,17 @@ function draw(frame: VideoFrame, t: number) {
   if (state !== lastState) {
     dissolveScale = null;
     dissolveNoise = null;
+    eyeFocus = [];
     if (state === "VANISH" || state === "REAPPEAR") send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
   }
   lastState = state;
   crowSpawnOpen = effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
-  reveal(frame, t, effect);
+  // The eyes go under the reveal, so the plate covers the Sharingan as the face dissolves.
   if (effect.face) {
     eyeGlow(frame, t, effect.glow);
     ensureCrowRenderer();
   }
+  reveal(frame, t, effect);
   if (effect.segmenter) drawCrows(effect.vanish, state === "REAPPEAR");
   else crows = null;
   shownFps = fps.tick(t);
