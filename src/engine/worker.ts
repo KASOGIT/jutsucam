@@ -1,7 +1,9 @@
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
+import * as ort from "onnxruntime-web/wasm";
 import { toHandFrame } from "../core/handFrame";
 import { createRecorder } from "../core/recorder";
-import { createSealDetector, measureSeal } from "../core/sealDetector";
+import { createSignSealDetector, type SignSample } from "../core/signSeal";
+import { bestSign, letterboxSize, rgbaToBgrChw, signName, YOLOX_ANCHORS, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine } from "../core/vanishStateMachine";
 import { CONNECT, packFrame, unpackFrame, type EngineMessage, type TransportMode } from "./protocol";
 
@@ -12,9 +14,17 @@ let port: MessagePort | null = null;
 let mode: TransportMode = "buffer";
 let landmarker: HandLandmarker | null = null;
 let landmarkerLoading: Promise<void> | null = null;
+let signerLoading: Promise<void> | null = null;
 let detectMs: number[] = [];
 let lastReportMs = 0;
-let seal = createSealDetector();
+let seal = createSignSealDetector();
+let signer: ort.InferenceSession | null = null;
+let signBusy = false;
+let freshSign: SignSample | null = null;
+let shownSign: SignSample | null = null;
+let signMs: number[] = [];
+const signCanvas = new OffscreenCanvas(YOLOX_SIZE, YOLOX_SIZE);
+const signCtx = signCanvas.getContext("2d", { willReadFrequently: true })!;
 // No plate capture until slice 3: run the whole sequence so it can be watched on the feed.
 let machine = createVanishStateMachine({ hasPlate: () => true });
 let recorder = createRecorder();
@@ -23,7 +33,9 @@ let pendingRecordMs = 0;
 
 // A new connection is a new camera session: no state carries over from the previous one.
 function resetSession() {
-  seal = createSealDetector();
+  seal = createSignSealDetector();
+  freshSign = null;
+  shownSign = null;
   machine = createVanishStateMachine({ hasPlate: () => true });
   recorder = createRecorder();
   recordingUntil = -Infinity;
@@ -52,6 +64,37 @@ async function loadLandmarker() {
   }
 }
 
+async function loadSigner() {
+  ort.env.wasm.numThreads = 1;
+  ort.env.wasm.wasmPaths = { wasm: new URL("./ort/ort-wasm-simd-threaded.wasm", self.location.href).href };
+  signer = await ort.InferenceSession.create(new URL("./models/naruto_yolox_nano.onnx", self.location.href).href);
+  log("hand-sign model ready");
+}
+
+// One inference at a time, off the frame path: its result feeds the seal on the next frame.
+function runSigner(frame: VideoFrame) {
+  if (!signer || signBusy) return;
+  signBusy = true;
+  const { width, height } = letterboxSize(frame.displayWidth, frame.displayHeight);
+  signCtx.fillStyle = "rgb(114, 114, 114)";
+  signCtx.fillRect(0, 0, YOLOX_SIZE, YOLOX_SIZE);
+  signCtx.drawImage(frame, 0, 0, width, height);
+  const pixels = signCtx.getImageData(0, 0, YOLOX_SIZE, YOLOX_SIZE).data;
+  const input = new ort.Tensor("float32", rgbaToBgrChw(pixels, YOLOX_SIZE), [1, 3, YOLOX_SIZE, YOLOX_SIZE]);
+  const start = performance.now();
+  signer
+    .run({ [signer.inputNames[0]]: input })
+    .then((out) => {
+      signMs.push(performance.now() - start);
+      freshSign = bestSign(out[signer!.outputNames[0]].data as Float32Array, YOLOX_ANCHORS);
+      shownSign = freshSign;
+    })
+    .catch(fail)
+    .finally(() => {
+      signBusy = false;
+    });
+}
+
 function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
     canvas.width = frame.displayWidth;
@@ -66,13 +109,22 @@ function draw(frame: VideoFrame, t: number) {
   ctx.font = "bold 48px sans-serif";
   ctx.fillText(`VANISHCAM M1 (${mode})`, 40, height - 40);
 
+  runSigner(frame);
+  const sealed = seal.update(freshSign, t);
+  freshSign = null;
+  const state = machine.update(sealed, t);
+  ctx.font = "bold 64px sans-serif";
+  ctx.fillStyle = state === "IDLE" ? "white" : "red";
+  ctx.fillText(`${state}${sealed ? "  SEAL" : ""}`, 40, 90);
+  ctx.font = "bold 40px monospace";
+  ctx.fillStyle = "yellow";
+  ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : "sign model loading", 40, 150);
+
   if (!landmarker) return;
   const start = performance.now();
   const result = landmarker.detectForVideo(frame, t);
   detectMs.push(performance.now() - start);
   const hands = toHandFrame(result, width, height);
-  const sealed = seal.update(hands, t);
-  const state = machine.update(sealed, t);
   const recording = recorder.push(t, hands);
   if (recording) send({ type: "recording", recording });
 
@@ -81,28 +133,16 @@ function draw(frame: VideoFrame, t: number) {
     for (const p of hand) ctx.fillRect(p.x * width - 5, p.y * height - 5, 10, 10);
   }
   ctx.font = "bold 64px sans-serif";
-  ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${state}  hands ${hands.hands.length}${sealed ? "  SEAL" : ""}`, 40, 90);
-  // Live readout of what the seal rule sees: wrist < 1.3, tips < 0.35 to enter (> 0.55 exits), fingers both.
-  const m = measureSeal(hands);
-  ctx.font = "bold 40px monospace";
-  ctx.fillStyle = "yellow";
-  ctx.fillText(
-    m
-      ? `wrist ${m.wristRatio.toFixed(2)}  tips ${m.tipRatio.toFixed(2)}  fingers ${m.extended.map((e) => (e ? "Y" : "N")).join("")}`
-      : `need 2 hands, see ${hands.hands.length}`,
-    40,
-    150,
-  );
-  ctx.font = "bold 64px sans-serif";
   if (t < recordingUntil) {
     ctx.fillStyle = "red";
     ctx.fillText("● REC", width - 260, 90);
   }
   if (t - lastReportMs > 5000) {
     const avg = detectMs.reduce((a, b) => a + b, 0) / detectMs.length;
-    log(`hands: ${result.landmarks.length}, detect avg ${avg.toFixed(1)} ms over ${detectMs.length} frames`);
+    const signAvg = signMs.reduce((a, b) => a + b, 0) / signMs.length;
+    log(`hands: ${result.landmarks.length}, detect avg ${avg.toFixed(1)} ms, sign avg ${signAvg.toFixed(1)} ms over ${signMs.length} runs`);
     detectMs = [];
+    signMs = [];
     lastReportMs = t;
   }
 }
@@ -160,4 +200,5 @@ self.onmessage = (event: MessageEvent) => {
   port.onmessageerror = () => send({ type: "probe", ok: false });
   log("worker connected");
   landmarkerLoading ??= loadLandmarker();
+  signerLoading ??= loadSigner().catch((err) => log(`hand-sign model failed: ${err}`));
 };

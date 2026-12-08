@@ -15,9 +15,13 @@ await build({
   bundle: true,
   format: "iife",
   target: "chrome120",
+  // onnxruntime-web locates its wasm through import.meta.url, which an iife bundle does not have.
+  define: { "import.meta.url": "self.location.href" },
 });
 await copyFile("src/manifest.json", "dist/manifest.json");
 await copyFile("src/engine/engine.html", "dist/engine.html");
 for (const f of ["vision_wasm_internal.js", "vision_wasm_internal.wasm"]) await copyFile(`${WASM}/${f}`, `dist/wasm/${f}`);
+await mkdir("dist/ort", { recursive: true });
+await copyFile("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", "dist/ort/ort-wasm-simd-threaded.wasm");
 await cp("models", "dist/models", { recursive: true });
 console.log("built dist/");

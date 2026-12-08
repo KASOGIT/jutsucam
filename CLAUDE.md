@@ -20,5 +20,5 @@ Personal Chrome extension (MV3, loaded unpacked) that swaps the Google Meet came
 - Base branch `main`. Plans in `docs/plans/`.
 
 ## Escalate
-- New dependencies beyond typescript, esbuild, vitest, @types/chrome, @mediapipe/tasks-vision.
+- New dependencies beyond typescript, esbuild, vitest, @types/chrome, @mediapipe/tasks-vision, onnxruntime-web (approved 2026-12-08 for the Naruto hand-sign model).
 - Anything that publishes the extension.
