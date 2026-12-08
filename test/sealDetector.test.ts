@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import prayerHeld from "./fixtures/prayer-held.json";
 import { createSealDetector, evaluateSeal, measureSeal, type Hand, type HandFrame } from "../src/core/sealDetector";
 
 const W = 1280;
@@ -157,9 +157,7 @@ describe("measureSeal", () => {
 
 // Recorded in Meet: hands apart, then palms pressed together and held from about 0.8 s to the end.
 describe("recorded fixture prayer-held", () => {
-  const { frames } = JSON.parse(readFileSync(new URL("./fixtures/prayer-held.json", import.meta.url), "utf8")) as {
-    frames: { t: number; w: number; h: number; hands: Hand[] }[];
-  };
+  const { frames } = prayerHeld as { frames: { t: number; w: number; h: number; hands: Hand[] }[] };
   const replay = () => {
     const detector = createSealDetector();
     return frames.map((f) => ({ t: f.t, seal: detector.update({ width: f.w, height: f.h, hands: f.hands }, f.t) }));

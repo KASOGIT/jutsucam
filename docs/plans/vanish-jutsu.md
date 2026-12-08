@@ -82,7 +82,7 @@ Unverified condition: frames must cross from the page to the extension iframe, w
 - Plate: a popup button captures it with nobody in frame. Stored in the extension's IndexedDB.
 - Seal (MediaPipe landmarks: 0 wrist, 9 middle MCP, tips 8/12/16/20, PIPs 6/10/14/18; distances in pixels, not normalized units; two hands by count, not by left/right label). s = mean over both hands of dist(0, 9). The seal is true when all of these hold:
   - two hands detected, each with a handedness score > 0.3 (the API scores hands, not joints)
-  - dist(wrist A, wrist B) / s < 0.9
+  - dist(wrist A, wrist B) / s < 1.3 (was 0.9; a real held seal measures 0.89 to 0.93, see `test/fixtures/prayer-held.json`)
   - the mean distance of paired tips divided by s is below 0.35 to enter and above 0.55 to exit
   - four fingers extended on both hands: dist(tip, wrist) > dist(PIP, wrist)
   - a dropout grace of 250 ms covers frames where the tracker merges the pressed hands

@@ -83,7 +83,7 @@ function draw(frame: VideoFrame, t: number) {
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
   ctx.fillText(`${state}  hands ${hands.hands.length}${sealed ? "  SEAL" : ""}`, 40, 90);
-  // Live readout of what the seal rule sees: wrist < 0.9, tips < 0.35 to enter (> 0.55 exits), fingers both.
+  // Live readout of what the seal rule sees: wrist < 1.3, tips < 0.35 to enter (> 0.55 exits), fingers both.
   const m = measureSeal(hands);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
