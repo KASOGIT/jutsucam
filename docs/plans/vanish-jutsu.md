@@ -155,7 +155,15 @@ Unverified condition: frames must cross from the page to the extension iframe, w
 
 Total: about 7-11 dev-days.
 
+## M4: Sharingan eyes (decided 2026-12-08)
+Replace the plain red iris glow with a Sharingan iris while the face model runs (CHARGING and VANISH). Spec:
+- `sharinganEyes(landmarks, width, height, glow)` in `src/core/sharingan.ts`: `[]` when glow <= 0 or fewer than 478 landmarks; otherwise one eye per iris, iris 468 with eye contour [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7] and iris 473 with [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398]. Each eye: center x, y in px, radius = mean distance of the 4 iris ring points in px (the iris itself, no scale), alpha = min(1, glow), contour = those 16 points in px, in that order.
+- `createTomoeSpin().update(tMs, glow)`: angle in radians. The first call returns 0. Then angle += glow * 3π * dt / 1000 (1.5 turns a second at full glow), with dt clamped to [0, 100] ms so a stall or a clock step does not jump.
+- `tomoePoints(x, y, radius, angle)`: the 3 tomoe centers at 0.55 * radius from the center, at angle + k * 2π/3 for k = 0, 1, 2.
+- Drawing (worker, checked by eye in a call): clipped to the eye contour so the lids cover it; red iris disk with a dark outer ring, a thin dark ring at 0.55 * radius, a black pupil at 0.25 * radius, three comma-shaped tomoe; the existing red halo stays around it. Spin speeds up through CHARGING and slows as the glow fades in VANISH.
+- Changed 2026-12-08 (developer, after seeing it): the Sharingan is also there when reappearing. The face model runs in REAPPEAR too, and the glow comes back with the body: glow = 1 - vanish, 0 to 1 over the 2000 ms of REAPPEAR.
+
 ## Open questions
 None. Remaining unknowns (Meet behaviour, frame crossing, fps) are retired by M0 and M1.
 
-Still to check at implementation time: the MediaPipe model licences (the library is Apache-2.0; each model card states its own terms).
+Licences, checked 2026-12-08: the hand-sign model (Kazuhito00/NARUTO-HandSignDetection) is MIT; its bundled font is not used. MediaPipe models (selfie segmenter, face landmarker) are cited as Apache-2.0 by their model cards per secondary sources; no official LICENSE file inside the .task bundle was found. Fine for this personal, unpublished extension; re-check the official model cards before any publication (publishing is on the escalation list anyway).

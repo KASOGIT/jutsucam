@@ -35,10 +35,12 @@ describe("effectController", () => {
     expect(run([["VANISH", 0], ["VANISHED", 2500]])).toEqual({ face: false, segmenter: false, glow: 0, vanish: 1 });
   });
 
-  it("runs the segmenter in REAPPEAR and brings vanish back from 1 to 0 over 2000 ms", () => {
+  it("runs the segmenter and the face model in REAPPEAR, brings vanish back from 1 to 0 over 2000 ms, and the glow back with the body", () => {
     const steps: [VanishState, number][] = [["VANISHED", 0], ["REAPPEAR", 5000]];
-    expect(run(steps)).toEqual({ face: false, segmenter: true, glow: 0, vanish: 1 });
+    expect(run(steps)).toEqual({ face: true, segmenter: true, glow: 0, vanish: 1 });
     expect(run([...steps, ["REAPPEAR", 6500]]).vanish).toBeCloseTo(0.25);
+    expect(run([...steps, ["REAPPEAR", 6500]]).glow).toBeCloseTo(0.75);
+    expect(run([...steps, ["REAPPEAR", 9000]]).glow).toBe(1);
     expect(run([...steps, ["REAPPEAR", 7000]]).vanish).toBe(0);
     expect(run([...steps, ["REAPPEAR", 9000]]).vanish).toBe(0);
   });
