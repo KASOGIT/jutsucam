@@ -6,7 +6,7 @@ import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather
 import type { Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
-import { createTomoeSpin, sharinganEyes, tomoePoints, TOMOE_RING, type SharinganEye } from "../core/sharingan";
+import { createTomoeSpin, pinwheelBlades, type SharinganEye, sharinganEyes, spinRate, TOMOE_RING, tomoePoints } from "../core/sharingan";
 import { createDissolveLock, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../core/dissolve";
 import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
@@ -246,12 +246,13 @@ function drawSprites(effect: Effect, reverse: boolean) {
 
 // Red light on both irises, brighter as the charge builds. The eyes are tracked even before they glow
 // (first frame of REAPPEAR), so the dissolve starts from where they are now.
-function eyeGlow(frame: VideoFrame, t: number, glow: number) {
+function eyeGlow(frame: VideoFrame, t: number, effect: Effect) {
+  const { glow, morph, flare } = effect;
   const landmarks = faceLandmarks(frame, t);
   if (!landmarks) return;
   eyeFocus = sharinganEyes(landmarks, canvas.width, canvas.height, 1).map((eye) => ({ x: eye.x / canvas.width, y: eye.y / canvas.height }));
   if (glow <= 0) return;
-  const angle = tomoeSpin.update(t, glow);
+  const angle = tomoeSpin.update(t, spinRate(glow, morph));
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
   for (const spot of irisGlow(landmarks, canvas.width, canvas.height, glow)) {
@@ -263,11 +264,43 @@ function eyeGlow(frame: VideoFrame, t: number, glow: number) {
     ctx.fillRect(spot.x - spot.radius, spot.y - spot.radius, spot.radius * 2, spot.radius * 2);
   }
   ctx.restore();
-  for (const eye of sharinganEyes(landmarks, canvas.width, canvas.height, glow)) drawSharingan(eye, angle);
+  const eyes = sharinganEyes(landmarks, canvas.width, canvas.height, glow);
+  for (const eye of eyes) drawSharingan(eye, angle, morph);
+  if (flare > 0) for (const eye of eyes) drawFlare(eye, flare);
+}
+
+// A red bloom and thin light streaks across the eye as the Mangekyō bursts on.
+function drawFlare(eye: SharinganEye, flare: number) {
+  const { x, y, radius: r } = eye;
+  if (r < 1) return;
+  const a = flare * eye.alpha;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  const bloom = ctx.createRadialGradient(x, y, 0, x, y, r * 4);
+  bloom.addColorStop(0, `rgba(255, 70, 50, ${a * 0.8})`);
+  bloom.addColorStop(0.3, `rgba(220, 0, 0, ${a * 0.4})`);
+  bloom.addColorStop(1, "rgba(120, 0, 0, 0)");
+  ctx.fillStyle = bloom;
+  ctx.fillRect(x - r * 4, y - r * 4, r * 8, r * 8);
+  ctx.lineWidth = Math.max(1, r * 0.12);
+  for (const [tilt, length] of [[0, 10], [0.35, 6], [-0.35, 6]]) {
+    const dx = Math.cos(tilt) * r * length;
+    const dy = Math.sin(tilt) * r * length;
+    const streak = ctx.createLinearGradient(x - dx, y - dy, x + dx, y + dy);
+    streak.addColorStop(0, "rgba(255, 60, 40, 0)");
+    streak.addColorStop(0.5, `rgba(255, 110, 90, ${a})`);
+    streak.addColorStop(1, "rgba(255, 60, 40, 0)");
+    ctx.strokeStyle = streak;
+    ctx.beginPath();
+    ctx.moveTo(x - dx, y - dy);
+    ctx.lineTo(x + dx, y + dy);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // Iris clipped to the eye opening so the lids cover it: red disk, dark rims, pupil, three tomoe.
-function drawSharingan(eye: SharinganEye, angle: number) {
+function drawSharingan(eye: SharinganEye, angle: number, morph: number) {
   const { x, y, radius: r } = eye;
   if (r < 1) return;
   ctx.save();
@@ -290,22 +323,40 @@ function drawSharingan(eye: SharinganEye, angle: number) {
   ctx.arc(x, y, r * 0.95, 0, Math.PI * 2);
   ctx.stroke();
   ctx.lineWidth = r * 0.05;
-  ctx.globalAlpha = eye.alpha * 0.7;
+  ctx.fillStyle = "#050000";
+  if (morph > 0) {
+    // The blades grow out of the pupil as the tomoe merge into them.
+    ctx.globalAlpha = eye.alpha * morph;
+    for (const blade of pinwheelBlades(x, y, r * (0.4 + 0.6 * morph), angle)) {
+      ctx.beginPath();
+      blade.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  const tomoeAlpha = eye.alpha * (1 - morph);
+  // The tomoe and their ring slide in toward the pupil as they merge.
+  const rr = r * (1 - 0.6 * morph);
+  ctx.globalAlpha = tomoeAlpha * 0.7;
   ctx.beginPath();
-  ctx.arc(x, y, r * TOMOE_RING, 0, Math.PI * 2);
+  ctx.arc(x, y, rr * TOMOE_RING, 0, Math.PI * 2);
   ctx.stroke();
   ctx.globalAlpha = eye.alpha;
-  ctx.fillStyle = "#050000";
   ctx.beginPath();
   ctx.arc(x, y, r * 0.25, 0, Math.PI * 2);
   ctx.fill();
-  const d = r * 0.14;
-  for (const p of tomoePoints(x, y, r, angle)) {
+  if (morph >= 1) {
+    ctx.restore();
+    return;
+  }
+  ctx.globalAlpha = tomoeAlpha;
+  const d = rr * 0.14;
+  for (const p of tomoePoints(x, y, rr, angle)) {
     const a = Math.atan2(p.y - y, p.x - x);
     const n = { x: Math.cos(a), y: Math.sin(a) };
     const back = { x: Math.sin(a), y: -Math.cos(a) };
     const tipAngle = a - 0.8;
-    const tip = { x: x + r * TOMOE_RING * 1.1 * Math.cos(tipAngle), y: y + r * TOMOE_RING * 1.1 * Math.sin(tipAngle) };
+    const tip = { x: x + rr * TOMOE_RING * 1.1 * Math.cos(tipAngle), y: y + rr * TOMOE_RING * 1.1 * Math.sin(tipAngle) };
     ctx.beginPath();
     ctx.arc(p.x, p.y, d, 0, Math.PI * 2);
     ctx.fill();
@@ -502,7 +553,7 @@ function draw(frame: VideoFrame, t: number) {
   crowSpawnOpen = effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
   // The eyes go under the reveal, so the plate covers the Sharingan as the face dissolves.
   if (effect.face) {
-    eyeGlow(frame, t, effect.glow);
+    eyeGlow(frame, t, effect);
     ensureCrowRenderer();
   }
   reveal(frame, t, effect);

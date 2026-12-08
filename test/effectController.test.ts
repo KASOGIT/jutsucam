@@ -8,12 +8,35 @@ const run = (steps: [VanishState, number][]) => {
 };
 
 describe("effectController", () => {
+  it("keeps the Sharingan for the first 600 ms of the charge, then turns it into the Mangekyō by the end of the charge", () => {
+    expect(run([["CHARGING", 0], ["CHARGING", 300]]).morph).toBe(0);
+    expect(run([["CHARGING", 0], ["CHARGING", 600]]).morph).toBe(0);
+    expect(run([["CHARGING", 0], ["CHARGING", 800]]).morph).toBeCloseTo(0.5);
+    expect(run([["CHARGING", 0], ["CHARGING", 1000]]).morph).toBe(1);
+    expect(run([["CHARGING", 0], ["CHARGING", 1400]]).morph).toBe(1);
+  });
+
+  it("keeps the Mangekyō through the vanish and brings it back on reappear", () => {
+    expect(run([["CHARGING", 0], ["VANISH", 1000], ["VANISH", 2000]]).morph).toBe(1);
+    expect(run([["VANISHED", 0], ["REAPPEAR", 100], ["REAPPEAR", 900]]).morph).toBe(1);
+    expect(run([["REAPPEAR", 0], ["IDLE", 2000]]).morph).toBe(0);
+  });
+
+  it("flares for the first 300 ms of the vanish only", () => {
+    const steps: [VanishState, number][] = [["CHARGING", 0], ["VANISH", 1000]];
+    expect(run([...steps, ["VANISH", 1150]]).flare).toBeCloseTo(0.5);
+    expect(run([...steps, ["VANISH", 1300]]).flare).toBe(0);
+    expect(run([...steps, ["VANISH", 2000]]).flare).toBe(0);
+    expect(run([["CHARGING", 0], ["CHARGING", 1000]]).flare).toBe(0);
+    expect(run([["VANISHED", 0], ["REAPPEAR", 100]]).flare).toBe(0);
+  });
+
   it("runs no extra model and shows nothing in IDLE", () => {
-    expect(run([["IDLE", 0]])).toEqual({ face: false, segmenter: false, glow: 0, vanish: 0, sinceVanishMs: null });
+    expect(run([["IDLE", 0]])).toEqual({ face: false, segmenter: false, glow: 0, vanish: 0, sinceVanishMs: null, morph: 0, flare: 0 });
   });
 
   it("runs the face model in CHARGING and ramps the glow over 1000 ms", () => {
-    expect(run([["IDLE", 0], ["CHARGING", 100]])).toEqual({ face: true, segmenter: false, glow: 0, vanish: 0, sinceVanishMs: null });
+    expect(run([["IDLE", 0], ["CHARGING", 100]])).toEqual({ face: true, segmenter: false, glow: 0, vanish: 0, sinceVanishMs: null, morph: 0, flare: 0 });
     expect(run([["IDLE", 0], ["CHARGING", 100], ["CHARGING", 600]]).glow).toBeCloseTo(0.5);
     expect(run([["CHARGING", 0], ["CHARGING", 1000]]).glow).toBe(1);
   });
@@ -24,20 +47,20 @@ describe("effectController", () => {
 
   it("runs the segmenter and the face model in VANISH, ramps vanish over 2500 ms, and fades the glow out with the body", () => {
     const steps: [VanishState, number][] = [["CHARGING", 0], ["VANISH", 1000]];
-    expect(run(steps)).toEqual({ face: true, segmenter: true, glow: 1, vanish: 0, sinceVanishMs: 0 });
+    expect(run(steps)).toEqual({ face: true, segmenter: true, glow: 1, vanish: 0, sinceVanishMs: 0, morph: 1, flare: 1 });
     const half = run([...steps, ["VANISH", 2250]]);
     expect(half.vanish).toBeCloseTo(0.5);
     expect(half.glow).toBeCloseTo(0.5);
-    expect(run([...steps, ["VANISH", 3500]])).toEqual({ face: true, segmenter: true, glow: 0, vanish: 1, sinceVanishMs: 2500 });
+    expect(run([...steps, ["VANISH", 3500]])).toEqual({ face: true, segmenter: true, glow: 0, vanish: 1, sinceVanishMs: 2500, morph: 1, flare: 0 });
   });
 
   it("shows the plate in VANISHED with no model running", () => {
-    expect(run([["VANISH", 0], ["VANISHED", 2500]])).toEqual({ face: false, segmenter: false, glow: 0, vanish: 1, sinceVanishMs: 2500 });
+    expect(run([["VANISH", 0], ["VANISHED", 2500]])).toEqual({ face: false, segmenter: false, glow: 0, vanish: 1, sinceVanishMs: 2500, morph: 1, flare: 0 });
   });
 
   it("runs the segmenter and the face model in REAPPEAR, brings vanish back from 1 to 0 over 2000 ms, and the glow back with the body", () => {
     const steps: [VanishState, number][] = [["VANISHED", 0], ["REAPPEAR", 5000]];
-    expect(run(steps)).toEqual({ face: true, segmenter: true, glow: 0, vanish: 1, sinceVanishMs: null });
+    expect(run(steps)).toEqual({ face: true, segmenter: true, glow: 0, vanish: 1, sinceVanishMs: null, morph: 1, flare: 0 });
     expect(run([...steps, ["REAPPEAR", 6500]]).vanish).toBeCloseTo(0.25);
     expect(run([...steps, ["REAPPEAR", 6500]]).glow).toBeCloseTo(0.75);
     expect(run([...steps, ["REAPPEAR", 9000]]).glow).toBe(1);

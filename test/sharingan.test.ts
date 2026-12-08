@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createTomoeSpin, sharinganEyes, tomoePoints } from "../src/core/sharingan";
+import { createTomoeSpin, pinwheelBlades, sharinganEyes, spinRate, tomoePoints } from "../src/core/sharingan";
 
 type P = { x: number; y: number };
 const RIGHT_CONTOUR = [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7];
@@ -101,5 +101,59 @@ describe("tomoePoints", () => {
     const [p] = tomoePoints(0, 0, 20, Math.PI / 2);
     expect(p.x).toBeCloseTo(0);
     expect(p.y).toBeCloseTo(11);
+  });
+});
+
+describe("spinRate", () => {
+  it("spins at the glow before and after the merge, and three times faster halfway", () => {
+    expect(spinRate(1, 0)).toBe(1);
+    expect(spinRate(0.5, 0)).toBe(0.5);
+    expect(spinRate(1, 1)).toBe(1);
+    expect(spinRate(1, 0.5)).toBeCloseTo(3);
+    expect(spinRate(0, 0.5)).toBe(0);
+  });
+});
+
+describe("pinwheelBlades", () => {
+  const polar = (p: { x: number; y: number }) => ({ r: Math.hypot(p.x - 100, p.y - 50), a: Math.atan2(p.y - 50, p.x - 100) });
+
+  it("draws three blades inside the iris", () => {
+    const blades = pinwheelBlades(100, 50, 20, 0);
+    expect(blades.length).toBe(3);
+    for (const blade of blades) {
+      expect(blade.length).toBeGreaterThan(8);
+      for (const p of blade) expect(polar(p).r).toBeLessThanOrEqual(20 * 0.95);
+    }
+  });
+
+  it("roots each blade at the pupil and points it near the rim, sweeping forward from its angle", () => {
+    const [blade] = pinwheelBlades(100, 50, 20, 0);
+    const radii = blade.map((p) => polar(p).r);
+    expect(Math.min(...radii)).toBeLessThanOrEqual(20 * 0.25);
+    const tip = blade[radii.indexOf(Math.max(...radii))];
+    expect(polar(tip).r).toBeGreaterThanOrEqual(20 * 0.85);
+    expect(polar(tip).a).toBeGreaterThan(0.5);
+    expect(polar(tip).a).toBeLessThan(Math.PI);
+  });
+
+  it("gives each blade a wide root that narrows to its tip", () => {
+    const [blade] = pinwheelBlades(100, 50, 20, 0);
+    const root = blade.filter((p) => polar(p).r <= 20 * 0.25).map((p) => polar(p).a);
+    expect(Math.max(...root) - Math.min(...root)).toBeGreaterThanOrEqual(1);
+    let area = 0;
+    blade.forEach((p, i) => {
+      const q = blade[(i + 1) % blade.length];
+      area += p.x * q.y - q.x * p.y;
+    });
+    expect(Math.abs(area) / 2).toBeGreaterThan(20 * 20 * 0.1);
+  });
+
+  it("spaces the blades a third of a turn apart and turns with the angle", () => {
+    const blades = pinwheelBlades(100, 50, 20, 0);
+    const turned = pinwheelBlades(100, 50, 20, (2 * Math.PI) / 3);
+    turned[0].forEach((p, i) => {
+      expect(p.x).toBeCloseTo(blades[1][i].x);
+      expect(p.y).toBeCloseTo(blades[1][i].y);
+    });
   });
 });
