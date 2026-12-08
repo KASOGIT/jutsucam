@@ -1,6 +1,7 @@
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 import { toHandFrame } from "../core/handFrame";
 import { createRecorder } from "../core/recorder";
+import { createEffectController } from "../core/effectController";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine } from "../core/vanishStateMachine";
@@ -28,6 +29,7 @@ const signCanvas = new OffscreenCanvas(YOLOX_SIZE, YOLOX_SIZE);
 const signCtx = signCanvas.getContext("2d", { willReadFrequently: true })!;
 // No plate capture until slice 3: run the whole sequence so it can be watched on the feed.
 let machine = createVanishStateMachine({ hasPlate: () => true });
+let effects = createEffectController();
 let recorder = createRecorder();
 let recordingUntil = -Infinity;
 let pendingRecordMs = 0;
@@ -39,6 +41,7 @@ function resetSession() {
   freshSign = null;
   shownSign = null;
   machine = createVanishStateMachine({ hasPlate: () => true });
+  effects = createEffectController();
   recorder = createRecorder();
   recordingUntil = -Infinity;
   pendingRecordMs = 0;
@@ -126,6 +129,12 @@ function draw(frame: VideoFrame, t: number) {
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
+  const effect = effects.update(state, t);
+  ctx.fillText(
+    `glow ${effect.glow.toFixed(2)}  vanish ${effect.vanish.toFixed(2)}  face ${effect.face ? "Y" : "N"}  seg ${effect.segmenter ? "Y" : "N"}`,
+    40,
+    200,
+  );
 
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");

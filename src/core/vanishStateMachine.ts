@@ -1,11 +1,11 @@
 export type VanishState = "IDLE" | "CHARGING" | "VANISH" | "VANISHED" | "REAPPEAR";
 
 const ARM_HOLD_MS = 150;
-const CHARGE_MS = 1000;
+export const CHARGE_MS = 1000;
 const LOST_MS = 250;
-const VANISH_MS = 2500;
+export const VANISH_MS = 2500;
 const REAPPEAR_HOLD_MS = 1000;
-const REAPPEAR_MS = 2000;
+export const REAPPEAR_MS = 2000;
 
 export function createVanishStateMachine(deps: { hasPlate: () => boolean }) {
   let state: VanishState = "IDLE";

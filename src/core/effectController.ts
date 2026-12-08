@@ -1,11 +1,30 @@
-import type { VanishState } from "./vanishStateMachine";
+import { CHARGE_MS, REAPPEAR_MS, VANISH_MS, type VanishState } from "./vanishStateMachine";
 
 export type Effect = { face: boolean; segmenter: boolean; glow: number; vanish: number };
 
+const ramp = (elapsedMs: number, durationMs: number) => Math.min(1, elapsedMs / durationMs);
+
+// Which extra models run and how far the glow and the vanish have gone, from the state and the time spent in it.
 export function createEffectController() {
+  let current: VanishState | null = null;
+  let enteredMs = 0;
   return {
-    update(_state: VanishState, _tMs: number): Effect {
-      return { face: false, segmenter: false, glow: -1, vanish: -1 };
+    update(state: VanishState, tMs: number): Effect {
+      if (state !== current) {
+        current = state;
+        enteredMs = tMs;
+      }
+      const elapsed = tMs - enteredMs;
+      return {
+        face: state === "CHARGING",
+        segmenter: state === "VANISH" || state === "REAPPEAR",
+        glow: state === "CHARGING" ? ramp(elapsed, CHARGE_MS) : 0,
+        vanish:
+          state === "VANISH" ? ramp(elapsed, VANISH_MS)
+          : state === "VANISHED" ? 1
+          : state === "REAPPEAR" ? 1 - ramp(elapsed, REAPPEAR_MS)
+          : 0,
+      };
     },
   };
 }
