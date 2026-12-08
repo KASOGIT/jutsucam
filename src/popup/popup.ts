@@ -50,5 +50,13 @@ button.addEventListener("click", () => dispatch({ type: "start" }));
 render();
 ask(PLATE_STATUS).then((reply) => dispatch({ type: "status", reply }));
 
-chrome.storage.local.get(SETTINGS_KEY).then((stored) => (debug.checked = readSettings(stored[SETTINGS_KEY]).debugOverlay));
-debug.addEventListener("change", () => chrome.storage.local.set({ [SETTINGS_KEY]: { debugOverlay: debug.checked } }));
+// The checkbox stays disabled until the stored value is shown, so a click cannot be overwritten by the read.
+debug.disabled = true;
+chrome.storage.local
+  .get(SETTINGS_KEY)
+  .then((stored) => (debug.checked = readSettings(stored[SETTINGS_KEY]).debugOverlay))
+  .catch(() => (debug.checked = false))
+  .finally(() => (debug.disabled = false));
+debug.addEventListener("change", () => {
+  chrome.storage.local.set({ [SETTINGS_KEY]: { debugOverlay: debug.checked } }).catch(() => (debug.checked = !debug.checked));
+});

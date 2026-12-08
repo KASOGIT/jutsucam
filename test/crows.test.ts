@@ -163,6 +163,9 @@ describe("crowTrail", () => {
   it("drops copies outside the flight and returns nothing for a hidden crow", () => {
     // delay 0: s 0.02 and its first copy at 0.008 are in flight, the second copy at -0.004 is not.
     expect(crowTrail(crow(), 0.02, false)).toHaveLength(2);
-    expect(crowTrail(crow(), 0.8, false)).toEqual([]);
+    // s 0.61: the crow has landed but both copies (0.586, 0.598) are still in flight.
+    expect(crowTrail(crow(), 0.61, false)).toEqual([]);
+    // Backward, just before the delay: the crow is hidden, its copies at 0.202 and 0.214 are not.
+    expect(crowTrail(crow({ delay: 0.2 }), 0.19, true)).toEqual([]);
   });
 });
