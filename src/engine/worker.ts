@@ -274,11 +274,11 @@ function drawSharingan(eye: SharinganEye, angle: number) {
   ctx.globalAlpha = eye.alpha;
   ctx.fillStyle = "#050000";
   ctx.beginPath();
-  ctx.arc(x, y, r * 0.22, 0, Math.PI * 2);
+  ctx.arc(x, y, r * 0.25, 0, Math.PI * 2);
   ctx.fill();
   const d = r * 0.14;
-  tomoePoints(x, y, r, angle).forEach((p, k) => {
-    const a = angle + (k * 2 * Math.PI) / 3;
+  for (const p of tomoePoints(x, y, r, angle)) {
+    const a = Math.atan2(p.y - y, p.x - x);
     const n = { x: Math.cos(a), y: Math.sin(a) };
     const back = { x: Math.sin(a), y: -Math.cos(a) };
     const tipAngle = a - 0.8;
@@ -293,7 +293,7 @@ function drawSharingan(eye: SharinganEye, angle: number) {
     ctx.quadraticCurveTo(p.x + back.x * d * 1.2 - n.x * d * 0.4, p.y + back.y * d * 1.2 - n.y * d * 0.4, p.x - n.x * d, p.y - n.y * d);
     ctx.closePath();
     ctx.fill();
-  });
+  }
   ctx.restore();
 }
 

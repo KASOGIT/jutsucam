@@ -6,7 +6,7 @@ const RIGHT_CONTOUR = [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153
 const LEFT_CONTOUR = [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398];
 
 // Every landmark i sits at (i / 1000, i / 2000) unless an iris overrides it, so each contour point is traceable.
-function face(left: P, right: P, ringA: number, ringB: number): P[] {
+function face(iris468: P, iris473: P, ringA: number, ringB: number): P[] {
   const points: P[] = Array.from({ length: 478 }, (_, i) => ({ x: i / 1000, y: i / 2000 }));
   const iris = (center: number, c: P, r: number) => {
     points[center] = c;
@@ -15,8 +15,8 @@ function face(left: P, right: P, ringA: number, ringB: number): P[] {
     points[center + 3] = { x: c.x - r, y: c.y };
     points[center + 4] = { x: c.x, y: c.y - r };
   };
-  iris(468, left, ringA);
-  iris(473, right, ringB);
+  iris(468, iris468, ringA);
+  iris(473, iris473, ringB);
   return points;
 }
 
