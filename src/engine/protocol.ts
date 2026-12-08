@@ -47,3 +47,10 @@ export async function packFrame(
 export function unpackFrame(msg: FrameMessage): VideoFrame {
   return "frame" in msg ? msg.frame : new VideoFrame(msg.buffer, msg.init);
 }
+
+export type SignerRequest = { id: number; pixels: ArrayBuffer };
+export type SignerReply =
+  | { type: "ready" }
+  | { type: "failed"; message: string }
+  | { type: "sign"; id: number; sample: { classId: number; score: number }; ms: number }
+  | { type: "error"; id: number; message: string };

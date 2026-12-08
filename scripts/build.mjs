@@ -10,6 +10,7 @@ await build({
     bridge: "src/page/bridge.isolated.ts",
     engine: "src/engine/engine.ts",
     worker: "src/engine/worker.ts",
+    signer: "src/engine/signer.ts",
   },
   outdir: "dist",
   bundle: true,

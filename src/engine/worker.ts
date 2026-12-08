@@ -1,11 +1,10 @@
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
-import * as ort from "onnxruntime-web/wasm";
 import { toHandFrame } from "../core/handFrame";
 import { createRecorder } from "../core/recorder";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
-import { bestSign, letterboxSize, rgbaToBgrChw, signName, YOLOX_ANCHORS, YOLOX_SIZE } from "../core/yolox";
+import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine } from "../core/vanishStateMachine";
-import { CONNECT, packFrame, unpackFrame, type EngineMessage, type TransportMode } from "./protocol";
+import { CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode } from "./protocol";
 
 const canvas = new OffscreenCanvas(1, 1);
 // Buffer transport reads the pixels back every frame.
@@ -14,12 +13,14 @@ let port: MessagePort | null = null;
 let mode: TransportMode = "buffer";
 let landmarker: HandLandmarker | null = null;
 let landmarkerLoading: Promise<void> | null = null;
-let signerLoading: Promise<void> | null = null;
 let detectMs: number[] = [];
 let lastReportMs = 0;
 let seal = createSignSealDetector();
-let signer: ort.InferenceSession | null = null;
-let signBusy = false;
+let signer: Worker | null = null;
+let signerState: "loading" | "ready" | "failed" = "loading";
+// Ids only grow and a CONNECT clears the pending one, so a reply from an earlier session is dropped.
+let nextSignId = 0;
+let pendingSignId: number | null = null;
 let freshSign: SignSample | null = null;
 let shownSign: SignSample | null = null;
 let signMs: number[] = [];
@@ -33,6 +34,7 @@ let pendingRecordMs = 0;
 
 // A new connection is a new camera session: no state carries over from the previous one.
 function resetSession() {
+  pendingSignId = null;
   seal = createSignSealDetector();
   freshSign = null;
   shownSign = null;
@@ -64,35 +66,40 @@ async function loadLandmarker() {
   }
 }
 
-async function loadSigner() {
-  ort.env.wasm.numThreads = 1;
-  ort.env.wasm.wasmPaths = { wasm: new URL("./ort/ort-wasm-simd-threaded.wasm", self.location.href).href };
-  signer = await ort.InferenceSession.create(new URL("./models/naruto_yolox_nano.onnx", self.location.href).href);
-  log("hand-sign model ready");
+function startSigner() {
+  signer = new Worker(new URL("./signer.js", self.location.href).href);
+  signer.onmessage = (event: MessageEvent<SignerReply>) => {
+    const msg = event.data;
+    if (msg.type === "ready") {
+      signerState = "ready";
+      log("hand-sign model ready");
+    } else if (msg.type === "failed") {
+      signerState = "failed";
+      log(`hand-sign model failed: ${msg.message}`);
+    } else if (msg.id === pendingSignId) {
+      pendingSignId = null;
+      if (msg.type === "error") return fail(msg.message);
+      signMs.push(msg.ms);
+      freshSign = msg.sample;
+      shownSign = msg.sample;
+    }
+  };
+  signer.onerror = (event) => {
+    signerState = "failed";
+    log(`hand-sign worker error: ${event.message}`);
+  };
 }
 
-// One inference at a time, off the frame path: its result feeds the seal on the next frame.
+// One request in flight at a time; its result feeds the seal on the next frame after it lands.
 function runSigner(frame: VideoFrame) {
-  if (!signer || signBusy) return;
-  signBusy = true;
+  if (!signer || signerState !== "ready" || pendingSignId !== null) return;
   const { width, height } = letterboxSize(frame.displayWidth, frame.displayHeight);
   signCtx.fillStyle = "rgb(114, 114, 114)";
   signCtx.fillRect(0, 0, YOLOX_SIZE, YOLOX_SIZE);
   signCtx.drawImage(frame, 0, 0, width, height);
-  const pixels = signCtx.getImageData(0, 0, YOLOX_SIZE, YOLOX_SIZE).data;
-  const input = new ort.Tensor("float32", rgbaToBgrChw(pixels, YOLOX_SIZE), [1, 3, YOLOX_SIZE, YOLOX_SIZE]);
-  const start = performance.now();
-  signer
-    .run({ [signer.inputNames[0]]: input })
-    .then((out) => {
-      signMs.push(performance.now() - start);
-      freshSign = bestSign(out[signer!.outputNames[0]].data as Float32Array, YOLOX_ANCHORS);
-      shownSign = freshSign;
-    })
-    .catch(fail)
-    .finally(() => {
-      signBusy = false;
-    });
+  const pixels = signCtx.getImageData(0, 0, YOLOX_SIZE, YOLOX_SIZE).data.buffer;
+  pendingSignId = nextSignId++;
+  signer.postMessage({ id: pendingSignId, pixels } satisfies SignerRequest, [pixels]);
 }
 
 function draw(frame: VideoFrame, t: number) {
@@ -118,8 +125,15 @@ function draw(frame: VideoFrame, t: number) {
   ctx.fillText(`${state}${sealed ? "  SEAL" : ""}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
-  ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : "sign model loading", 40, 150);
+  ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
 
+  if (t - lastReportMs > 5000) {
+    const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
+    log(`detect avg ${avg(detectMs)} ms over ${detectMs.length} frames, sign avg ${avg(signMs)} ms over ${signMs.length} runs`);
+    detectMs = [];
+    signMs = [];
+    lastReportMs = t;
+  }
   if (!landmarker) return;
   const start = performance.now();
   const result = landmarker.detectForVideo(frame, t);
@@ -136,14 +150,6 @@ function draw(frame: VideoFrame, t: number) {
   if (t < recordingUntil) {
     ctx.fillStyle = "red";
     ctx.fillText("● REC", width - 260, 90);
-  }
-  if (t - lastReportMs > 5000) {
-    const avg = detectMs.reduce((a, b) => a + b, 0) / detectMs.length;
-    const signAvg = signMs.reduce((a, b) => a + b, 0) / signMs.length;
-    log(`hands: ${result.landmarks.length}, detect avg ${avg.toFixed(1)} ms, sign avg ${signAvg.toFixed(1)} ms over ${signMs.length} runs`);
-    detectMs = [];
-    signMs = [];
-    lastReportMs = t;
   }
 }
 
@@ -200,5 +206,5 @@ self.onmessage = (event: MessageEvent) => {
   port.onmessageerror = () => send({ type: "probe", ok: false });
   log("worker connected");
   landmarkerLoading ??= loadLandmarker();
-  signerLoading ??= loadSigner().catch((err) => log(`hand-sign model failed: ${err}`));
+  if (!signer) startSigner();
 };
