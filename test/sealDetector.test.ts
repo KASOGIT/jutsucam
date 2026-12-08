@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSealDetector, evaluateSeal, type Hand, type HandFrame } from "../src/core/sealDetector";
+import { createSealDetector, evaluateSeal, measureSeal, type Hand, type HandFrame } from "../src/core/sealDetector";
 
 const W = 1280;
 const H = 720;
@@ -128,5 +128,27 @@ describe("createSealDetector", () => {
     expect(d.update(pair(40, 50), 0)).toBe(false);
     expect(d.update(prayer, 33)).toBe(true);
     expect(d.update(pair(40, 50), 66)).toBe(true);
+  });
+});
+
+describe("measureSeal", () => {
+  it("is null without exactly two hands", () => {
+    expect(measureSeal(noHands)).toBeNull();
+    expect(measureSeal({ ...prayer, hands: [prayer.hands[0]] })).toBeNull();
+  });
+
+  it("reports the ratios in units of s and whether each hand has its fingers extended", () => {
+    const m = measureSeal(pair(60, 30))!;
+    expect(m.wristRatio).toBeCloseTo(0.6);
+    expect(m.tipRatio).toBeCloseTo(0.3);
+    expect(m.extended).toEqual([true, true]);
+  });
+
+  it("flags folded fingers per hand", () => {
+    expect(measureSeal(pair(40, 10, { fist: true }))!.extended).toEqual([false, false]);
+  });
+
+  it("reports the lowest hand score", () => {
+    expect(measureSeal(pair(40, 10, { scores: [0.8, 0.35] }))!.minScore).toBeCloseTo(0.35);
   });
 });

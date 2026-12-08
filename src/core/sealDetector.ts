@@ -23,6 +23,12 @@ const fingersExtended = (px: Point[]) =>
 const hasTwoHands = (frame: HandFrame) =>
   frame.hands.length === 2 && frame.hands.every((h) => h.score > MIN_SCORE);
 
+export type SealMeasure = { wristRatio: number; tipRatio: number; extended: [boolean, boolean]; minScore: number };
+
+export function measureSeal(_frame: HandFrame): SealMeasure | null {
+  return null;
+}
+
 export function evaluateSeal(frame: HandFrame, previous: boolean): boolean {
   if (!hasTwoHands(frame)) return false;
   const [a, b] = frame.hands.map((h) => toPixels(h, frame.width, frame.height));
