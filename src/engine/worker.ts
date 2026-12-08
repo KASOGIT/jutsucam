@@ -10,6 +10,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine } from "../core/vanishStateMachine";
 import { CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply } from "./protocol";
 import { idbPlateBackend } from "./idbPlateBackend";
+import { CROW_FLOATS, createCrowRenderer } from "./crowRenderer";
 
 const canvas = new OffscreenCanvas(1, 1);
 // Buffer transport reads the pixels back every frame.
@@ -38,6 +39,11 @@ let segMs: number[] = [];
 let faceLandmarker: FaceLandmarker | null = null;
 let faceMs: number[] = [];
 let fps = createFpsCounter();
+let crowRenderer: ReturnType<typeof createCrowRenderer> | undefined;
+let crowMs: number[] = [];
+// Spike: 2000 placeholder crows on a moving grid, to measure the WebGL2 draw plus the composite.
+const SPIKE_CROWS = 2000;
+const spikeData = new Float32Array(SPIKE_CROWS * CROW_FLOATS);
 let shownFps = 0;
 // Landmarks are normalized, so a 640 px copy keeps the irises at about 10 px across, enough for the iris model.
 const FACE_WIDTH = 640;
@@ -77,6 +83,7 @@ function resetSession() {
   signMs = [];
   segMs = [];
   faceMs = [];
+  crowMs = [];
   lastReportMs = 0;
 }
 
@@ -155,6 +162,41 @@ function faceLandmarks(frame: VideoFrame, t: number): NormalizedLandmark[] | nul
   } finally {
     faceMs.push(performance.now() - start);
   }
+}
+
+function crowSpike(t: number) {
+  if (crowRenderer === undefined) {
+    try {
+      crowRenderer = createCrowRenderer(() => {
+        log("crow renderer: WebGL context lost, crows off");
+        crowRenderer = null;
+      });
+      log(crowRenderer ? "crow renderer ready" : "crow renderer: no WebGL2, crows off");
+    } catch (err) {
+      log(`crow renderer failed: ${err}`);
+      crowRenderer = null;
+    }
+  }
+  if (!crowRenderer) return;
+  const start = performance.now();
+  const { width, height } = canvas;
+  const cols = 50;
+  for (let i = 0; i < SPIKE_CROWS; i++) {
+    const o = i * CROW_FLOATS;
+    spikeData[o] = ((i % cols) / cols) * width + ((t / 10) % (width / cols));
+    spikeData[o + 1] = (Math.floor(i / cols) / (SPIKE_CROWS / cols)) * height;
+    spikeData[o + 2] = 30;
+    spikeData[o + 3] = -0.4;
+    spikeData[o + 4] = 1;
+    spikeData[o + 5] = Math.floor(t / 80 + i) % 4;
+  }
+  try {
+    ctx.drawImage(crowRenderer.render(spikeData, SPIKE_CROWS, width, height), 0, 0);
+  } catch (err) {
+    log(`crow render failed, crows off: ${err}`);
+    crowRenderer = null;
+  }
+  crowMs.push(performance.now() - start);
 }
 
 // Red light on both irises, brighter as the charge builds.
@@ -325,6 +367,7 @@ function draw(frame: VideoFrame, t: number) {
   const effect = effects.update(state, t);
   reveal(frame, t, effect);
   if (effect.face) eyeGlow(frame, t, effect.glow);
+  if (effect.segmenter) crowSpike(t);
   shownFps = fps.tick(t);
 
   ctx.font = "bold 48px sans-serif";
@@ -344,10 +387,11 @@ function draw(frame: VideoFrame, t: number) {
 
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, ${shownFps} fps`);
     signMs = [];
     segMs = [];
     faceMs = [];
+    crowMs = [];
     lastReportMs = t;
   }
 }
