@@ -25,6 +25,7 @@ export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
     case "status": {
       const { reply } = event;
       if (!reply) return { ...state, message: NO_ENGINE };
+      if (reply.error) return { ...state, message: { kind: "error", text: reply.error } };
       return { ...state, hasPlate: reply.has, preview: reply.preview, message: reply.has ? null : NO_PLATE };
     }
     case "start":

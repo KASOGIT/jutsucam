@@ -34,12 +34,13 @@ function render() {
   preview.hidden = !state.preview;
   if (state.preview) preview.src = state.preview;
   empty.hidden = Boolean(state.preview);
-  countdown.hidden = state.phase === "idle";
-  countdown.textContent = state.phase === "counting" ? String(state.remaining) : "...";
-  message.hidden = !state.message;
+  // Live regions stay in the DOM and only change text, so screen readers announce them.
+  countdown.textContent = state.phase === "idle" ? "" : state.phase === "counting" ? String(state.remaining) : "...";
   message.textContent = state.message?.text ?? "";
   if (state.message) message.dataset.kind = state.message.kind;
+  const wasDisabled = button.disabled;
   button.disabled = state.phase !== "idle";
+  if (wasDisabled && !button.disabled) button.focus();
   button.textContent = state.hasPlate ? "Recapture empty room" : "Capture empty room";
 }
 

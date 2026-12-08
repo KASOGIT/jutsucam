@@ -37,6 +37,9 @@ let effects = createEffectController();
 
 // A new connection is a new camera session: no state carries over from the previous one.
 function resetSession() {
+  // A capture asked for in the previous session must not grab the first frame of the next one.
+  for (const id of pendingCaptures) replyPlate(id, null);
+  pendingCaptures = [];
   pendingSignId = null;
   seal = createSignSealDetector();
   freshSign = null;
@@ -83,12 +86,13 @@ async function capturePlate(ids: number[]) {
   const next: Plate = { width, height, data: ctx.getImageData(0, 0, width, height).data };
   try {
     await plates.save(next);
-    plate = next;
-    const status = await plateStatus();
-    for (const id of ids) replyPlate(id, status);
   } catch (err) {
     for (const id of ids) replyPlate(id, { has: hasPlate(), error: `plate not saved: ${err}` });
+    return;
   }
+  plate = next;
+  const status = await plateStatus().catch((err) => ({ has: true, error: `plate saved, preview failed: ${err}` }));
+  for (const id of ids) replyPlate(id, status);
 }
 
 function startSigner() {

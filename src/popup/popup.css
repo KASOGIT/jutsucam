@@ -54,6 +54,10 @@ body {
   font-size: var(--text-sm);
 }
 
+.countdown:empty {
+  display: none;
+}
+
 .countdown {
   position: absolute;
   inset: 0;
@@ -66,6 +70,7 @@ body {
 }
 
 .message {
+  min-height: 1lh;
   font-size: var(--text-sm);
 }
 
@@ -87,7 +92,7 @@ body {
   border-radius: var(--radius);
   background: var(--color-accent);
   color: var(--color-on-accent);
-  font: 600 var(--text-md) / 1 var(--font-display);
+  font: 600 var(--text-md) / 1 var(--font-body);
   cursor: pointer;
   transition: background var(--motion);
 }

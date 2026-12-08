@@ -80,7 +80,7 @@ Unverified condition: frames must cross from the page to the extension iframe, w
 
 ## Spec (literals)
 - Input: Meet's `getUserMedia` video request. Output: a MediaStream with processed 1280x720 video at about 30 fps, plus the original audio.
-- Plate: a toolbar popup button captures it with nobody in frame, after a 3 s countdown; the popup previews the stored plate and warns when none exists. Stored in the extension's IndexedDB.
+- Plate: a toolbar popup button captures it with nobody in frame, after a 3 s countdown; the popup previews the stored plate and warns when none exists. Stored in the extension's IndexedDB (one partition for all Meet tabs). Known limit: with several Meet tabs open, the popup shows the first tab's answer; one call at a time is the supported case.
 - Seal: the Tiger sign (寅: index and middle fingers of both hands up and pressed together, the other fingers interlocked). MediaPipe merges that pose into one hand, so the landmark rule (palms together) was dropped on 2026-12-08 for the Naruto hand-sign model (Kazuhito00/NARUTO-HandSignDetection, YOLOX-Nano ONNX, MIT code) run with onnxruntime-web, approved as a new dependency. Confirmed in Meet the same day.
   - Input: the frame letterboxed top-left into 416x416 on grey 114, BGR planes, 0-255 floats. Output: 3549 rows of [box, objectness, 16 class scores]; the sign is the class with the best objectness x class score. Model class 2 is Tora(Tiger) (labels.csv read at class + 1).
   - Seal enters at a Tiger score of 0.5, holds at 0.3, and survives misses (or frames where the model did not run) for 250 ms after the last qualifying sample.
