@@ -68,3 +68,11 @@ export function crowFrame(crow: Crow, s: number, reverse: boolean): CrowFrame | 
     frame: Math.floor((crow.phase + local * FLAPS) * FRAMES) % FRAMES,
   };
 }
+
+export function canSpawnCrows(_s: number, _reverse: boolean): boolean {
+  return true;
+}
+
+export function crowTrail(_crow: Crow, _s: number, _reverse: boolean): CrowFrame[] {
+  return [];
+}

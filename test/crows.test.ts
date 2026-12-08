@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crowFrame, sampleMaskPoints, spawnCrows, type Crow } from "../src/core/crows";
+import { canSpawnCrows, crowFrame, crowTrail, sampleMaskPoints, spawnCrows, type Crow } from "../src/core/crows";
 
 // Returns the given values in order, then repeats the last one.
 const seq = (...values: number[]) => {
@@ -124,5 +124,45 @@ describe("crowFrame", () => {
     expect(crowFrame(crow({ phase: 0.25 }), 0.3, false)!.frame).toBe(1);
     // local 0.6: 3.6 flaps, 0.6 of a cycle is frame 2.
     expect(crowFrame(crow(), 0.6 * 0.6, false)!.frame).toBe(2);
+  });
+});
+
+describe("canSpawnCrows", () => {
+  it("spawns in VANISH only in the first 10% of the flight", () => {
+    expect(canSpawnCrows(0, false)).toBe(true);
+    expect(canSpawnCrows(0.1, false)).toBe(true);
+    expect(canSpawnCrows(0.11, false)).toBe(false);
+  });
+
+  it("spawns in REAPPEAR only in the first 10% of the backward flight", () => {
+    expect(canSpawnCrows(1, true)).toBe(true);
+    expect(canSpawnCrows(0.9, true)).toBe(true);
+    expect(canSpawnCrows(0.89, true)).toBe(false);
+  });
+});
+
+describe("crowTrail", () => {
+  it("draws two fading copies behind the crow, then the crow, at 0.012 flight steps", () => {
+    const c = crow();
+    const trail = crowTrail(c, 0.3, false);
+    expect(trail).toHaveLength(3);
+    const at = (s: number) => crowFrame(c, s, false)!;
+    expect(trail[0]).toEqual({ ...at(0.3 - 0.024), alpha: at(0.3 - 0.024).alpha * 0.15 });
+    expect(trail[1]).toEqual({ ...at(0.3 - 0.012), alpha: at(0.3 - 0.012).alpha * 0.35 });
+    expect(trail[2]).toEqual(at(0.3));
+  });
+
+  it("puts the copies at a later flight time when the flight plays backward, where the crow just was", () => {
+    const c = crow();
+    const trail = crowTrail(c, 0.3, true);
+    expect(trail[0].x).toBeCloseTo(crowFrame(c, 0.324, true)!.x);
+    expect(trail[1].x).toBeCloseTo(crowFrame(c, 0.312, true)!.x);
+    expect(trail[2]).toEqual(crowFrame(c, 0.3, true));
+  });
+
+  it("drops copies outside the flight and returns nothing for a hidden crow", () => {
+    // delay 0: s 0.02 and its first copy at 0.008 are in flight, the second copy at -0.004 is not.
+    expect(crowTrail(crow(), 0.02, false)).toHaveLength(2);
+    expect(crowTrail(crow(), 0.8, false)).toEqual([]);
   });
 });
