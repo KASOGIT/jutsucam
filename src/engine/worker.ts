@@ -1,5 +1,7 @@
+import { FilesetResolver, ImageSegmenter } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
-import { createEffectController } from "../core/effectController";
+import { createEffectController, type Effect } from "../core/effectController";
+import { maskToAlpha } from "../core/mask";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
@@ -26,7 +28,16 @@ const signCanvas = new OffscreenCanvas(YOLOX_SIZE, YOLOX_SIZE);
 const signCtx = signCanvas.getContext("2d", { willReadFrequently: true })!;
 const plates = createPlateStore(idbPlateBackend());
 let plate: Plate | null = null;
-const plateLoading = plates.load().then((p) => (plate = p));
+let plateCanvas: OffscreenCanvas | null = null;
+const plateLoading = plates.load().then(setPlate);
+let segmenter: ImageSegmenter | null = null;
+let segmenterLoading: Promise<void> | null = null;
+let segMs: number[] = [];
+let maskPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
+const maskCanvas = new OffscreenCanvas(1, 1);
+const maskCtx = maskCanvas.getContext("2d")!;
+const revealCanvas = new OffscreenCanvas(1, 1);
+const revealCtx = revealCanvas.getContext("2d")!;
 let pendingCaptures: number[] = [];
 let lastFrameMs = -Infinity;
 const CAMERA_LIVE_MS = 1000;
@@ -52,12 +63,75 @@ const send = (msg: EngineMessage, transfer: Transferable[] = []) => port?.postMe
 const log = (message: string) => send({ type: "log", message });
 const fail = (err: unknown) => send({ type: "error", message: String(err) });
 
+function setPlate(next: Plate | null) {
+  plate = next;
+  plateCanvas = null;
+  if (!next) return;
+  plateCanvas = new OffscreenCanvas(next.width, next.height);
+  plateCanvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(next.data), next.width, next.height), 0, 0);
+}
+
+async function loadSegmenter() {
+  const vision = await FilesetResolver.forVisionTasks(new URL("./wasm", self.location.href).href);
+  const modelAssetPath = new URL("./models/selfie_segmenter.tflite", self.location.href).href;
+  for (const delegate of ["GPU", "CPU"] as const) {
+    try {
+      segmenter = await ImageSegmenter.createFromOptions(vision, {
+        baseOptions: { modelAssetPath, delegate },
+        runningMode: "VIDEO",
+        outputConfidenceMasks: true,
+        outputCategoryMask: false,
+      });
+      log(`segmenter ready (${delegate})`);
+      return;
+    } catch (err) {
+      log(`segmenter ${delegate} failed: ${err}`);
+    }
+  }
+}
+
+// out = frame + (plate - frame) * mask * vanish, the blend compositeCpu specifies: the plate is cut
+// to the person's shape, then laid over the frame at the vanish opacity.
+function reveal(frame: VideoFrame, t: number, effect: Effect) {
+  if (effect.vanish <= 0 || !plateCanvas) return;
+  const { width, height } = canvas;
+  if (effect.vanish >= 1) {
+    ctx.drawImage(plateCanvas, 0, 0, width, height);
+    return;
+  }
+  if (!effect.segmenter || !segmenter) return;
+  const start = performance.now();
+  let masked = false;
+  segmenter.segmentForVideo(frame, t, (result) => {
+    const mask = result.confidenceMasks?.[0];
+    if (!mask) return;
+    if (maskCanvas.width !== mask.width || maskCanvas.height !== mask.height) {
+      maskCanvas.width = mask.width;
+      maskCanvas.height = mask.height;
+    }
+    maskPixels = maskToAlpha(mask.getAsFloat32Array(), maskPixels);
+    maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
+    masked = true;
+  });
+  segMs.push(performance.now() - start);
+  if (!masked) return;
+  if (revealCanvas.width !== width || revealCanvas.height !== height) {
+    revealCanvas.width = width;
+    revealCanvas.height = height;
+  }
+  revealCtx.globalCompositeOperation = "copy";
+  revealCtx.drawImage(maskCanvas, 0, 0, width, height);
+  revealCtx.globalCompositeOperation = "source-in";
+  revealCtx.drawImage(plateCanvas, 0, 0, width, height);
+  ctx.globalAlpha = effect.vanish;
+  ctx.drawImage(revealCanvas, 0, 0);
+  ctx.globalAlpha = 1;
+}
+
 const replyPlate = (id: number, reply: PlateReply | null) => self.postMessage({ type: "plate", id, reply } satisfies PlateWorkerReply);
 
-async function preview(p: Plate): Promise<string> {
-  const height = Math.round((p.height * PREVIEW_WIDTH) / p.width);
-  const full = new OffscreenCanvas(p.width, p.height);
-  full.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(p.data), p.width, p.height), 0, 0);
+async function preview(full: OffscreenCanvas): Promise<string> {
+  const height = Math.round((full.height * PREVIEW_WIDTH) / full.width);
   const small = new OffscreenCanvas(PREVIEW_WIDTH, height);
   small.getContext("2d")!.drawImage(full, 0, 0, PREVIEW_WIDTH, height);
   const blob = await small.convertToBlob({ type: "image/jpeg", quality: 0.8 });
@@ -71,7 +145,7 @@ async function preview(p: Plate): Promise<string> {
 
 async function plateStatus(): Promise<PlateReply> {
   await plateLoading;
-  return plate ? { has: true, preview: await preview(plate) } : { has: false };
+  return plateCanvas ? { has: true, preview: await preview(plateCanvas) } : { has: false };
 }
 
 async function onPlateRequest({ type, id }: PlateRequest) {
@@ -90,7 +164,7 @@ async function capturePlate(ids: number[]) {
     for (const id of ids) replyPlate(id, { has: hasPlate(), error: `plate not saved: ${err}` });
     return;
   }
-  plate = next;
+  setPlate(next);
   const status = await plateStatus().catch((err) => ({ has: true, error: `plate saved, preview failed: ${err}` }));
   for (const id of ids) replyPlate(id, status);
 }
@@ -142,24 +216,22 @@ function draw(frame: VideoFrame, t: number) {
     capturePlate(pendingCaptures);
     pendingCaptures = [];
   }
-  ctx.fillStyle = "rgba(0, 0, 180, 0.25)";
-  ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = "white";
-  ctx.fillRect(((t / 4) % (width + 40)) - 40, 0, 40, height);
-  ctx.font = "bold 48px sans-serif";
-  ctx.fillText(`VANISHCAM M1 (${mode})`, 40, height - 40);
-
   runSigner(frame);
   const sealed = seal.update(freshSign, t);
   freshSign = null;
   const state = machine.update(sealed, t);
+  const effect = effects.update(state, t);
+  reveal(frame, t, effect);
+
+  ctx.font = "bold 48px sans-serif";
+  ctx.fillStyle = "white";
+  ctx.fillText(`VANISHCAM M1 (${mode})`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
   ctx.fillText(`${state}${sealed ? "  SEAL" : ""}${plate ? "" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
-  const effect = effects.update(state, t);
   ctx.fillText(
     `glow ${effect.glow.toFixed(2)}  vanish ${effect.vanish.toFixed(2)}  face ${effect.face ? "Y" : "N"}  seg ${effect.segmenter ? "Y" : "N"}`,
     40,
@@ -168,8 +240,9 @@ function draw(frame: VideoFrame, t: number) {
 
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames`);
     signMs = [];
+    segMs = [];
     lastReportMs = t;
   }
 }
@@ -224,4 +297,5 @@ self.onmessage = (event: MessageEvent) => {
   port.onmessageerror = () => send({ type: "probe", ok: false });
   log("worker connected");
   if (!signer) startSigner();
+  segmenterLoading ??= loadSegmenter();
 };
