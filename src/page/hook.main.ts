@@ -64,8 +64,8 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
       soundFiles.set(cue, bytes);
       for (const mix of mixes) mix.load(cue, bytes);
     },
-    onCue(cue) {
-      for (const mix of mixes) mix.play(cue);
+    onCue(cue, volume) {
+      for (const mix of mixes) mix.play(cue, volume);
     },
     onFail(err) {
       console.error("[vanishcam] engine failed, falling back to the raw camera", err);

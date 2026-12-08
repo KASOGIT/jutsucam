@@ -5,7 +5,7 @@ import { applyGain, backgroundGain, createGainTracker, smoothMask, type Gain } f
 import { lightningBolts, lightningFrame, lightningOrigins, type Bolt } from "../core/lightning";
 import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow, type CrowFrame } from "../core/crows";
 import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
-import { DEFAULT_SETTINGS, type Settings } from "../core/settings";
+import { applyJutsu, cueVolume, DEFAULT_SETTINGS, type Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, pinwheelBlades, type SharinganEye, sharinganEyes, spinRate, TOMOE_RING, tomoePoints } from "../core/sharingan";
@@ -692,7 +692,7 @@ function draw(frame: VideoFrame, t: number) {
   const sealed = seal.update(freshSign, t);
   freshSign = null;
   const state = machine.update(sealed, t);
-  const effect = effects.update(state, t);
+  const effect = applyJutsu(effects.update(state, t), settings.jutsus.crowVanish);
   if (state !== lastState) {
     dissolveLock.reset();
     smoothBuf = undefined;
@@ -703,7 +703,8 @@ function draw(frame: VideoFrame, t: number) {
       matchedGain = [0, 0, 0];
     }
     if (state === "IDLE" || state === "CHARGING") eyeFocus = [];
-    if (state === "VANISH" || state === "REAPPEAR") send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
+    const volume = cueVolume(settings.sound);
+    if (volume !== null && (state === "VANISH" || state === "REAPPEAR")) send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear", volume });
   }
   lastState = state;
   crowSpawnOpen = effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
@@ -716,7 +717,7 @@ function draw(frame: VideoFrame, t: number) {
   drawAtmosphere(effect);
   if (!effect.segmenter) crows = null;
   if (effect.sinceVanishMs === null) feathers = null;
-  drawSprites(effect, state === "REAPPEAR");
+  if (settings.jutsus.crowVanish.crows) drawSprites(effect, state === "REAPPEAR");
   shownFps = fps.tick(t);
 
   if (settings.debugOverlay) {

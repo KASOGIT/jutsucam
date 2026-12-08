@@ -1,5 +1,5 @@
 import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "../core/capturePanel";
-import { readSettings, SETTINGS_KEY } from "../core/settings";
+import { DEFAULT_SETTINGS, JUTSUS, readSettings, SETTINGS_KEY, type EyesStyle, type JutsuId, type Settings } from "../core/settings";
 import { PLATE_CAPTURE, PLATE_STATUS, type PlateCommand } from "../engine/protocol";
 
 const REPLY_TIMEOUT_MS = 2000;
@@ -10,6 +10,14 @@ const countdown = $("countdown");
 const message = $("message");
 const button = $<HTMLButtonElement>("capture");
 const debug = $<HTMLInputElement>("debug");
+const jutsu = $<HTMLSelectElement>("jutsu");
+const eyes = $<HTMLSelectElement>("eyes");
+const crows = $<HTMLInputElement>("crows");
+const genjutsu = $<HTMLInputElement>("genjutsu");
+const sound = $<HTMLInputElement>("sound");
+const volume = $<HTMLInputElement>("volume");
+const volumeValue = $<HTMLOutputElement>("volume-value");
+const controls = [debug, jutsu, eyes, crows, genjutsu, sound, volume];
 
 let state = initialPanel;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -50,13 +58,55 @@ button.addEventListener("click", () => dispatch({ type: "start" }));
 render();
 ask(PLATE_STATUS).then((reply) => dispatch({ type: "status", reply }));
 
-// The checkbox stays disabled until the stored value is shown, so a click cannot be overwritten by the read.
-debug.disabled = true;
+for (const { id, label } of JUTSUS) jutsu.add(new Option(label, id));
+
+let settings: Settings = DEFAULT_SETTINGS;
+
+function showSettings() {
+  debug.checked = settings.debugOverlay;
+  jutsu.value = settings.jutsu;
+  for (const block of document.querySelectorAll<HTMLElement>("[data-jutsu]")) block.hidden = block.dataset.jutsu !== settings.jutsu;
+  const crow = settings.jutsus.crowVanish;
+  eyes.value = crow.eyes;
+  crows.checked = crow.crows;
+  genjutsu.checked = crow.genjutsu;
+  sound.checked = settings.sound.enabled;
+  volume.value = String(Math.round(settings.sound.volume * 100));
+  volume.disabled = !settings.sound.enabled;
+  volumeValue.textContent = `${volume.value}%`;
+}
+
+// Every change stores the whole object; a failed write shows the last stored value again.
+function save(next: Settings) {
+  const before = settings;
+  settings = next;
+  showSettings();
+  chrome.storage.local.set({ [SETTINGS_KEY]: next }).catch(() => {
+    settings = before;
+    showSettings();
+  });
+}
+
+const crowWith = (patch: Partial<Settings["jutsus"]["crowVanish"]>): Settings => ({
+  ...settings,
+  jutsus: { ...settings.jutsus, crowVanish: { ...settings.jutsus.crowVanish, ...patch } },
+});
+
+// The controls stay disabled until the stored values are shown, so a click cannot be overwritten by the read.
+for (const control of controls) control.disabled = true;
 chrome.storage.local
   .get(SETTINGS_KEY)
-  .then((stored) => (debug.checked = readSettings(stored[SETTINGS_KEY]).debugOverlay))
-  .catch(() => (debug.checked = false))
-  .finally(() => (debug.disabled = false));
-debug.addEventListener("change", () => {
-  chrome.storage.local.set({ [SETTINGS_KEY]: { debugOverlay: debug.checked } }).catch(() => (debug.checked = !debug.checked));
-});
+  .then((stored) => (settings = readSettings(stored[SETTINGS_KEY])))
+  .catch(() => (settings = DEFAULT_SETTINGS))
+  .finally(() => {
+    for (const control of controls) control.disabled = false;
+    showSettings();
+  });
+debug.addEventListener("change", () => save({ ...settings, debugOverlay: debug.checked }));
+jutsu.addEventListener("change", () => save({ ...settings, jutsu: jutsu.value as JutsuId }));
+eyes.addEventListener("change", () => save(crowWith({ eyes: eyes.value as EyesStyle })));
+crows.addEventListener("change", () => save(crowWith({ crows: crows.checked })));
+genjutsu.addEventListener("change", () => save(crowWith({ genjutsu: genjutsu.checked })));
+sound.addEventListener("change", () => save({ ...settings, sound: { ...settings.sound, enabled: sound.checked } }));
+volume.addEventListener("input", () => (volumeValue.textContent = `${volume.value}%`));
+volume.addEventListener("change", () => save({ ...settings, sound: { ...settings.sound, volume: Number(volume.value) / 100 } }));
