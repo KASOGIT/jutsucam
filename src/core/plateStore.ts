@@ -4,14 +4,12 @@ export type PlateBackend = {
   put(key: string, value: Plate): Promise<void>;
 };
 
-export function createPlateStore(_backend: PlateBackend) {
+const KEY = "plate";
+
+export function createPlateStore(backend: PlateBackend) {
   return {
-    async save(_plate: Plate): Promise<void> {},
-    async load(): Promise<Plate | null> {
-      return null;
-    },
-    async has(): Promise<boolean> {
-      return false;
-    },
+    save: (plate: Plate) => backend.put(KEY, plate),
+    load: async () => (await backend.get(KEY)) ?? null,
+    has: async () => (await backend.get(KEY)) !== undefined,
   };
 }

@@ -1,11 +1,17 @@
 export type Source = "engine" | "raw";
 
-export function createFallbackSwitch(_timeoutMs: number) {
+export function createFallbackSwitch(timeoutMs: number) {
+  let lastEngineMs = -Infinity;
+  let failed = false;
   return {
-    engineFrame(_tMs: number): void {},
-    fail(): void {},
-    choose(_tMs: number): Source {
-      return "engine";
+    engineFrame(tMs: number): void {
+      lastEngineMs = tMs;
+    },
+    fail(): void {
+      failed = true;
+    },
+    choose(tMs: number): Source {
+      return !failed && tMs - lastEngineMs < timeoutMs ? "engine" : "raw";
     },
   };
 }
