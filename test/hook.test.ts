@@ -268,31 +268,36 @@ describe("getUserMedia hook, microphone mix", () => {
     expect(pipelines[0].close).toHaveBeenCalled();
   });
 
-  it("replaces the previous mix on a new audio request without touching the camera", async () => {
+  // Meet holds two mic streams at once (one with browser processing, one raw for its own pipeline).
+  it("keeps every audio request's mix running until its own output stops", async () => {
     const mics = [mic(), mic()];
     let i = 0;
     const cam = track("video");
     const { gum, mixes, pipelines } = setup(async (c) => stream(c.video ? [cam] : [mics[i++]]), "ok");
+    const first = (await gum({ audio: true })).getTracks()[0];
     await gum({ video: true });
-    await gum({ audio: true });
-    await gum({ audio: true });
+    const second = (await gum({ audio: true })).getTracks()[0];
+    expect(mixes).toHaveLength(2);
+    expect(mixes[0].close).not.toHaveBeenCalled();
+    expect(mics[0].stopped).toBe(false);
+    first.stop();
     expect(mixes[0].close).toHaveBeenCalled();
     expect(mics[0].stopped).toBe(true);
     expect(mixes[1].close).not.toHaveBeenCalled();
+    second.stop();
+    expect(mics[1].stopped).toBe(true);
     expect(pipelines[0].close).not.toHaveBeenCalled();
     expect(cam.stopped).toBe(false);
   });
 
-  it("closes the first mix when two audio requests overlap", async () => {
+  it("keeps both mixes when two audio requests overlap", async () => {
     const mics = [mic(), mic()];
     let i = 0;
     const { gum, mixes } = setup(async () => stream([mics[i++]]), "ok");
     await Promise.all([gum({ audio: true }), gum({ audio: true })]);
     expect(mixes).toHaveLength(2);
-    expect(mixes[0].close).toHaveBeenCalled();
-    expect(mics[0].stopped).toBe(true);
-    expect(mixes[1].close).not.toHaveBeenCalled();
-    expect(mics[1].stopped).toBe(false);
+    expect(mixes.map((m) => m.close.mock.calls.length)).toEqual([0, 0]);
+    expect(mics.map((m) => m.stopped)).toEqual([false, false]);
   });
 
   it("ends the output and closes the mix when the real mic ends", async () => {
