@@ -35,4 +35,10 @@ describe("plateStore", () => {
     await createPlateStore(backend).save(plateA);
     expect(await createPlateStore(backend).load()).toEqual(plateA);
   });
+
+  it("treats a backend null as no plate", async () => {
+    const store = createPlateStore({ get: async () => null as unknown as undefined, put: async () => {} });
+    expect(await store.has()).toBe(false);
+    expect(await store.load()).toBeNull();
+  });
 });

@@ -100,4 +100,34 @@ describe("vanishStateMachine", () => {
     sm.update(true, 7700);
     expect(sm.update(true, 7850)).toBe("CHARGING");
   });
+
+  it("restarts the 250 ms loss window after a flicker in CHARGING", () => {
+    const sm = withPlate();
+    sm.update(true, 0);
+    sm.update(true, 150);
+    sm.update(false, 300);
+    sm.update(true, 500);
+    sm.update(false, 520);
+    expect(sm.update(false, 770)).toBe("CHARGING");
+    expect(sm.update(false, 771)).toBe("IDLE");
+  });
+
+  it("vanishes on the first seal frame after 1000 ms when the seal was briefly lost at the mark", () => {
+    const sm = withPlate();
+    sm.update(true, 0);
+    sm.update(true, 150);
+    expect(sm.update(false, 1150)).toBe("CHARGING");
+    expect(sm.update(true, 1200)).toBe("VANISH");
+  });
+
+  it("does not count a release made during VANISH towards reappearing", () => {
+    const sm = withPlate();
+    sm.update(true, 0);
+    sm.update(true, 150);
+    sm.update(true, 1150);
+    sm.update(false, 1200);
+    sm.update(true, 3600);
+    expect(sm.update(true, 3650)).toBe("VANISHED");
+    expect(sm.update(true, 4650)).toBe("VANISHED");
+  });
 });
