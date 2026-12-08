@@ -57,5 +57,7 @@ export type SignerReply =
 export const PLATE_STATUS = "vanishcam-plate-status";
 export const PLATE_CAPTURE = "vanishcam-plate-capture";
 export type PlateCommand = typeof PLATE_STATUS | typeof PLATE_CAPTURE;
+// engine -> worker: the stored settings, sent at load and on every change.
+export const SETTINGS = "vanishcam-settings";
 export type PlateRequest = { type: PlateCommand; id: number };
 export type PlateWorkerReply = { type: "plate"; id: number; reply: PlateReply | null };

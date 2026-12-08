@@ -1,7 +1,8 @@
 import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
-import { CROW_COUNT, crowFrame, sampleMaskPoints, spawnCrows, type Crow } from "../core/crows";
+import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow } from "../core/crows";
+import type { Settings } from "../core/settings";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { maskToAlpha } from "../core/mask";
 import { plateFits, revealPlan } from "../core/reveal";
@@ -9,7 +10,7 @@ import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine } from "../core/vanishStateMachine";
-import { CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply } from "./protocol";
+import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply } from "./protocol";
 import { idbPlateBackend } from "./idbPlateBackend";
 import { CROW_FLOATS, createCrowRenderer } from "./crowRenderer";
 
@@ -44,7 +45,11 @@ let crowRenderer: ReturnType<typeof createCrowRenderer> | undefined;
 let crowMs: number[] = [];
 // Spawned from the first person mask of VANISH or REAPPEAR, dropped when the phase ends.
 let crows: Crow[] | null = null;
-const crowData = new Float32Array(CROW_COUNT * CROW_FLOATS);
+let crowSpawnOpen = false;
+// Each crow draws up to 3 sprites: two trail copies and itself.
+const crowData = new Float32Array(CROW_COUNT * 3 * CROW_FLOATS);
+// Off until the engine sends the stored settings: everyone in the call sees the overlay.
+let settings: Settings = { debugOverlay: false };
 let shownFps = 0;
 // Landmarks are normalized, so a 640 px copy keeps the irises at about 10 px across, enough for the iris model.
 const FACE_WIDTH = 640;
@@ -190,15 +195,15 @@ function drawCrows(s: number, reverse: boolean) {
   const start = performance.now();
   let count = 0;
   for (const crow of crows) {
-    const f = crowFrame(crow, s, reverse);
-    if (!f) continue;
-    const o = count++ * CROW_FLOATS;
-    crowData[o] = f.x;
-    crowData[o + 1] = f.y;
-    crowData[o + 2] = f.size;
-    crowData[o + 3] = f.heading;
-    crowData[o + 4] = f.alpha;
-    crowData[o + 5] = f.frame;
+    for (const f of crowTrail(crow, s, reverse)) {
+      const o = count++ * CROW_FLOATS;
+      crowData[o] = f.x;
+      crowData[o + 1] = f.y;
+      crowData[o + 2] = f.size;
+      crowData[o + 3] = f.heading;
+      crowData[o + 4] = f.alpha;
+      crowData[o + 5] = f.frame;
+    }
   }
   if (count) {
     try {
@@ -244,7 +249,7 @@ function segment(frame: VideoFrame, t: number): boolean {
     }
     const confidence = mask.getAsFloat32Array();
     // The mask is only valid inside this callback: crows sample it here.
-    if (!crows) {
+    if (!crows && crowSpawnOpen) {
       const points = sampleMaskPoints(confidence, mask.width, mask.height, CROW_COUNT, Math.random);
       if (points.length) crows = spawnCrows(points, canvas.width, canvas.height, Math.random);
     }
@@ -385,6 +390,7 @@ function draw(frame: VideoFrame, t: number) {
   freshSign = null;
   const state = machine.update(sealed, t);
   const effect = effects.update(state, t);
+  crowSpawnOpen = effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
   reveal(frame, t, effect);
   if (effect.face) {
     eyeGlow(frame, t, effect.glow);
@@ -394,20 +400,22 @@ function draw(frame: VideoFrame, t: number) {
   else crows = null;
   shownFps = fps.tick(t);
 
-  ctx.font = "bold 48px sans-serif";
-  ctx.fillStyle = "white";
-  ctx.fillText(`VANISHCAM M1 (${mode})  ${shownFps} fps`, 40, height - 40);
-  ctx.font = "bold 64px sans-serif";
-  ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${state}${sealed ? "  SEAL" : ""}${hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
-  ctx.font = "bold 40px monospace";
-  ctx.fillStyle = "yellow";
-  ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
-  ctx.fillText(
-    `glow ${effect.glow.toFixed(2)}  vanish ${effect.vanish.toFixed(2)}  face ${effect.face ? "Y" : "N"}  seg ${effect.segmenter ? "Y" : "N"}`,
-    40,
-    200,
-  );
+  if (settings.debugOverlay) {
+    ctx.font = "bold 48px sans-serif";
+    ctx.fillStyle = "white";
+    ctx.fillText(`VANISHCAM (${mode})  ${shownFps} fps`, 40, height - 40);
+    ctx.font = "bold 64px sans-serif";
+    ctx.fillStyle = state === "IDLE" ? "white" : "red";
+    ctx.fillText(`${state}${sealed ? "  SEAL" : ""}${hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+    ctx.font = "bold 40px monospace";
+    ctx.fillStyle = "yellow";
+    ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
+    ctx.fillText(
+      `glow ${effect.glow.toFixed(2)}  vanish ${effect.vanish.toFixed(2)}  face ${effect.face ? "Y" : "N"}  seg ${effect.segmenter ? "Y" : "N"}`,
+      40,
+      200,
+    );
+  }
 
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
@@ -457,6 +465,10 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 
 // One page connection at a time: a new pipeline (camera toggle) replaces the previous port.
 self.onmessage = (event: MessageEvent) => {
+  if (event.data?.type === SETTINGS) {
+    settings = event.data.settings;
+    return;
+  }
   if (event.data?.type === PLATE_STATUS || event.data?.type === PLATE_CAPTURE) {
     onPlateRequest(event.data).catch((err) => replyPlate(event.data.id, { has: hasPlate(), error: String(err) }));
     return;

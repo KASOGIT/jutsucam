@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "VanishCam",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Hand seal, crows, empty room: vanish from your Google Meet camera.",
+  "permissions": ["storage"],
   "content_scripts": [
     {
       "matches": [

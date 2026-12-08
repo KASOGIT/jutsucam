@@ -1,4 +1,5 @@
-import { CONNECT, MEET_ORIGIN, PLATE_CAPTURE, PLATE_STATUS, type PlateWorkerReply } from "./protocol";
+import { readSettings, SETTINGS_KEY } from "../core/settings";
+import { CONNECT, MEET_ORIGIN, PLATE_CAPTURE, PLATE_STATUS, SETTINGS, type PlateWorkerReply } from "./protocol";
 
 // Extension-origin page inside Meet: hands the page's port to a worker that runs the engine, and
 // relays the popup's plate commands to it.
@@ -25,4 +26,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   pending.set(id, sendResponse);
   worker.postMessage({ type: msg.type, id });
   return true;
+});
+
+const sendSettings = (raw: unknown) => worker.postMessage({ type: SETTINGS, settings: readSettings(raw) });
+chrome.storage.local.get(SETTINGS_KEY).then((stored) => sendSettings(stored[SETTINGS_KEY]));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[SETTINGS_KEY]) sendSettings(changes[SETTINGS_KEY].newValue);
 });
