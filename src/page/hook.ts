@@ -4,15 +4,45 @@ export type HookDeps = {
   createStream(tracks: MediaStreamTrack[]): MediaStream;
 };
 
+type Active = { raw: MediaStreamTrack; pipeline: Pipeline };
+
 export function installHook(mediaDevices: MediaDevices, deps: HookDeps): void {
   const original = mediaDevices.getUserMedia.bind(mediaDevices);
-  let active: { raw: MediaStreamTrack; pipeline: Pipeline } | null = null;
+  let active: Active | null = null;
 
   const shutdown = () => {
     if (!active) return;
     active.pipeline.close();
     active.raw.stop();
     active = null;
+  };
+
+  // The output stands in for the real camera: Meet reads its label and settings and adapts it with
+  // applyConstraints. The camera stops once the output and every clone of it are stopped.
+  const disguise = (output: MediaStreamTrack, current: Active) => {
+    const { raw } = current;
+    let live = 0;
+    const wrap = (track: MediaStreamTrack): MediaStreamTrack => {
+      live++;
+      let stopped = false;
+      const stop = track.stop.bind(track);
+      const clone = track.clone.bind(track);
+      Object.defineProperty(track, "label", { value: raw.label });
+      track.getSettings = () => raw.getSettings();
+      track.getCapabilities = () => raw.getCapabilities();
+      track.getConstraints = () => raw.getConstraints();
+      track.applyConstraints = (c) => raw.applyConstraints(c);
+      track.clone = () => wrap(clone());
+      track.stop = () => {
+        stop();
+        if (stopped) return;
+        stopped = true;
+        live--;
+        if (live === 0 && active === current) shutdown();
+      };
+      return track;
+    };
+    return wrap(output);
   };
 
   mediaDevices.getUserMedia = async (constraints?: MediaStreamConstraints) => {
@@ -23,11 +53,6 @@ export function installHook(mediaDevices: MediaDevices, deps: HookDeps): void {
     const pipeline = deps.createPipeline(raw);
     const current = { raw, pipeline };
     active = current;
-    const stopOutput = pipeline.output.stop.bind(pipeline.output);
-    pipeline.output.stop = () => {
-      stopOutput();
-      if (active === current) shutdown();
-    };
-    return deps.createStream([pipeline.output, ...stream.getAudioTracks()]);
+    return deps.createStream([disguise(pipeline.output, current), ...stream.getAudioTracks()]);
   };
 }

@@ -10,6 +10,6 @@ export function createPlateStore(backend: PlateBackend) {
   return {
     save: (plate: Plate) => backend.put(KEY, plate),
     load: async () => (await backend.get(KEY)) ?? null,
-    has: async () => (await backend.get(KEY)) !== undefined,
+    has: async () => (await backend.get(KEY)) != null,
   };
 }

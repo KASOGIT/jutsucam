@@ -29,26 +29,36 @@ function createTestPatternPipeline(raw: MediaStreamTrack): Pipeline {
   const ctx = canvas.getContext("2d")!;
   const fallback = createFallbackSwitch(ENGINE_TIMEOUT_MS);
   const abort = new AbortController();
+  let failed = false;
 
   const transformer = new TransformStream<VideoFrame, VideoFrame>({
     transform(frame, controller) {
       const now = performance.now();
-      try {
-        canvas.width = frame.displayWidth;
-        canvas.height = frame.displayHeight;
-        drawTestPattern(ctx, frame, now);
-        fallback.engineFrame(now);
-      } catch (err) {
-        console.error("[vanishcam] engine failed, falling back to the raw camera", err);
-        fallback.fail();
+      let out: VideoFrame | null = null;
+      if (!failed) {
+        try {
+          if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+            canvas.width = frame.displayWidth;
+            canvas.height = frame.displayHeight;
+          }
+          drawTestPattern(ctx, frame, now);
+          out = new VideoFrame(canvas, { timestamp: frame.timestamp });
+          fallback.engineFrame(now);
+        } catch (err) {
+          console.error("[vanishcam] engine failed, falling back to the raw camera", err);
+          out?.close();
+          out = null;
+          failed = true;
+          fallback.fail();
+        }
       }
-      if (fallback.choose(now) === "raw") {
+      if (out && fallback.choose(now) === "engine") {
+        frame.close();
+        controller.enqueue(out);
+      } else {
+        out?.close();
         controller.enqueue(frame);
-        return;
       }
-      const out = new VideoFrame(canvas, { timestamp: frame.timestamp });
-      frame.close();
-      controller.enqueue(out);
     },
   });
 
