@@ -1,6 +1,6 @@
 import { CHARGE_MS, REAPPEAR_MS, VANISH_MS, type VanishState } from "./vanishStateMachine";
 
-export type Effect = { face: boolean; segmenter: boolean; glow: number; vanish: number; sinceVanishMs: number | null; morph: number; flare: number };
+export type Effect = { face: boolean; segmenter: boolean; glow: number; vanish: number; sinceVanishMs: number | null; morph: number; flare: number; atmosphere: number; shock: number | null };
 
 const ramp = (elapsedMs: number, durationMs: number) => Math.min(1, elapsedMs / durationMs);
 // The Mangekyō forms over the last 400 ms of the charge.
@@ -42,6 +42,8 @@ export function createEffectController() {
           : state === "IDLE" ? 0
           : 1,
         flare: state === "VANISH" ? 1 - ramp(elapsed, FLARE_MS) : 0,
+        atmosphere: -1,
+        shock: -1,
       };
     },
   };
