@@ -8,6 +8,9 @@ const NOISE_CELL = 8;
 const FRONT_END = 0.6;
 // Width of the soft band at the front, in dissolve time.
 const SOFT = 0.1;
+const FADE_START = 0.75;
+const EDGE_LOW = 0.1;
+const EDGE_FULL = 0.5;
 
 // L1 distance in px to the nearest background pixel, in two chamfer passes. Pixels outside the frame
 // are not background: a person cut by the bottom edge is not eaten from below.
@@ -110,12 +113,16 @@ export function dissolveAlpha(
 ): Uint8ClampedArray<ArrayBuffer> {
   const rgba = out && out.length === mask.length * 4 ? out : new Uint8ClampedArray(mask.length * 4);
   const front = (s / FRONT_END) * (1 + SOFT);
+  // The plate takes over the whole frame at the end, so no outline of the person is left.
+  const whole = Math.min(1, Math.max(0, (s - FADE_START) / (1 - FADE_START)));
   for (let i = 0; i < mask.length; i++) {
     const f = Math.min(1, Math.max(0, (front - times[i]) / SOFT));
+    // The soft edge of the mask counts as person from 0.5, or it would leave the live outline showing.
+    const cover = Math.min(1, Math.max(0, (mask[i] - EDGE_LOW) / (EDGE_FULL - EDGE_LOW)));
     rgba[i * 4] = 0;
     rgba[i * 4 + 1] = 0;
     rgba[i * 4 + 2] = 0;
-    rgba[i * 4 + 3] = Math.round(Math.min(1, Math.max(0, mask[i])) * f * 255);
+    rgba[i * 4 + 3] = Math.round(Math.max(cover * f, whole) * 255);
   }
   return rgba;
 }
@@ -152,6 +159,16 @@ export function createDissolveLock() {
 }
 
 // Grows the person mask by one pixel, taking the highest of each 3x3 neighbourhood.
-export function dilateMask(_mask: Float32Array, _width: number, _height: number, _out?: Float32Array): Float32Array {
-  return new Float32Array(0);
+export function dilateMask(mask: Float32Array, width: number, height: number, out?: Float32Array): Float32Array {
+  const res = out && out.length === mask.length ? out : new Float32Array(mask.length);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let m = 0;
+      for (let dy = Math.max(0, y - 1); dy <= Math.min(height - 1, y + 1); dy++) {
+        for (let dx = Math.max(0, x - 1); dx <= Math.min(width - 1, x + 1); dx++) m = Math.max(m, mask[dy * width + dx]);
+      }
+      res[y * width + x] = m;
+    }
+  }
+  return res;
 }
