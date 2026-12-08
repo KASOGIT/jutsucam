@@ -5,7 +5,7 @@ const RESUME_TIMEOUT_MS = 300;
 // Playback level of the user's sound files, tuned by ear in a call.
 const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1 };
 
-export type MicMix = Pipeline & { play(cue: SoundCue): void; load(cue: SoundCue, bytes: ArrayBuffer): void };
+export type MicMix = Pipeline & { play(cue: SoundCue, volume: number): void; load(cue: SoundCue, bytes: ArrayBuffer): void };
 
 // Mic -> destination, plus the crow sounds -> destination. A context that is not running would
 // send silence, so the caller gets null and keeps the raw mic.
@@ -52,19 +52,22 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
         (err) => ctx.state !== "closed" && console.warn(`[vanishcam] sounds/${cue}.mp3 could not be decoded`, err),
       );
     },
-    play(cue) {
+    play(cue, volume) {
       const start = ctx.currentTime + 0.02;
+      const out = ctx.createGain();
+      out.gain.value = volume;
+      out.connect(fx);
       const file = files[cue];
       if (file) {
         const src = ctx.createBufferSource();
         src.buffer = file;
         const level = ctx.createGain();
         level.gain.value = FILE_GAIN[cue];
-        src.connect(level).connect(fx);
+        src.connect(level).connect(out);
         src.start(start);
         return;
       }
-      for (const e of crowSoundPlan(cue, Math.random)) (e.kind === "caw" ? caw : flap)(ctx, fx, noise, e, start + e.at);
+      for (const e of crowSoundPlan(cue, Math.random)) (e.kind === "caw" ? caw : flap)(ctx, out, noise, e, start + e.at);
     },
     close() {
       void ctx.close();

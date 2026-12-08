@@ -5,7 +5,7 @@ const PROBE_TIMEOUT_MS = 1000;
 
 type Handlers = {
   onFrame(frame: VideoFrame, sentMs: number): void;
-  onCue?(cue: SoundCue): void;
+  onCue?(cue: SoundCue, volume: number): void;
   onSound?(cue: SoundCue, bytes: ArrayBuffer): void;
   onFail(err: unknown): void;
 };
@@ -37,7 +37,7 @@ export function connectEngine({ onFrame, onFail, onCue, onSound }: Handlers) {
   const onMessage = (event: MessageEvent<EngineMessage>) => {
     const msg = event.data;
     if (msg.type === "probe") setMode(msg.ok ? "frame" : "buffer");
-    else if (msg.type === "cue") onCue?.(msg.cue);
+    else if (msg.type === "cue") onCue?.(msg.cue, msg.volume ?? 1);
     else if (msg.type === "sound") onSound?.(msg.cue, msg.bytes);
     else if (msg.type === "log") console.info(`[vanishcam engine] ${msg.message}`);
     else if (msg.type === "error") fail(new Error(msg.message));

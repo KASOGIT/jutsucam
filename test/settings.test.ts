@@ -1,21 +1,93 @@
 import { describe, expect, it } from "vitest";
-import { readSettings } from "../src/core/settings";
+import type { Effect } from "../src/core/effectController";
+import { applyJutsu, cueVolume, DEFAULT_SETTINGS, JUTSUS, readSettings } from "../src/core/settings";
+
+const defaults = {
+  debugOverlay: false,
+  sound: { enabled: true, volume: 1 },
+  jutsu: "crowVanish",
+  jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" } },
+};
 
 describe("readSettings", () => {
-  it("defaults to the debug overlay off when nothing is stored", () => {
-    expect(readSettings(undefined)).toEqual({ debugOverlay: false });
-    expect(readSettings({})).toEqual({ debugOverlay: false });
+  it("gives today's full effect with sound on and the overlay off when nothing is stored", () => {
+    expect(readSettings(undefined)).toEqual(defaults);
+    expect(readSettings({})).toEqual(defaults);
+    expect(DEFAULT_SETTINGS).toEqual(defaults);
   });
 
-  it("turns the overlay on only for a stored true", () => {
-    expect(readSettings({ debugOverlay: true })).toEqual({ debugOverlay: true });
-    expect(readSettings({ debugOverlay: false })).toEqual({ debugOverlay: false });
+  it("keeps an old stored debug overlay", () => {
+    expect(readSettings({ debugOverlay: true })).toEqual({ ...defaults, debugOverlay: true });
   });
 
-  it("ignores values that are not booleans or not objects", () => {
-    expect(readSettings({ debugOverlay: "true" })).toEqual({ debugOverlay: false });
-    expect(readSettings({ debugOverlay: 1 })).toEqual({ debugOverlay: false });
-    expect(readSettings("on")).toEqual({ debugOverlay: false });
-    expect(readSettings(null)).toEqual({ debugOverlay: false });
+  it("reads every stored value", () => {
+    const stored = {
+      debugOverlay: true,
+      sound: { enabled: false, volume: 0.4 },
+      jutsu: "crowVanish",
+      jutsus: { crowVanish: { crows: false, genjutsu: false, eyes: "none" } },
+    };
+    expect(readSettings(stored)).toEqual(stored);
+    expect(readSettings({ jutsus: { crowVanish: { eyes: "sharingan" } } }).jutsus.crowVanish.eyes).toBe("sharingan");
+  });
+
+  it("clamps the volume to 0..1 and defaults a non-number to 1", () => {
+    const vol = (volume: unknown) => readSettings({ sound: { volume } }).sound.volume;
+    expect(vol(-0.5)).toBe(0);
+    expect(vol(0)).toBe(0);
+    expect(vol(1.5)).toBe(1);
+    expect(vol("0.5")).toBe(1);
+    expect(vol(Number.NaN)).toBe(1);
+  });
+
+  it("takes the default for any field of the wrong type, and for an unknown jutsu or eyes style", () => {
+    expect(readSettings({ debugOverlay: "true" })).toEqual(defaults);
+    expect(readSettings({ debugOverlay: 1 })).toEqual(defaults);
+    expect(readSettings("on")).toEqual(defaults);
+    expect(readSettings(null)).toEqual(defaults);
+    expect(readSettings({ sound: "off", jutsus: null })).toEqual(defaults);
+    expect(readSettings({ sound: { enabled: "no" }, jutsu: "rasengan" })).toEqual(defaults);
+    expect(readSettings({ jutsus: { crowVanish: { crows: 0, genjutsu: "off", eyes: "rinnegan" } } })).toEqual(defaults);
+  });
+
+  it("lists the crow vanish as the one jutsu", () => {
+    expect(JUTSUS).toEqual([{ id: "crowVanish", label: "Crow vanish" }]);
+  });
+});
+
+describe("applyJutsu", () => {
+  const effect: Effect = { face: true, segmenter: true, glow: 0.8, vanish: 0.3, sinceVanishMs: 400, morph: 1, flare: 0.5, atmosphere: 0.7, lightning: 0.4 };
+  const cfg = { crows: true, genjutsu: true, eyes: "mangekyo" as const };
+
+  it("leaves the effect as is with everything on", () => {
+    expect(applyJutsu(effect, cfg)).toEqual(effect);
+  });
+
+  it("drops the tint, vignette and lightning with the genjutsu off", () => {
+    expect(applyJutsu(effect, { ...cfg, genjutsu: false })).toEqual({ ...effect, atmosphere: 0, lightning: null });
+  });
+
+  it("keeps three tomoe with no Mangekyo and no flare for the plain Sharingan", () => {
+    expect(applyJutsu(effect, { ...cfg, eyes: "sharingan" })).toEqual({ ...effect, morph: 0, flare: 0 });
+  });
+
+  it("draws no eyes at all for none", () => {
+    expect(applyJutsu(effect, { ...cfg, eyes: "none" })).toEqual({ ...effect, glow: 0, morph: 0, flare: 0 });
+  });
+
+  it("never changes the vanish itself, and does not mutate its input", () => {
+    const before = { ...effect };
+    const out = applyJutsu(effect, { crows: false, genjutsu: false, eyes: "none" });
+    expect([out.face, out.segmenter, out.vanish, out.sinceVanishMs]).toEqual([true, true, 0.3, 400]);
+    expect(effect).toEqual(before);
+  });
+});
+
+describe("cueVolume", () => {
+  it("is null when the sound is off or silent, else the volume", () => {
+    expect(cueVolume({ enabled: false, volume: 0.8 })).toBeNull();
+    expect(cueVolume({ enabled: true, volume: 0 })).toBeNull();
+    expect(cueVolume({ enabled: true, volume: 0.25 })).toBe(0.25);
+    expect(cueVolume({ enabled: true, volume: 1 })).toBe(1);
   });
 });

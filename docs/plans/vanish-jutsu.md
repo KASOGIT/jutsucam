@@ -226,3 +226,16 @@ Developer report: at the end of the vanish and the start of the reappear, the pe
 - `dissolveAlpha`: coverage = clamp((confidence - 0.1) / 0.4), so 0.5 and up is fully covered once the front has passed; and the whole frame fades to the plate over s 0.75 to 1 (alpha = max(coverage x front, (s - 0.75) / 0.25)). Same formula in REAPPEAR, where s runs back from 1.
 - `dilateMask(mask, w, h, out?)`: 3x3 max, applied to the mask fed to `dissolveAlpha` only (the distances, times and crow births keep the plain mask), so the plate also covers the hair fringe one mask pixel out.
 - Follow-up (developer report, square edging): the steep 0.1 to 0.5 ramp made the 256 px mask's pixel steps show as a staircase once scaled 5x. `blurAlpha(rgba, w, h, out?)`: 5-tap binomial blur (1 4 6 4 1)/16 both ways on the alpha at mask size, edges clamped, after `dissolveAlpha`.
+
+## M6: effect settings in the popup (2026-12-08)
+
+Developer picks: sound on/off plus volume, crows and feathers on/off, genjutsu on/off, eyes style; a jutsu picker with settings stored per jutsu (one jutsu today); effect section below the capture block, debug at the bottom.
+
+Stored shape (`chrome.storage.local`, key `settings`):
+`{ debugOverlay: boolean, sound: { enabled: boolean, volume: number }, jutsu: "crowVanish", jutsus: { crowVanish: { crows: boolean, genjutsu: boolean, eyes: "mangekyo" | "sharingan" | "none" } } }`
+
+- `readSettings(raw)`: defaults `debugOverlay` false, sound on at volume 1, jutsu `crowVanish`, crows on, genjutsu on, eyes `mangekyo` (today's effect). A field of the wrong type takes its default; volume is clamped to 0..1; an unknown jutsu id falls back to `crowVanish`. Old stored `{ debugOverlay: true }` keeps the overlay on.
+- `applyJutsu(effect, cfg)`: genjutsu off gives atmosphere 0 and lightning null; eyes `sharingan` gives morph 0 and flare 0 (three tomoe, no Mangekyō, no flare); eyes `none` gives glow, morph and flare 0. The vanish, face, segmenter and sinceVanishMs fields never change.
+- `cueVolume(sound)`: null when sound is off or the volume is 0 (no cue sent), else the volume. The cue message carries it and the page scales the crow sound or the sound file by it.
+- Crows off: the worker draws no crows and no feathers; the vanish itself is unchanged.
+- A new jutsu adds its id to `JUTSUS`, its block under `jutsus`, and its controls section in the popup.

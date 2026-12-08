@@ -15,8 +15,34 @@
     <p id="message" class="message" role="status"></p>
     <button id="capture" class="primary" type="button">Capture empty room</button>
     <p class="hint">Starts a 3 s countdown: step out of frame before it ends.</p>
-    <label class="toggle"><input id="debug" type="checkbox" aria-describedby="debug-hint" /> Debug overlay</label>
-    <p id="debug-hint" class="hint">Draws state readouts on your camera. Everyone in the call sees them.</p>
+    <section class="section" aria-labelledby="effect-title">
+      <h2 id="effect-title" class="section-title">Effect</h2>
+      <p id="settings-error" class="message" data-kind="error" role="alert" hidden>Settings could not be read. Reopen the popup.</p>
+      <label class="row">Jutsu <select id="jutsu" class="select"></select></label>
+      <fieldset class="jutsu" data-jutsu="crowVanish">
+        <legend class="visually-hidden">Crow vanish</legend>
+        <label class="row">Eyes
+          <select id="eyes" class="select">
+            <option value="mangekyo">Mangeky&#333;</option>
+            <option value="sharingan">Sharingan</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+        <label class="toggle"><input id="crows" type="checkbox" /> Crows and feathers</label>
+        <label class="toggle"><input id="genjutsu" type="checkbox" /> Genjutsu (red tint, lightning)</label>
+      </fieldset>
+    </section>
+    <section class="section" aria-labelledby="sound-title">
+      <h2 id="sound-title" class="section-title">Sound</h2>
+      <label class="toggle"><input id="sound" type="checkbox" aria-describedby="sound-hint" /> Crow sounds</label>
+      <label class="row">Volume <span class="range"><input id="volume" type="range" min="0" max="100" step="5" /><output id="volume-value" for="volume" aria-hidden="true"></output></span></label>
+      <p id="sound-hint" class="hint">Mixed into your mic: everyone in the call hears it.</p>
+    </section>
+    <section class="section" aria-labelledby="debug-title">
+      <h2 id="debug-title" class="section-title">Debug</h2>
+      <label class="toggle"><input id="debug" type="checkbox" aria-describedby="debug-hint" /> Debug overlay</label>
+      <p id="debug-hint" class="hint">Draws state readouts on your camera. Everyone in the call sees them.</p>
+    </section>
   </main>
   <script src="popup.js"></script>
 </body>
