@@ -20,10 +20,10 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
   let shown: VideoFrame | null = null;
 
   const engine = connectEngine({
-    onFrame(frame) {
+    onFrame(frame, sentMs) {
+      if (!relay.onProcessed(sentMs, performance.now())) return frame.close();
       latest?.close();
       latest = frame;
-      relay.onProcessed(performance.now());
     },
     onFail(err) {
       console.error("[vanishcam] engine failed, falling back to the raw camera", err);

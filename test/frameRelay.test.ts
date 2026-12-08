@@ -64,7 +64,7 @@ describe("frameRelay", () => {
     r.onProcessed(0, 50);
     r.onRaw(66);
     expect(r.onRaw(600).output).toBe("raw");
-    r.onProcessed(66, 650);
+    r.onProcessed(600, 650);
     expect(r.onRaw(660).output).toBe("processed");
   });
 

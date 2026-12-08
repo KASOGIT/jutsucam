@@ -14,7 +14,8 @@ export type EngineMessage =
   | FrameMessage
   | { type: "probe"; frame?: VideoFrame; ok?: boolean }
   | { type: "mode"; mode: TransportMode }
-  | { type: "log"; message: string };
+  | { type: "log"; message: string }
+  | { type: "error"; message: string };
 
 export async function packFrame(
   frame: VideoFrame,
@@ -22,18 +23,21 @@ export async function packFrame(
   t: number,
 ): Promise<[FrameMessage, Transferable[]]> {
   if (mode === "frame") return [{ type: "frame", t, frame }, [frame]];
-  const rect = frame.visibleRect!;
-  const buffer = new ArrayBuffer(frame.allocationSize());
-  const layout = await frame.copyTo(buffer);
-  const init: VideoFrameBufferInit = {
-    format: frame.format!,
-    codedWidth: rect.width,
-    codedHeight: rect.height,
-    timestamp: frame.timestamp,
-    layout,
-  };
-  frame.close();
-  return [{ type: "frame", t, buffer, init }, [buffer]];
+  try {
+    const rect = frame.visibleRect!;
+    const buffer = new ArrayBuffer(frame.allocationSize());
+    const layout = await frame.copyTo(buffer);
+    const init: VideoFrameBufferInit = {
+      format: frame.format!,
+      codedWidth: rect.width,
+      codedHeight: rect.height,
+      timestamp: frame.timestamp,
+      layout,
+    };
+    return [{ type: "frame", t, buffer, init }, [buffer]];
+  } finally {
+    frame.close();
+  }
 }
 
 export function unpackFrame(msg: FrameMessage): VideoFrame {

@@ -4,6 +4,7 @@ import { CONNECT, MEET_ORIGIN } from "./protocol";
 const worker = new Worker("worker.js");
 
 window.addEventListener("message", (event) => {
-  if (event.origin !== MEET_ORIGIN || event.data?.type !== CONNECT || !event.ports[0]) return;
+  if (event.source !== window.parent || event.origin !== MEET_ORIGIN) return;
+  if (event.data?.type !== CONNECT || !event.ports[0]) return;
   worker.postMessage({ type: CONNECT }, [event.ports[0]]);
 });

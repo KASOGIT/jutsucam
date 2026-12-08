@@ -6,10 +6,13 @@ const ctx = canvas.getContext("2d")!;
 let port: MessagePort | null = null;
 let mode: TransportMode = "buffer";
 let landmarker: HandLandmarker | null = null;
+let landmarkerLoading: Promise<void> | null = null;
 let detectMs: number[] = [];
 let lastReportMs = 0;
 
-const log = (message: string) => port?.postMessage({ type: "log", message } satisfies EngineMessage);
+const send = (msg: EngineMessage, transfer: Transferable[] = []) => port?.postMessage(msg, transfer);
+const log = (message: string) => send({ type: "log", message });
+const fail = (err: unknown) => send({ type: "error", message: String(err) });
 
 async function loadLandmarker() {
   const vision = await FilesetResolver.forVisionTasks(new URL("./wasm", self.location.href).href);
@@ -61,40 +64,46 @@ function draw(frame: VideoFrame, t: number) {
 
 async function reply(t: number, timestamp: number) {
   if (mode === "frame") {
-    const out = new VideoFrame(canvas, { timestamp });
-    const [msg, transfer] = await packFrame(out, "frame", t);
-    port!.postMessage(msg, transfer);
+    const [msg, transfer] = await packFrame(new VideoFrame(canvas, { timestamp }), "frame", t);
+    send(msg, transfer);
     return;
   }
   const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
   const init: VideoFrameBufferInit = { format: "RGBA", codedWidth: canvas.width, codedHeight: canvas.height, timestamp };
-  port!.postMessage({ type: "frame", t, buffer: data.buffer, init } satisfies EngineMessage, [data.buffer]);
+  send({ type: "frame", t, buffer: data.buffer, init }, [data.buffer]);
 }
 
-function onPortMessage(event: MessageEvent<EngineMessage>) {
+async function onFrame(msg: Extract<EngineMessage, { type: "frame" }>) {
+  const frame = unpackFrame(msg);
+  try {
+    draw(frame, msg.t);
+  } finally {
+    frame.close();
+  }
+  await reply(msg.t, frame.timestamp);
+}
+
+function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
+  if (this !== port) return;
   const msg = event.data;
   if (msg.type === "probe") {
     msg.frame?.close();
-    port!.postMessage({ type: "probe", ok: true } satisfies EngineMessage);
+    send({ type: "probe", ok: true });
   } else if (msg.type === "mode") {
     mode = msg.mode;
   } else if (msg.type === "frame") {
-    const frame = unpackFrame(msg);
-    try {
-      draw(frame, msg.t);
-      void reply(msg.t, frame.timestamp);
-    } finally {
-      frame.close();
-    }
+    onFrame(msg).catch(fail);
   }
 }
 
+// One page connection at a time: a new pipeline (camera toggle) replaces the previous port.
 self.onmessage = (event: MessageEvent) => {
   if (event.data?.type !== CONNECT) return;
+  port?.close();
   port = event.ports[0];
   port.onmessage = onPortMessage;
   // A VideoFrame from another agent cluster cannot be deserialized here: tell the page to copy pixels.
-  port.onmessageerror = () => port!.postMessage({ type: "probe", ok: false } satisfies EngineMessage);
+  port.onmessageerror = () => send({ type: "probe", ok: false });
   log("worker connected");
-  void loadLandmarker();
+  landmarkerLoading ??= loadLandmarker();
 };
