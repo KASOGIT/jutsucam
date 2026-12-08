@@ -17,6 +17,10 @@ const SIZE_RANGE_720 = 8;
 // Atlas cells after the 4 crow frames.
 const FIRST_CELL = 4;
 
+export function featherBirths(_delays: number[]): number[] {
+  return [];
+}
+
 export function spawnFeathers(points: { x: number; y: number }[], birthsMs: number[], width: number, height: number, rand: () => number): Feather[] {
   const k = height / 720;
   return points.map((p, i) => ({

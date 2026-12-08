@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FEATHER_COUNT, featherFrame, spawnFeathers, type Feather } from "../src/core/feathers";
+import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../src/core/feathers";
 
 const seq = (...values: number[]) => {
   let i = 0;
@@ -35,8 +35,24 @@ describe("spawnFeathers", () => {
     expect(small.size).toBeCloseTo(big.size / 2);
   });
 
+  it("draws fall, sway, size and spin within their 720p ranges", () => {
+    const [lo] = spawnFeathers([{ x: 0.5, y: 0.5 }], [0], 1280, 720, seq(0));
+    const [hi] = spawnFeathers([{ x: 0.5, y: 0.5 }], [0], 1280, 720, seq(1));
+    expect([lo.fall, lo.sway, lo.size, lo.spin, lo.variant]).toEqual([60, 8, 10, -4, 0]);
+    expect([hi.fall, hi.sway, hi.size, hi.spin, hi.variant]).toEqual([120, 24, 18, 4, 1]);
+  });
+
   it("caps the count at 300", () => {
     expect(FEATHER_COUNT).toBe(300);
+  });
+});
+
+describe("featherBirths", () => {
+  it("turns the first 300 crow delays (fractions of VANISH) into ms of its 2500", () => {
+    expect(featherBirths([0, 0.2, 0.573])).toEqual([0, 500, 1432.5]);
+    const many = featherBirths(new Array(400).fill(0.1));
+    expect(many.length).toBe(300);
+    expect(many[299]).toBeCloseTo(250);
   });
 });
 
@@ -56,6 +72,11 @@ describe("featherFrame", () => {
     expect(at(1500).y).toBeCloseTo(290, -1);
   });
 
+  it("starts on its point in x too, whatever its sway phase", () => {
+    expect(featherFrame(feather({ swayPhase: Math.PI / 2 }), 500.001)!.x).toBeCloseTo(100, 1);
+    expect(featherFrame(feather({ swayPhase: 2 }), 500.001)!.x).toBeCloseTo(100, 1);
+  });
+
   it("sways sideways within its sway amplitude", () => {
     for (let ms = 510; ms < 3000; ms += 97) expect(Math.abs(featherFrame(feather(), ms)!.x - 100)).toBeLessThanOrEqual(20 + 1e-9);
   });
@@ -66,6 +87,9 @@ describe("featherFrame", () => {
 
   it("is opaque early and fades to nothing by the end", () => {
     expect(featherFrame(feather(), 800)!.alpha).toBe(1);
+    // Fades over the last 40% of its 2500 ms: full at 60%, half at 80%.
+    expect(featherFrame(feather(), 500 + 1500)!.alpha).toBeCloseTo(1);
+    expect(featherFrame(feather(), 500 + 2000)!.alpha).toBeCloseTo(0.5);
     expect(featherFrame(feather(), 500 + 2490)!.alpha).toBeLessThan(0.05);
   });
 
