@@ -166,4 +166,4 @@ Replace the plain red iris glow with a Sharingan iris while the face model runs 
 ## Open questions
 None. Remaining unknowns (Meet behaviour, frame crossing, fps) are retired by M0 and M1.
 
-Still to check at implementation time: the MediaPipe model licences (the library is Apache-2.0; each model card states its own terms).
+Licences, checked 2026-12-08: the hand-sign model (Kazuhito00/NARUTO-HandSignDetection) is MIT; its bundled font is not used. MediaPipe models (selfie segmenter, face landmarker) are cited as Apache-2.0 by their model cards per secondary sources; no official LICENSE file inside the .task bundle was found. Fine for this personal, unpublished extension; re-check the official model cards before any publication (publishing is on the escalation list anyway).
