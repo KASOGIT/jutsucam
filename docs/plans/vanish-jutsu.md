@@ -208,3 +208,13 @@ Developer picks (2026-12-08): red tint plus vignette, on from the charge through
 - `lightningFrame(p)` (p over 800 ms): reach 0 to 1 over the first 300 ms at full brightness; then a new strike (new seed) every 100 ms; brightness fades to 0 at 800 ms.
 - Drawing (worker), after the plate composite and before the crows: colors pulled toward red with a `color` blend and a dark red vignette, then the bolts on top (a wide translucent purple glow under a thin near-black core, so the tint does not turn them red). Its cost is logged every 5 s as `atmosphere avg`.
 - An aborted charge (CHARGING back to IDLE) drops the atmosphere in one frame, like the glow.
+
+### M5d: cleaner vanish
+
+Defaults (developer said "go" with no picks): steadier edges by smoothing the person mask over time, and the plate matched to the live camera's color and brightness.
+
+- `smoothMask(prev, next, 0.5)`: each segmenter mask blended half and half with the last one, in place; a first mask or a new size starts from the new mask. Reset with the dissolve lock on each state change.
+- `backgroundGain(frame, plate, confidence)`: at mask size, per-channel sum(live) / sum(plate) over background pixels (confidence < 0.2), clamped to 0.7-1.4, 1 for a black plate channel; null when under 5% of the pixels are background.
+- `createGainTracker()`: starts at [1, 1, 1], moves a fifth of the way toward each measure, holds without one; reset on a new camera session or a new plate, kept across seals.
+- `applyGain(src, gain, out?)`: RGB scaled, rounded and clamped, alpha kept.
+- Worker: the live frame at mask size is the segmenter input canvas; the plate at mask size is cached. The full-size corrected plate is rebuilt when a channel moves more than 0.02 from the gain it was built with, at most every 250 ms; VANISHED keeps the last one.

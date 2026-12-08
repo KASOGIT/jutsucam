@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { applyGain, backgroundGain, createGainTracker, smoothMask } from "../src/core/plateMatch";
+
+const rgba = (pixels: [number, number, number][]) => new Uint8ClampedArray(pixels.flatMap(([r, g, b]) => [r, g, b, 255]));
+
+describe("smoothMask", () => {
+  it("starts from the first mask as is, as a copy", () => {
+    const next = new Float32Array([0, 1, 0.5]);
+    const out = smoothMask(undefined, next, 0.5);
+    expect(Array.from(out)).toEqual([0, 1, 0.5]);
+    expect(out).not.toBe(next);
+  });
+
+  it("blends half of the last mask into the new one, in place", () => {
+    const prev = new Float32Array([0, 1, 1]);
+    const out = smoothMask(prev, new Float32Array([1, 1, 0]), 0.5);
+    expect(out).toBe(prev);
+    expect(Array.from(out)).toEqual([0.5, 1, 0.5]);
+  });
+
+  it("starts over when the mask size changes", () => {
+    const out = smoothMask(new Float32Array([1, 1]), new Float32Array([0, 0.25, 0]), 0.5);
+    expect(Array.from(out)).toEqual([0, 0.25, 0]);
+  });
+});
+
+describe("backgroundGain", () => {
+  it("is the per-channel ratio of live to plate over the background only", () => {
+    // Two background pixels (conf < 0.2), one person pixel that must not count.
+    const frame = rgba([[110, 90, 100], [110, 90, 100], [255, 0, 0]]);
+    const plate = rgba([[100, 100, 100], [100, 100, 100], [10, 200, 50]]);
+    const g = backgroundGain(frame, plate, new Float32Array([0, 0.1, 0.9]))!;
+    expect(g[0]).toBeCloseTo(1.1);
+    expect(g[1]).toBeCloseTo(0.9);
+    expect(g[2]).toBeCloseTo(1);
+  });
+
+  it("counts a pixel at confidence 0.2 as person", () => {
+    const g = backgroundGain(rgba([[120, 120, 120], [255, 255, 255]]), rgba([[100, 100, 100], [100, 100, 100]]), new Float32Array([0, 0.2]))!;
+    expect(g[0]).toBeCloseTo(1.2);
+  });
+
+  it("clamps the gain to 0.7-1.4", () => {
+    const g = backgroundGain(rgba([[255, 10, 100]]), rgba([[100, 100, 100]]), new Float32Array([0]))!;
+    expect(g).toEqual([1.4, 0.7, 1]);
+  });
+
+  it("gives 1 for a black plate channel instead of dividing by zero", () => {
+    expect(backgroundGain(rgba([[50, 50, 50]]), rgba([[0, 50, 50]]), new Float32Array([0]))).toEqual([1, 1, 1]);
+  });
+
+  it("measures nothing when under 5% of the frame is background", () => {
+    const n = 100;
+    const conf = new Float32Array(n).fill(1);
+    conf.fill(0, 0, 4);
+    const px = rgba(Array.from({ length: n }, () => [120, 120, 120] as [number, number, number]));
+    const plate = rgba(Array.from({ length: n }, () => [100, 100, 100] as [number, number, number]));
+    expect(backgroundGain(px, plate, conf)).toBeNull();
+    conf.fill(0, 0, 5);
+    expect(backgroundGain(px, plate, conf)![0]).toBeCloseTo(1.2);
+  });
+});
+
+describe("createGainTracker", () => {
+  it("starts at no change and keeps its value when nothing is measured", () => {
+    const t = createGainTracker();
+    expect(t.update(null)).toEqual([1, 1, 1]);
+  });
+
+  it("moves a fifth of the way toward each measure", () => {
+    const t = createGainTracker();
+    const g = t.update([1.5, 0.5, 1]);
+    expect(g[0]).toBeCloseTo(1.1);
+    expect(g[1]).toBeCloseTo(0.9);
+    expect(g[2]).toBeCloseTo(1);
+    expect(t.update(null)[0]).toBeCloseTo(1.1);
+    expect(t.update([1.5, 0.5, 1])[0]).toBeCloseTo(1.18);
+  });
+
+  it("goes back to no change on reset", () => {
+    const t = createGainTracker();
+    t.update([1.4, 1.4, 1.4]);
+    t.reset();
+    expect(t.update(null)).toEqual([1, 1, 1]);
+  });
+});
+
+describe("applyGain", () => {
+  it("scales each color channel, rounds, clamps at 255 and keeps alpha", () => {
+    const src = new Uint8ClampedArray([100, 200, 10, 128, 0, 255, 51, 255]);
+    expect(Array.from(applyGain(src, [1.2, 1.4, 0.5]))).toEqual([120, 255, 5, 128, 0, 255, 26, 255]);
+  });
+
+  it("writes into the given buffer", () => {
+    const out = new Uint8ClampedArray(4);
+    expect(applyGain(new Uint8ClampedArray([10, 10, 10, 255]), [2, 1, 1], out)).toBe(out);
+    expect(Array.from(out)).toEqual([20, 10, 10, 255]);
+  });
+});
