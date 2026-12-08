@@ -6,7 +6,7 @@ import type { Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, sharinganEyes, tomoePoints, TOMOE_RING, type SharinganEye } from "../core/sharingan";
-import { maskToAlpha } from "../core/mask";
+import { dissolveAlpha, dissolveTimes, distanceInside, maxDepth, noiseField } from "../core/dissolve";
 import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
@@ -48,6 +48,11 @@ let crowMs: number[] = [];
 // Spawned from the first person mask of VANISH or REAPPEAR, dropped when the phase ends.
 let crows: Crow[] | null = null;
 let crowSpawnOpen = false;
+// Frozen per phase, so the front speed and its raggedness stay stable while the mask moves.
+let dissolveScale: number | null = null;
+let dissolveNoise: Float32Array | null = null;
+let depthBuf: Float32Array | undefined;
+let timesBuf: Float32Array | undefined;
 // Each crow draws up to 3 sprites: two trail copies and itself.
 const crowData = new Float32Array(CROW_COUNT * 3 * CROW_FLOATS);
 // Off until the engine sends the stored settings: everyone in the call sees the overlay.
@@ -97,6 +102,8 @@ function resetSession() {
   crowMs = [];
   crows = null;
   tomoeSpin = createTomoeSpin();
+  dissolveScale = null;
+  dissolveNoise = null;
   lastState = "IDLE";
   // A renderer lost to a GPU reset gets another try with the next camera session.
   if (crowRenderer === null) crowRenderer = undefined;
@@ -297,8 +304,8 @@ function drawSharingan(eye: SharinganEye, angle: number) {
   ctx.restore();
 }
 
-// Fills maskCanvas with the person mask of this frame; false if the segmenter gave none.
-function segment(frame: VideoFrame, t: number): boolean {
+// Fills maskCanvas with the part of the person the front has passed at s; false if the segmenter gave none.
+function segment(frame: VideoFrame, t: number, s: number): boolean {
   const height = Math.round((SEG_WIDTH * frame.displayHeight) / frame.displayWidth);
   if (segInput.height !== height) segInput.height = height;
   segInputCtx.drawImage(frame, 0, 0, SEG_WIDTH, height);
@@ -316,15 +323,19 @@ function segment(frame: VideoFrame, t: number): boolean {
       const points = sampleMaskPoints(confidence, mask.width, mask.height, CROW_COUNT, Math.random);
       if (points.length) crows = spawnCrows(points, canvas.width, canvas.height, Math.random);
     }
-    maskPixels = maskToAlpha(confidence, maskPixels);
+    depthBuf = distanceInside(confidence, mask.width, mask.height, depthBuf);
+    dissolveScale ??= maxDepth(depthBuf);
+    if (dissolveNoise?.length !== confidence.length) dissolveNoise = noiseField(mask.width, mask.height, Math.random);
+    timesBuf = dissolveTimes(depthBuf, dissolveScale, dissolveNoise, timesBuf);
+    maskPixels = dissolveAlpha(confidence, timesBuf, s, maskPixels);
     maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
     masked = true;
   });
   return masked;
 }
 
-// out = frame + (plate - frame) * mask * vanish, the blend compositeCpu specifies: the plate is cut
-// to the person's shape, then laid over the frame at the vanish opacity.
+// out = frame + (plate - frame) * alpha, alpha the person mask cut by the dissolve front: the plate
+// covers the body from its outline inward.
 function reveal(frame: VideoFrame, t: number, effect: Effect) {
   const plan = revealPlan(effect, hasPlate(), segmenter !== null);
   if (plan === "frame") return;
@@ -336,7 +347,7 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
   const start = performance.now();
   let masked = false;
   try {
-    masked = segment(frame, t);
+    masked = segment(frame, t, effect.vanish);
   } catch (err) {
     // Inference can fail after a successful load (GPU context lost): drop the segmenter, keep the feed.
     log(`segmenter failed, reveal off: ${err}`);
@@ -353,9 +364,7 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
   revealCtx.drawImage(maskCanvas, 0, 0, width, height);
   revealCtx.globalCompositeOperation = "source-in";
   revealCtx.drawImage(plateCanvas!, 0, 0, width, height);
-  ctx.globalAlpha = effect.vanish;
   ctx.drawImage(revealCanvas, 0, 0);
-  ctx.globalAlpha = 1;
 }
 
 const replyPlate = (id: number, reply: PlateReply | null) => self.postMessage({ type: "plate", id, reply } satisfies PlateWorkerReply);
@@ -453,7 +462,11 @@ function draw(frame: VideoFrame, t: number) {
   freshSign = null;
   const state = machine.update(sealed, t);
   const effect = effects.update(state, t);
-  if (state !== lastState && (state === "VANISH" || state === "REAPPEAR")) send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
+  if (state !== lastState) {
+    dissolveScale = null;
+    dissolveNoise = null;
+    if (state === "VANISH" || state === "REAPPEAR") send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
+  }
   lastState = state;
   crowSpawnOpen = effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
   reveal(frame, t, effect);

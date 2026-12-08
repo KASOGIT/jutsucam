@@ -1,19 +1,85 @@
-export function distanceInside(_mask: Float32Array, _width: number, _height: number, _out?: Float32Array): Float32Array {
-  return new Float32Array(0);
+// The body leaves from its outline inward: each pixel gets a time in [0, 1] from how deep inside the
+// person it sits, roughened by noise, and the plate covers it once the front passes.
+
+const BACKGROUND = 0.5;
+const NOISE = 0.25;
+const NOISE_CELL = 8;
+// The front crosses the whole body by this point of the phase; crows born late still need flight time.
+const FRONT_END = 0.6;
+// Width of the soft band at the front, in dissolve time.
+const SOFT = 0.1;
+
+// L1 distance in px to the nearest background pixel, in two chamfer passes. Pixels outside the frame
+// are not background: a person cut by the bottom edge is not eaten from below.
+export function distanceInside(mask: Float32Array, width: number, height: number, out?: Float32Array): Float32Array {
+  const d = out && out.length === mask.length ? out : new Float32Array(mask.length);
+  for (let i = 0; i < mask.length; i++) d[i] = mask[i] < BACKGROUND ? 0 : Infinity;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (x > 0) d[i] = Math.min(d[i], d[i - 1] + 1);
+      if (y > 0) d[i] = Math.min(d[i], d[i - width] + 1);
+    }
+  }
+  for (let y = height - 1; y >= 0; y--) {
+    for (let x = width - 1; x >= 0; x--) {
+      const i = y * width + x;
+      if (x < width - 1) d[i] = Math.min(d[i], d[i + 1] + 1);
+      if (y < height - 1) d[i] = Math.min(d[i], d[i + width] + 1);
+    }
+  }
+  return d;
 }
 
-export function maxDepth(_depth: Float32Array): number {
-  return 0;
+export function maxDepth(depth: Float32Array): number {
+  let max = 1;
+  for (const v of depth) if (v > max && v !== Infinity) max = v;
+  return max;
 }
 
-export function noiseField(_width: number, _height: number, _rand: () => number): Float32Array {
-  return new Float32Array(0);
+// Value noise: random values on a coarse grid, bilinearly interpolated, so the front breaks in blobs.
+export function noiseField(width: number, height: number, rand: () => number): Float32Array {
+  const gw = Math.ceil(width / NOISE_CELL) + 1;
+  const gh = Math.ceil(height / NOISE_CELL) + 1;
+  const grid = new Float32Array(gw * gh);
+  for (let i = 0; i < grid.length; i++) grid[i] = rand();
+  const out = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const gy = Math.floor(y / NOISE_CELL);
+    const fy = (y % NOISE_CELL) / NOISE_CELL;
+    for (let x = 0; x < width; x++) {
+      const gx = Math.floor(x / NOISE_CELL);
+      const fx = (x % NOISE_CELL) / NOISE_CELL;
+      const g = gy * gw + gx;
+      const top = grid[g] + (grid[g + 1] - grid[g]) * fx;
+      const bottom = grid[g + gw] + (grid[g + gw + 1] - grid[g + gw]) * fx;
+      out[y * width + x] = top + (bottom - top) * fy;
+    }
+  }
+  return out;
 }
 
-export function dissolveTimes(_depth: Float32Array, _scale: number, _noise: Float32Array, _out?: Float32Array): Float32Array {
-  return new Float32Array(0);
+export function dissolveTimes(depth: Float32Array, scale: number, noise: Float32Array, out?: Float32Array): Float32Array {
+  const t = out && out.length === depth.length ? out : new Float32Array(depth.length);
+  for (let i = 0; i < depth.length; i++) t[i] = (1 - NOISE) * Math.min(1, depth[i] / scale) + NOISE * noise[i];
+  return t;
 }
 
-export function dissolveAlpha(_mask: Float32Array, _times: Float32Array, _s: number, _out?: Uint8ClampedArray<ArrayBuffer>): Uint8ClampedArray<ArrayBuffer> {
-  return new Uint8ClampedArray(0);
+// Black RGBA pixels whose alpha is the confidence, cut by the front at s.
+export function dissolveAlpha(
+  mask: Float32Array,
+  times: Float32Array,
+  s: number,
+  out?: Uint8ClampedArray<ArrayBuffer>,
+): Uint8ClampedArray<ArrayBuffer> {
+  const rgba = out && out.length === mask.length * 4 ? out : new Uint8ClampedArray(mask.length * 4);
+  const front = (s / FRONT_END) * (1 + SOFT);
+  for (let i = 0; i < mask.length; i++) {
+    const f = Math.min(1, Math.max(0, (front - times[i]) / SOFT));
+    rgba[i * 4] = 0;
+    rgba[i * 4 + 1] = 0;
+    rgba[i * 4 + 2] = 0;
+    rgba[i * 4 + 3] = Math.round(Math.min(1, Math.max(0, mask[i])) * f * 255);
+  }
+  return rgba;
 }
