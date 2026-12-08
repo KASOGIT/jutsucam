@@ -2,6 +2,8 @@ export type Pipeline = { output: MediaStreamTrack; close(): void };
 export type HookDeps = {
   createPipeline(raw: MediaStreamTrack): Pipeline;
   createStream(tracks: MediaStreamTrack[]): MediaStream;
+  // Resolves null when the mix cannot start: the raw mic is then returned.
+  createAudioPipeline?(raw: MediaStreamTrack): Promise<Pipeline | null>;
 };
 
 type Active = { raw: MediaStreamTrack; pipeline: Pipeline };

@@ -33,9 +33,12 @@ const camera = () => {
 };
 const stream = (tracks: FakeTrack[]) => ({ tracks, getTracks: () => tracks, getVideoTracks: () => tracks.filter((t) => t.kind === "video"), getAudioTracks: () => tracks.filter((t) => t.kind === "audio") });
 
-function setup(original: (c: MediaStreamConstraints) => Promise<unknown>) {
+type AudioMode = "none" | "ok" | "null" | "throw";
+
+function setup(original: (c: MediaStreamConstraints) => Promise<unknown>, audio: AudioMode = "none") {
   const md = { getUserMedia: vi.fn(original) };
   const pipelines: { raw: FakeTrack; output: FakeTrack; close: ReturnType<typeof vi.fn> }[] = [];
+  const mixes: { raw: FakeTrack; output: FakeTrack; close: ReturnType<typeof vi.fn> }[] = [];
   const deps = {
     createPipeline: (raw: FakeTrack) => {
       const p = { raw, output: track("video"), close: vi.fn() };
@@ -43,11 +46,22 @@ function setup(original: (c: MediaStreamConstraints) => Promise<unknown>) {
       return p;
     },
     createStream: (tracks: FakeTrack[]) => stream(tracks),
+    ...(audio === "none"
+      ? {}
+      : {
+          createAudioPipeline: async (raw: FakeTrack) => {
+            if (audio === "throw") throw new Error("no audio context");
+            if (audio === "null") return null;
+            const p = { raw, output: track("audio"), close: vi.fn() };
+            mixes.push(p);
+            return p;
+          },
+        }),
   } as unknown as HookDeps;
   const originalFn = md.getUserMedia;
   installHook(md as unknown as MediaDevices, deps);
   const gum = (c: MediaStreamConstraints) => (md as unknown as MediaDevices).getUserMedia(c) as unknown as Promise<ReturnType<typeof stream>>;
-  return { md, originalFn, pipelines, gum };
+  return { md, originalFn, pipelines, mixes, gum };
 }
 
 describe("getUserMedia hook", () => {
@@ -159,5 +173,105 @@ describe("getUserMedia hook", () => {
     expect(raw.stopped).toBe(false);
     out.stop();
     expect(raw.stopped).toBe(true);
+  });
+});
+
+describe("getUserMedia hook, microphone mix", () => {
+  const mic = () => {
+    const t = track("audio", "MacBook Pro Microphone");
+    t.getSettings = () => ({ deviceId: "mic-1", echoCancellation: true });
+    return t;
+  };
+
+  it("swaps the mic of an audio-only request for the mix output", async () => {
+    const raw = mic();
+    const { gum, mixes, pipelines } = setup(async () => stream([raw]), "ok");
+    const out = await gum({ audio: true });
+    expect(mixes).toHaveLength(1);
+    expect(mixes[0].raw).toBe(raw);
+    expect(out.getTracks()).toEqual([mixes[0].output]);
+    expect(pipelines).toHaveLength(0);
+  });
+
+  it("swaps both tracks of a video and audio request, video first", async () => {
+    const cam = track("video");
+    const raw = mic();
+    const { gum, mixes, pipelines } = setup(async () => stream([cam, raw]), "ok");
+    const out = await gum({ video: true, audio: true });
+    expect(out.getTracks()).toEqual([pipelines[0].output, mixes[0].output]);
+  });
+
+  it("leaves a video-only request without a mix", async () => {
+    const { gum, mixes } = setup(async () => stream([track("video")]), "ok");
+    await gum({ video: true });
+    expect(mixes).toHaveLength(0);
+  });
+
+  it("keeps the raw mic when the mix cannot start", async () => {
+    for (const mode of ["null", "throw"] as const) {
+      const raw = mic();
+      const { gum } = setup(async () => stream([raw]), mode);
+      const out = await gum({ audio: true });
+      expect(out.getTracks()).toEqual([raw]);
+      expect(raw.stopped).toBe(false);
+    }
+  });
+
+  it("keeps the processed camera when the mix cannot start", async () => {
+    const raw = mic();
+    const { gum, pipelines } = setup(async () => stream([track("video"), raw]), "throw");
+    const out = await gum({ video: true, audio: true });
+    expect(out.getTracks()).toEqual([pipelines[0].output, raw]);
+  });
+
+  it("reports the real mic's label and settings and applies constraints to it", async () => {
+    const raw = mic();
+    const { gum } = setup(async () => stream([raw]), "ok");
+    const out = (await gum({ audio: true })).getTracks()[0];
+    expect(out.label).toBe("MacBook Pro Microphone");
+    expect(out.getSettings()).toEqual({ deviceId: "mic-1", echoCancellation: true });
+    await out.applyConstraints({ echoCancellation: false });
+    expect(raw.applied).toEqual({ echoCancellation: false });
+  });
+
+  it("stops the real mic and closes the mix only when the output and its clones are stopped", async () => {
+    const raw = mic();
+    const { gum, mixes } = setup(async () => stream([raw]), "ok");
+    const out = (await gum({ audio: true })).getTracks()[0];
+    const copy = out.clone();
+    out.stop();
+    expect(raw.stopped).toBe(false);
+    copy.stop();
+    expect(raw.stopped).toBe(true);
+    expect(mixes[0].close).toHaveBeenCalled();
+  });
+
+  it("keeps the camera and the mic independent", async () => {
+    const cam = track("video");
+    const raw = mic();
+    const { gum, mixes, pipelines } = setup(async () => stream([cam, raw]), "ok");
+    const [video, audio] = (await gum({ video: true, audio: true })).getTracks();
+    video.stop();
+    expect(cam.stopped).toBe(true);
+    expect(raw.stopped).toBe(false);
+    expect(mixes[0].close).not.toHaveBeenCalled();
+    audio.stop();
+    expect(raw.stopped).toBe(true);
+    expect(pipelines[0].close).toHaveBeenCalled();
+  });
+
+  it("replaces the previous mix on a new audio request without touching the camera", async () => {
+    const mics = [mic(), mic()];
+    let i = 0;
+    const cam = track("video");
+    const { gum, mixes, pipelines } = setup(async (c) => stream(c.video ? [cam] : [mics[i++]]), "ok");
+    await gum({ video: true });
+    await gum({ audio: true });
+    await gum({ audio: true });
+    expect(mixes[0].close).toHaveBeenCalled();
+    expect(mics[0].stopped).toBe(true);
+    expect(mixes[1].close).not.toHaveBeenCalled();
+    expect(pipelines[0].close).not.toHaveBeenCalled();
+    expect(cam.stopped).toBe(false);
   });
 });
