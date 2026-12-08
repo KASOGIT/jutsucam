@@ -4,23 +4,34 @@ import { createFpsCounter, GLOW_SCALE, irisGlow } from "../src/core/glow";
 type P = { x: number; y: number };
 
 // 478 face mesh points: 468 and 473 are the iris centers, 469-472 and 474-477 their rings.
-function face(left: P, right: P, ringX: number, ringY: number): P[] {
+function face(left: P, right: P, ringX: number, ringY: number, rightRing = ringX): P[] {
   const points: P[] = Array.from({ length: 478 }, () => ({ x: 0, y: 0 }));
-  const iris = (center: number, c: P) => {
+  const iris = (center: number, c: P, ringX: number, ringY: number) => {
     points[center] = c;
     points[center + 1] = { x: c.x + ringX, y: c.y };
     points[center + 2] = { x: c.x, y: c.y + ringY };
     points[center + 3] = { x: c.x - ringX, y: c.y };
     points[center + 4] = { x: c.x, y: c.y - ringY };
   };
-  iris(468, left);
-  iris(473, right);
+  iris(468, left, ringX, ringY);
+  iris(473, right, rightRing, rightRing);
   return points;
 }
 
 describe("irisGlow", () => {
   it("returns no spot at glow 0", () => {
     expect(irisGlow(face({ x: 0.4, y: 0.5 }, { x: 0.6, y: 0.5 }, 0.01, 0.01), 1000, 1000, 0)).toEqual([]);
+  });
+
+  it("returns no spot at a negative glow", () => {
+    expect(irisGlow(face({ x: 0.4, y: 0.5 }, { x: 0.6, y: 0.5 }, 0.01, 0.01), 1000, 1000, -0.1)).toEqual([]);
+  });
+
+  it("sizes each spot from its own iris ring", () => {
+    // Left ring 10 px, right ring 20 px on a 1000 px square.
+    const spots = irisGlow(face({ x: 0.4, y: 0.5 }, { x: 0.6, y: 0.5 }, 0.01, 0.01, 0.02), 1000, 1000, 1);
+    expect(spots[0].radius).toBeCloseTo(10 * GLOW_SCALE);
+    expect(spots[1].radius).toBeCloseTo(20 * GLOW_SCALE);
   });
 
   it("returns no spot without iris points (fewer than 478 landmarks)", () => {

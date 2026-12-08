@@ -74,6 +74,10 @@ function resetSession() {
   machine = createVanishStateMachine({ hasPlate });
   effects = createEffectController();
   fps = createFpsCounter();
+  signMs = [];
+  segMs = [];
+  faceMs = [];
+  lastReportMs = 0;
 }
 
 const send = (msg: EngineMessage, transfer: Transferable[] = []) => port?.postMessage(msg, transfer);
@@ -86,6 +90,15 @@ function setPlate(next: Plate | null) {
   if (!next) return;
   plateCanvas = new OffscreenCanvas(next.width, next.height);
   plateCanvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(next.data), next.width, next.height), 0, 0);
+}
+
+// Closing a task whose GPU context is lost can throw too: that must not stop the feed.
+function dispose(task: { close(): void }) {
+  try {
+    task.close();
+  } catch (err) {
+    log(`close failed: ${err}`);
+  }
 }
 
 // GPU first, CPU if the GPU delegate cannot start; null if neither can.
@@ -136,7 +149,7 @@ function faceLandmarks(frame: VideoFrame, t: number): NormalizedLandmark[] | nul
     return faceLandmarker.detectForVideo(faceInput, t).faceLandmarks[0] ?? null;
   } catch (err) {
     log(`face landmarker failed, glow off: ${err}`);
-    faceLandmarker.close();
+    dispose(faceLandmarker);
     faceLandmarker = null;
     return null;
   } finally {
@@ -199,7 +212,7 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
   } catch (err) {
     // Inference can fail after a successful load (GPU context lost): drop the segmenter, keep the feed.
     log(`segmenter failed, reveal off: ${err}`);
-    segmenter?.close();
+    if (segmenter) dispose(segmenter);
     segmenter = null;
   }
   segMs.push(performance.now() - start);
