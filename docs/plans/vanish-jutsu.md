@@ -161,6 +161,7 @@ Replace the plain red iris glow with a Sharingan iris while the face model runs 
 - `createTomoeSpin().update(tMs, glow)`: angle in radians. The first call returns 0. Then angle += glow * 3π * dt / 1000 (1.5 turns a second at full glow), with dt clamped to [0, 100] ms so a stall or a clock step does not jump.
 - `tomoePoints(x, y, radius, angle)`: the 3 tomoe centers at 0.55 * radius from the center, at angle + k * 2π/3 for k = 0, 1, 2.
 - Drawing (worker, checked by eye in a call): clipped to the eye contour so the lids cover it; red iris disk with a dark outer ring, a thin dark ring at 0.55 * radius, a black pupil at 0.25 * radius, three comma-shaped tomoe; the existing red halo stays around it. Spin speeds up through CHARGING and slows as the glow fades in VANISH.
+- Changed 2026-12-08 (developer, after seeing it): the Sharingan is also there when reappearing. The face model runs in REAPPEAR too, and the glow comes back with the body: glow = 1 - vanish, 0 to 1 over the 2000 ms of REAPPEAR.
 
 ## Open questions
 None. Remaining unknowns (Meet behaviour, frame crossing, fps) are retired by M0 and M1.
