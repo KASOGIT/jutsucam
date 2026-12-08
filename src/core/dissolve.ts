@@ -172,3 +172,8 @@ export function dilateMask(mask: Float32Array, width: number, height: number, ou
   }
   return res;
 }
+
+// Softens the alpha with a 5-tap binomial blur both ways, at mask size, so its pixel steps upscale smooth.
+export function blurAlpha(_rgba: Uint8ClampedArray, _width: number, _height: number, _out?: Uint8ClampedArray<ArrayBuffer>): Uint8ClampedArray<ArrayBuffer> {
+  return new Uint8ClampedArray(0);
+}

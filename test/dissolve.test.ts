@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDissolveLock, dilateMask, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../src/core/dissolve";
+import { blurAlpha, createDissolveLock, dilateMask, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../src/core/dissolve";
 
 // 5x5 mask, a 3x3 person block in the middle.
 const block = () => {
@@ -360,5 +360,37 @@ describe("dilateMask", () => {
     expect(dilateMask(m, 3, 1, out)).toBe(out);
     expect(Array.from(m)).toEqual([0, 1, 0]);
     expect(Array.from(out)).toEqual([1, 1, 1]);
+  });
+});
+
+describe("blurAlpha", () => {
+  const rgba = (alphas: number[]) => new Uint8ClampedArray(alphas.flatMap((a) => [0, 0, 0, a]));
+  const alphas = (px: Uint8ClampedArray) => Array.from(px).filter((_, i) => i % 4 === 3);
+
+  it("spreads a lone pixel with 1-4-6-4-1 weights both ways, so mask steps upscale smooth", () => {
+    const a = new Array(25).fill(0);
+    a[12] = 255;
+    const out = alphas(blurAlpha(rgba(a), 5, 5));
+    expect(out[12]).toBe(36);
+    expect(out[11]).toBe(24);
+    expect(out[6]).toBe(16);
+    expect(out[0]).toBe(1);
+  });
+
+  it("leaves a flat field unchanged, edges included", () => {
+    expect(alphas(blurAlpha(rgba(new Array(12).fill(200)), 4, 3))).toEqual(new Array(12).fill(200));
+  });
+
+  it("turns a hard step into a ramp and keeps the colour channels black", () => {
+    const step = [0, 0, 0, 255, 255, 255];
+    const out = blurAlpha(rgba(step), 6, 1);
+    expect(alphas(out)).toEqual([0, 16, 80, 175, 239, 255]);
+    expect(Array.from(out).filter((_, i) => i % 4 !== 3).every((v) => v === 0)).toBe(true);
+  });
+
+  it("writes into the given buffer", () => {
+    const out = new Uint8ClampedArray(4);
+    expect(blurAlpha(rgba([9]), 1, 1, out)).toBe(out);
+    expect(out[3]).toBe(9);
   });
 });
