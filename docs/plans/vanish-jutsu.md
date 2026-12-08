@@ -67,10 +67,11 @@ Unverified condition: frames must cross from the page to the extension iframe, w
   - `engine/`: `engine.html`, `worker.ts`, `mediapipeAdapter`, WebGL2 `renderer`, `idbPlateBackend`.
   - `popup/`: plate capture, warnings, fixture recorder toggle.
 - Inference gated by state, to fit the frame budget:
-  - hands every frame
+  - hand-sign model in its own worker, one request in flight (about 1 frame in 3); the MediaPipe hand tracker was dropped on 2026-12-08 once the seal came from the sign model
   - face landmarks only in CHARGING
-  - segmenter around VANISH and REAPPEAR
-- Rendering: WebGL2 on its own canvas, about 2000 instanced crow sprites sampled from the mask. MediaPipe keeps its own OffscreenCanvas context.
+  - segmenter only in VANISH and REAPPEAR (VANISHED shows the plate as is)
+  - `effectController` turns the state and the time spent in it into the gating above, the glow (0 to 1 over CHARGING) and the vanish (0 to 1 over VANISH, 1 in VANISHED, 1 to 0 over REAPPEAR), all linear
+- Rendering: Canvas2D in M1 for the glow and the plate reveal (decided 2026-12-08); WebGL2 arrives with the crows in M2. M2 target: WebGL2 on its own canvas, about 2000 instanced crow sprites sampled from the mask. MediaPipe keeps its own OffscreenCanvas context.
 - Toolchain: TypeScript, esbuild and Vitest.
   - `scripts/build.mjs` bundles one IIFE per entry, then copies the manifest, HTML, `vision_wasm_internal.{js,wasm}` and `models/*` into `dist/`.
   - Models come from a one-off download script with checksums.
@@ -79,13 +80,11 @@ Unverified condition: frames must cross from the page to the extension iframe, w
 
 ## Spec (literals)
 - Input: Meet's `getUserMedia` video request. Output: a MediaStream with processed 1280x720 video at about 30 fps, plus the original audio.
-- Plate: a popup button captures it with nobody in frame. Stored in the extension's IndexedDB.
-- Seal (MediaPipe landmarks: 0 wrist, 9 middle MCP, tips 8/12/16/20, PIPs 6/10/14/18; distances in pixels, not normalized units; two hands by count, not by left/right label). s = mean over both hands of dist(0, 9). The seal is true when all of these hold:
-  - two hands detected, each with a handedness score > 0.3 (the API scores hands, not joints)
-  - dist(wrist A, wrist B) / s < 0.9
-  - the mean distance of paired tips divided by s is below 0.35 to enter and above 0.55 to exit
-  - four fingers extended on both hands: dist(tip, wrist) > dist(PIP, wrist)
-  - a dropout grace of 250 ms covers frames where the tracker merges the pressed hands
+- Plate: a toolbar popup button captures it with nobody in frame, after a 3 s countdown; the popup previews the stored plate and warns when none exists. Stored in the extension's IndexedDB (one partition for all Meet tabs). Known limit: with several Meet tabs open, the popup shows the first tab's answer; one call at a time is the supported case.
+- Seal: the Tiger sign (寅: index and middle fingers of both hands up and pressed together, the other fingers interlocked). MediaPipe merges that pose into one hand, so the landmark rule (palms together) was dropped on 2026-12-08 for the Naruto hand-sign model (Kazuhito00/NARUTO-HandSignDetection, YOLOX-Nano ONNX, MIT code) run with onnxruntime-web, approved as a new dependency. Confirmed in Meet the same day.
+  - Input: the frame letterboxed top-left into 416x416 on grey 114, BGR planes, 0-255 floats. Output: 3549 rows of [box, objectness, 16 class scores]; the sign is the class with the best objectness x class score. Model class 2 is Tora(Tiger) (labels.csv read at class + 1).
+  - Seal enters at a Tiger score of 0.5, holds at 0.3, and survives misses (or frames where the model did not run) for 250 ms after the last qualifying sample.
+  - One inference at a time, off the frame path; its result feeds the seal on the next frame.
 - State machine (clock injected):
   - IDLE -> CHARGING: a plate exists and the seal holds for 150 ms. Red iris glow starts.
   - CHARGING -> IDLE: the seal is false for more than 250 ms.
@@ -101,14 +100,7 @@ Unverified condition: frames must cross from the page to the extension iframe, w
   - `stop()` stops the real track, so the camera light turns off.
 
 ## Test plan (Vitest, RED first)
-- `sealDetector`, on recorded fixtures:
-  - prayer pose: true
-  - hands apart: false
-  - fists together: false
-  - ratio 0.45: keeps the previous value
-  - fixture scaled by 0.5: same result
-  - a hand with a score below 0.3: false
-  - normalized 16:9 input matches its pixel-space result
+- `yolox` (letterbox size, BGR CHW conversion, best class decoding, labels) and `signSeal` (enter 0.5, hold 0.3, 250 ms grace, null samples).
 - `vanishStateMachine`:
   - with no plate, it stays IDLE
   - seal held 149 ms: IDLE; 150 ms: CHARGING
@@ -138,6 +130,11 @@ Unverified condition: frames must cross from the page to the extension iframe, w
   1. A pattern drawn page-side goes into the generator. A second participant sees it as my camera; it survives a camera toggle and 60 s with the tab hidden; `stop()` turns the camera light off.
   2. The pattern is drawn in the extension worker. This retires the iframe CSP and frame-crossing risks.
   3. A wasm probe in MAIN, and one HandLandmarker created in the worker.
+- **M0 result (2026-12-08, Chrome on macOS 26, real Meet call): passed.**
+  - Step 1: page-side pattern seen by the other participant; camera toggle, hidden tab and LED off all OK.
+  - Step 2: worker in the extension iframe drives the feed. Transport probe says `buffer`: VideoFrame does not cross from Meet to the extension iframe, so pixels are copied both ways. It still sustains about 30 fps (about 148 frames per 5 s).
+  - Step 3: `wasm in page: allowed` (Meet CSP has `unsafe-eval`). HandLandmarker runs on the GPU delegate in the worker at 12 to 26 ms per frame (about 17 ms typical).
+  - Consequence for M1: hands alone take about half of the 33 ms budget, so the face and segmentation models must be gated by state as planned. If the copies plus models overrun, the fallback is to run only inference in the worker on a downscaled frame and composite in the page (wasm is allowed there).
 - M1 (2-3 days): three models, core wiring, glow, plate reveal, fps counter, fixture recorder. Retires model loading and the frame budget.
 - M2 (2-3 days): 2000 instanced crows, reappear.
 - M3 (1-2 days): polish (motion blur, sound?).

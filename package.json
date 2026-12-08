@@ -1,0 +1,21 @@
+{
+  "name": "vanishcam",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/fetch-models.mjs && node scripts/build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "fetch-models": "node scripts/fetch-models.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.3.0",
+    "onnxruntime-web": "^1.31.1"
+  }
+}

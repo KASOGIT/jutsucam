@@ -1,0 +1,406 @@
+import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
+import type { PlateReply } from "../core/capturePanel";
+import { createEffectController, type Effect } from "../core/effectController";
+import { createFpsCounter, irisGlow } from "../core/glow";
+import { maskToAlpha } from "../core/mask";
+import { plateFits, revealPlan } from "../core/reveal";
+import { createPlateStore, type Plate } from "../core/plateStore";
+import { createSignSealDetector, type SignSample } from "../core/signSeal";
+import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
+import { createVanishStateMachine } from "../core/vanishStateMachine";
+import { CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply } from "./protocol";
+import { idbPlateBackend } from "./idbPlateBackend";
+
+const canvas = new OffscreenCanvas(1, 1);
+// Buffer transport reads the pixels back every frame.
+const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+let port: MessagePort | null = null;
+let mode: TransportMode = "buffer";
+let lastReportMs = 0;
+let seal = createSignSealDetector();
+let signer: Worker | null = null;
+let signerState: "loading" | "ready" | "failed" = "loading";
+// Ids only grow and a CONNECT clears the pending one, so a reply from an earlier session is dropped.
+let nextSignId = 0;
+let pendingSignId: number | null = null;
+let freshSign: SignSample | null = null;
+let shownSign: SignSample | null = null;
+let signMs: number[] = [];
+const signCanvas = new OffscreenCanvas(YOLOX_SIZE, YOLOX_SIZE);
+const signCtx = signCanvas.getContext("2d", { willReadFrequently: true })!;
+const plates = createPlateStore(idbPlateBackend());
+let plate: Plate | null = null;
+let plateCanvas: OffscreenCanvas | null = null;
+const plateLoading = plates.load().then(setPlate);
+let segmenter: ImageSegmenter | null = null;
+let modelsLoading: Promise<void> | null = null;
+let segMs: number[] = [];
+let faceLandmarker: FaceLandmarker | null = null;
+let faceMs: number[] = [];
+let fps = createFpsCounter();
+let shownFps = 0;
+// Landmarks are normalized, so a 640 px copy keeps the irises at about 10 px across, enough for the iris model.
+const FACE_WIDTH = 640;
+const faceInput = new OffscreenCanvas(FACE_WIDTH, 360);
+const faceInputCtx = faceInput.getContext("2d")!;
+let maskPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
+// The segmenter reads a small copy of the frame: its mask comes back at input size, and a full-size
+// mask would cost a GPU readback and a loop over every pixel each frame.
+const SEG_WIDTH = 256;
+const segInput = new OffscreenCanvas(SEG_WIDTH, 144);
+const segInputCtx = segInput.getContext("2d")!;
+const maskCanvas = new OffscreenCanvas(1, 1);
+const maskCtx = maskCanvas.getContext("2d")!;
+const revealCanvas = new OffscreenCanvas(1, 1);
+const revealCtx = revealCanvas.getContext("2d")!;
+let pendingCaptures: number[] = [];
+let lastFrameMs = -Infinity;
+const CAMERA_LIVE_MS = 1000;
+const PREVIEW_WIDTH = 240;
+// The camera may change resolution after the capture: a plate of another aspect counts as missing.
+const hasPlate = () => plate !== null && plateFits(plate, canvas.width, canvas.height);
+let machine = createVanishStateMachine({ hasPlate });
+let effects = createEffectController();
+
+// A new connection is a new camera session: no state carries over from the previous one.
+function resetSession() {
+  // A capture asked for in the previous session must not grab the first frame of the next one.
+  for (const id of pendingCaptures) replyPlate(id, null);
+  pendingCaptures = [];
+  pendingSignId = null;
+  seal = createSignSealDetector();
+  freshSign = null;
+  shownSign = null;
+  machine = createVanishStateMachine({ hasPlate });
+  effects = createEffectController();
+  fps = createFpsCounter();
+  signMs = [];
+  segMs = [];
+  faceMs = [];
+  lastReportMs = 0;
+}
+
+const send = (msg: EngineMessage, transfer: Transferable[] = []) => port?.postMessage(msg, transfer);
+const log = (message: string) => send({ type: "log", message });
+const fail = (err: unknown) => send({ type: "error", message: String(err) });
+
+function setPlate(next: Plate | null) {
+  plate = next;
+  plateCanvas = null;
+  if (!next) return;
+  plateCanvas = new OffscreenCanvas(next.width, next.height);
+  plateCanvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(next.data), next.width, next.height), 0, 0);
+}
+
+// Closing a task whose GPU context is lost can throw too: that must not stop the feed.
+function dispose(task: { close(): void }) {
+  try {
+    task.close();
+  } catch (err) {
+    log(`close failed: ${err}`);
+  }
+}
+
+// GPU first, CPU if the GPU delegate cannot start; null if neither can.
+async function withFallback<T>(name: string, create: (delegate: "GPU" | "CPU") => Promise<T>): Promise<T | null> {
+  for (const delegate of ["GPU", "CPU"] as const) {
+    try {
+      const task = await create(delegate);
+      log(`${name} ready (${delegate})`);
+      return task;
+    } catch (err) {
+      log(`${name} ${delegate} failed: ${err}`);
+    }
+  }
+  return null;
+}
+
+async function loadModels() {
+  try {
+    const vision = await FilesetResolver.forVisionTasks(new URL("./wasm", self.location.href).href);
+    const model = (file: string) => new URL(`./models/${file}`, self.location.href).href;
+    segmenter = await withFallback("segmenter", (delegate) =>
+      ImageSegmenter.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: model("selfie_segmenter.tflite"), delegate },
+        runningMode: "VIDEO",
+        outputConfidenceMasks: true,
+        outputCategoryMask: false,
+      }),
+    );
+    faceLandmarker = await withFallback("face landmarker", (delegate) =>
+      FaceLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: model("face_landmarker.task"), delegate },
+        runningMode: "VIDEO",
+        numFaces: 1,
+      }),
+    );
+  } catch (err) {
+    log(`vision models unavailable: ${err}`);
+  }
+}
+
+function faceLandmarks(frame: VideoFrame, t: number): NormalizedLandmark[] | null {
+  if (!faceLandmarker) return null;
+  const start = performance.now();
+  try {
+    const height = Math.round((FACE_WIDTH * frame.displayHeight) / frame.displayWidth);
+    if (faceInput.height !== height) faceInput.height = height;
+    faceInputCtx.drawImage(frame, 0, 0, FACE_WIDTH, height);
+    return faceLandmarker.detectForVideo(faceInput, t).faceLandmarks[0] ?? null;
+  } catch (err) {
+    log(`face landmarker failed, glow off: ${err}`);
+    dispose(faceLandmarker);
+    faceLandmarker = null;
+    return null;
+  } finally {
+    faceMs.push(performance.now() - start);
+  }
+}
+
+// Red light on both irises, brighter as the charge builds.
+function eyeGlow(frame: VideoFrame, t: number, glow: number) {
+  if (glow <= 0) return;
+  const landmarks = faceLandmarks(frame, t);
+  if (!landmarks) return;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  for (const spot of irisGlow(landmarks, canvas.width, canvas.height, glow)) {
+    const gradient = ctx.createRadialGradient(spot.x, spot.y, 0, spot.x, spot.y, spot.radius);
+    gradient.addColorStop(0, `rgba(255, 60, 40, ${spot.alpha})`);
+    gradient.addColorStop(0.35, `rgba(220, 0, 0, ${spot.alpha * 0.8})`);
+    gradient.addColorStop(1, "rgba(120, 0, 0, 0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(spot.x - spot.radius, spot.y - spot.radius, spot.radius * 2, spot.radius * 2);
+  }
+  ctx.restore();
+}
+
+// Fills maskCanvas with the person mask of this frame; false if the segmenter gave none.
+function segment(frame: VideoFrame, t: number): boolean {
+  const height = Math.round((SEG_WIDTH * frame.displayHeight) / frame.displayWidth);
+  if (segInput.height !== height) segInput.height = height;
+  segInputCtx.drawImage(frame, 0, 0, SEG_WIDTH, height);
+  let masked = false;
+  segmenter!.segmentForVideo(segInput, t, (result) => {
+    const mask = result.confidenceMasks?.[0];
+    if (!mask) return;
+    if (maskCanvas.width !== mask.width || maskCanvas.height !== mask.height) {
+      maskCanvas.width = mask.width;
+      maskCanvas.height = mask.height;
+    }
+    maskPixels = maskToAlpha(mask.getAsFloat32Array(), maskPixels);
+    maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
+    masked = true;
+  });
+  return masked;
+}
+
+// out = frame + (plate - frame) * mask * vanish, the blend compositeCpu specifies: the plate is cut
+// to the person's shape, then laid over the frame at the vanish opacity.
+function reveal(frame: VideoFrame, t: number, effect: Effect) {
+  const plan = revealPlan(effect, hasPlate(), segmenter !== null);
+  if (plan === "frame") return;
+  const { width, height } = canvas;
+  if (plan === "plate") {
+    ctx.drawImage(plateCanvas!, 0, 0, width, height);
+    return;
+  }
+  const start = performance.now();
+  let masked = false;
+  try {
+    masked = segment(frame, t);
+  } catch (err) {
+    // Inference can fail after a successful load (GPU context lost): drop the segmenter, keep the feed.
+    log(`segmenter failed, reveal off: ${err}`);
+    if (segmenter) dispose(segmenter);
+    segmenter = null;
+  }
+  segMs.push(performance.now() - start);
+  if (!masked) return;
+  if (revealCanvas.width !== width || revealCanvas.height !== height) {
+    revealCanvas.width = width;
+    revealCanvas.height = height;
+  }
+  revealCtx.globalCompositeOperation = "copy";
+  revealCtx.drawImage(maskCanvas, 0, 0, width, height);
+  revealCtx.globalCompositeOperation = "source-in";
+  revealCtx.drawImage(plateCanvas!, 0, 0, width, height);
+  ctx.globalAlpha = effect.vanish;
+  ctx.drawImage(revealCanvas, 0, 0);
+  ctx.globalAlpha = 1;
+}
+
+const replyPlate = (id: number, reply: PlateReply | null) => self.postMessage({ type: "plate", id, reply } satisfies PlateWorkerReply);
+
+async function preview(full: OffscreenCanvas): Promise<string> {
+  const height = Math.round((full.height * PREVIEW_WIDTH) / full.width);
+  const small = new OffscreenCanvas(PREVIEW_WIDTH, height);
+  small.getContext("2d")!.drawImage(full, 0, 0, PREVIEW_WIDTH, height);
+  const blob = await small.convertToBlob({ type: "image/jpeg", quality: 0.8 });
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function plateStatus(): Promise<PlateReply> {
+  await plateLoading;
+  return plateCanvas ? { has: true, preview: await preview(plateCanvas) } : { has: false };
+}
+
+async function onPlateRequest({ type, id }: PlateRequest) {
+  if (type !== PLATE_CAPTURE) return replyPlate(id, await plateStatus());
+  if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyPlate(id, null);
+  pendingCaptures.push(id);
+}
+
+// The raw frame, before any overlay, becomes the plate.
+async function capturePlate(ids: number[]) {
+  const { width, height } = canvas;
+  const next: Plate = { width, height, data: ctx.getImageData(0, 0, width, height).data };
+  try {
+    await plates.save(next);
+  } catch (err) {
+    for (const id of ids) replyPlate(id, { has: hasPlate(), error: `plate not saved: ${err}` });
+    return;
+  }
+  setPlate(next);
+  const status = await plateStatus().catch((err) => ({ has: true, error: `plate saved, preview failed: ${err}` }));
+  for (const id of ids) replyPlate(id, status);
+}
+
+function startSigner() {
+  signer = new Worker(new URL("./signer.js", self.location.href).href);
+  signer.onmessage = (event: MessageEvent<SignerReply>) => {
+    const msg = event.data;
+    if (msg.type === "ready") {
+      signerState = "ready";
+      log("hand-sign model ready");
+    } else if (msg.type === "failed") {
+      signerState = "failed";
+      log(`hand-sign model failed: ${msg.message}`);
+    } else if (msg.id === pendingSignId) {
+      pendingSignId = null;
+      if (msg.type === "error") return fail(msg.message);
+      signMs.push(msg.ms);
+      freshSign = msg.sample;
+      shownSign = msg.sample;
+    }
+  };
+  signer.onerror = (event) => {
+    signerState = "failed";
+    log(`hand-sign worker error: ${event.message}`);
+  };
+}
+
+// One request in flight at a time; its result feeds the seal on the next frame after it lands.
+function runSigner(frame: VideoFrame) {
+  if (!signer || signerState !== "ready" || pendingSignId !== null) return;
+  const { width, height } = letterboxSize(frame.displayWidth, frame.displayHeight);
+  signCtx.fillStyle = "rgb(114, 114, 114)";
+  signCtx.fillRect(0, 0, YOLOX_SIZE, YOLOX_SIZE);
+  signCtx.drawImage(frame, 0, 0, width, height);
+  const pixels = signCtx.getImageData(0, 0, YOLOX_SIZE, YOLOX_SIZE).data.buffer;
+  pendingSignId = nextSignId++;
+  signer.postMessage({ id: pendingSignId, pixels } satisfies SignerRequest, [pixels]);
+}
+
+function draw(frame: VideoFrame, t: number) {
+  if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+    canvas.width = frame.displayWidth;
+    canvas.height = frame.displayHeight;
+  }
+  const { width, height } = canvas;
+  ctx.drawImage(frame, 0, 0, width, height);
+  if (pendingCaptures.length) {
+    capturePlate(pendingCaptures);
+    pendingCaptures = [];
+  }
+  runSigner(frame);
+  const sealed = seal.update(freshSign, t);
+  freshSign = null;
+  const state = machine.update(sealed, t);
+  const effect = effects.update(state, t);
+  reveal(frame, t, effect);
+  if (effect.face) eyeGlow(frame, t, effect.glow);
+  shownFps = fps.tick(t);
+
+  ctx.font = "bold 48px sans-serif";
+  ctx.fillStyle = "white";
+  ctx.fillText(`VANISHCAM M1 (${mode})  ${shownFps} fps`, 40, height - 40);
+  ctx.font = "bold 64px sans-serif";
+  ctx.fillStyle = state === "IDLE" ? "white" : "red";
+  ctx.fillText(`${state}${sealed ? "  SEAL" : ""}${hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.font = "bold 40px monospace";
+  ctx.fillStyle = "yellow";
+  ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
+  ctx.fillText(
+    `glow ${effect.glow.toFixed(2)}  vanish ${effect.vanish.toFixed(2)}  face ${effect.face ? "Y" : "N"}  seg ${effect.segmenter ? "Y" : "N"}`,
+    40,
+    200,
+  );
+
+  if (t - lastReportMs > 5000) {
+    const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, ${shownFps} fps`);
+    signMs = [];
+    segMs = [];
+    faceMs = [];
+    lastReportMs = t;
+  }
+}
+
+async function reply(t: number, timestamp: number) {
+  if (mode === "frame") {
+    const [msg, transfer] = await packFrame(new VideoFrame(canvas, { timestamp }), "frame", t);
+    send(msg, transfer);
+    return;
+  }
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const init: VideoFrameBufferInit = { format: "RGBA", codedWidth: canvas.width, codedHeight: canvas.height, timestamp };
+  send({ type: "frame", t, buffer: data.buffer, init }, [data.buffer]);
+}
+
+async function onFrame(msg: Extract<EngineMessage, { type: "frame" }>) {
+  lastFrameMs = performance.now();
+  const frame = unpackFrame(msg);
+  try {
+    draw(frame, msg.t);
+  } finally {
+    frame.close();
+  }
+  await reply(msg.t, frame.timestamp);
+}
+
+function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
+  if (this !== port) return;
+  const msg = event.data;
+  if (msg.type === "probe") {
+    msg.frame?.close();
+    send({ type: "probe", ok: true });
+  } else if (msg.type === "mode") {
+    mode = msg.mode;
+  } else if (msg.type === "frame") {
+    onFrame(msg).catch(fail);
+  }
+}
+
+// One page connection at a time: a new pipeline (camera toggle) replaces the previous port.
+self.onmessage = (event: MessageEvent) => {
+  if (event.data?.type === PLATE_STATUS || event.data?.type === PLATE_CAPTURE) {
+    onPlateRequest(event.data).catch((err) => replyPlate(event.data.id, { has: hasPlate(), error: String(err) }));
+    return;
+  }
+  if (event.data?.type !== CONNECT) return;
+  port?.close();
+  resetSession();
+  port = event.ports[0];
+  port.onmessage = onPortMessage;
+  // A VideoFrame from another agent cluster cannot be deserialized here: tell the page to copy pixels.
+  port.onmessageerror = () => send({ type: "probe", ok: false });
+  log("worker connected");
+  if (!signer) startSigner();
+  modelsLoading ??= loadModels();
+};
