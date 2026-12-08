@@ -6,7 +6,7 @@ import type { Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, sharinganEyes, tomoePoints, TOMOE_RING, type SharinganEye } from "../core/sharingan";
-import { dissolveAlpha, dissolveTimes, distanceInside, eyeReach, maxDepth, noiseField } from "../core/dissolve";
+import { dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../core/dissolve";
 import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
@@ -325,11 +325,6 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
       maskCanvas.height = mask.height;
     }
     const confidence = mask.getAsFloat32Array();
-    // The mask is only valid inside this callback: crows sample it here.
-    if (!crows && crowSpawnOpen) {
-      const points = sampleMaskPoints(confidence, mask.width, mask.height, CROW_COUNT, Math.random);
-      if (points.length) crows = spawnCrows(points, canvas.width, canvas.height, Math.random);
-    }
     depthBuf = distanceInside(confidence, mask.width, mask.height, depthBuf);
     if (dissolveNoise?.length !== confidence.length) {
       dissolveNoise = noiseField(mask.width, mask.height, Math.random);
@@ -343,6 +338,12 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
     const reach = dissolveReach ?? eyeReach(depthBuf, mask.width, points);
     if (points.length && depth > 1) dissolveReach = reach;
     timesBuf = dissolveTimes(depthBuf, dissolveScale ?? depth, dissolveNoise, { width: mask.width, points, reach: dissolveReach ?? reach }, timesBuf);
+    // The mask is only valid inside this callback: crows sample it here, each taking off as the front passes its point.
+    if (!crows && crowSpawnOpen) {
+      const birth = sampleMaskPoints(confidence, mask.width, mask.height, CROW_COUNT, Math.random);
+      const delays = birth.map((p) => frontPassS(timeAt(timesBuf!, mask.width, mask.height, p)));
+      if (birth.length) crows = spawnCrows(birth, canvas.width, canvas.height, Math.random, delays);
+    }
     maskPixels = dissolveAlpha(confidence, timesBuf, s, maskPixels);
     maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
     masked = true;
@@ -482,7 +483,6 @@ function draw(frame: VideoFrame, t: number) {
     dissolveScale = null;
     dissolveNoise = null;
     dissolveReach = null;
-    eyeFocus = [];
     if (state === "VANISH" || state === "REAPPEAR") send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
   }
   lastState = state;

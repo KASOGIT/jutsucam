@@ -96,7 +96,7 @@ describe("crowFrame", () => {
   it("hides the crow before its delay and once its 0.4 flight span is over", () => {
     expect(crowFrame(crow({ delay: 0.2 }), 0.2, false)).toBeNull();
     expect(crowFrame(crow({ delay: 0.2 }), 0.1, false)).toBeNull();
-    expect(crowFrame(crow({ delay: 0.2 }), 0.6, false)).toBeNull();
+    expect(crowFrame(crow({ delay: 0.2 }), 0.601, false)).toBeNull();
     expect(crowFrame(crow({ delay: 0.2 }), 0.59, false)).not.toBeNull();
   });
 

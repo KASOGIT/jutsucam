@@ -10,7 +10,7 @@ const UP_BIAS = 0.5;
 const MIN_SPEED = 0.6;
 const SPEED_RANGE = 0.8;
 const MAX_DELAY = 0.4;
-const SPAN = 0.6;
+const SPAN = 0.4;
 const MIN_SIZE_720 = 18;
 const SIZE_RANGE_720 = 24;
 const RISE = 0.25;
@@ -30,12 +30,12 @@ export function sampleMaskPoints(mask: Float32Array, width: number, height: numb
   });
 }
 
-export function spawnCrows(points: Point[], width: number, height: number, rand: () => number, _delays?: number[]): Crow[] {
+export function spawnCrows(points: Point[], width: number, height: number, rand: () => number, delays?: number[]): Crow[] {
   if (!points.length) return [];
   const px = points.map((p) => ({ x: p.x * width, y: p.y * height }));
   const cx = px.reduce((a, p) => a + p.x, 0) / px.length;
   const cy = px.reduce((a, p) => a + p.y, 0) / px.length;
-  return px.map((p) => {
+  return px.map((p, i) => {
     const away = Math.hypot(p.x - cx, p.y - cy);
     const ux = away > 1e-6 ? (p.x - cx) / away : 0;
     const uy = (away > 1e-6 ? (p.y - cy) / away : -1) - UP_BIAS;
@@ -46,7 +46,7 @@ export function spawnCrows(points: Point[], width: number, height: number, rand:
       dx: ux / n,
       dy: uy / n,
       speed: (MIN_SPEED + SPEED_RANGE * rand()) * width,
-      delay: MAX_DELAY * rand(),
+      delay: delays ? delays[i] : MAX_DELAY * rand(),
       size: ((MIN_SIZE_720 + SIZE_RANGE_720 * rand()) * height) / 720,
       phase: rand(),
       rise: RISE * width,

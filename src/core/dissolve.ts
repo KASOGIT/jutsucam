@@ -120,10 +120,14 @@ export function dissolveAlpha(
   return rgba;
 }
 
-export function frontPassS(_time: number): number {
-  return 0;
+// The point of the phase where the front is halfway through a pixel of this dissolve time: a crow
+// born there takes off as the body breaks apart under it.
+export function frontPassS(time: number): number {
+  return (FRONT_END * (time + SOFT / 2)) / (1 + SOFT);
 }
 
-export function timeAt(_times: Float32Array, _width: number, _height: number, _point: { x: number; y: number }): number {
-  return -1;
+export function timeAt(times: Float32Array, width: number, height: number, point: Point): number {
+  const col = Math.min(width - 1, Math.floor(point.x * width));
+  const row = Math.min(height - 1, Math.floor(point.y * height));
+  return times[row * width + col];
 }
