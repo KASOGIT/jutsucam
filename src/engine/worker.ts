@@ -86,6 +86,8 @@ function resetSession() {
   faceMs = [];
   crowMs = [];
   crows = null;
+  // A renderer lost to a GPU reset gets another try with the next camera session.
+  if (crowRenderer === null) crowRenderer = undefined;
   lastReportMs = 0;
 }
 
@@ -166,20 +168,24 @@ function faceLandmarks(frame: VideoFrame, t: number): NormalizedLandmark[] | nul
   }
 }
 
+// Built during CHARGING so the shader compile and the atlas do not stall the first crow frame.
+function ensureCrowRenderer() {
+  if (crowRenderer !== undefined) return;
+  try {
+    crowRenderer = createCrowRenderer(() => {
+      log("crow renderer: WebGL context lost, crows off");
+      crowRenderer = null;
+    });
+    log(crowRenderer ? "crow renderer ready" : "crow renderer: no WebGL2, crows off");
+  } catch (err) {
+    log(`crow renderer failed: ${err}`);
+    crowRenderer = null;
+  }
+}
+
 function drawCrows(s: number, reverse: boolean) {
   if (!crows?.length) return;
-  if (crowRenderer === undefined) {
-    try {
-      crowRenderer = createCrowRenderer(() => {
-        log("crow renderer: WebGL context lost, crows off");
-        crowRenderer = null;
-      });
-      log(crowRenderer ? "crow renderer ready" : "crow renderer: no WebGL2, crows off");
-    } catch (err) {
-      log(`crow renderer failed: ${err}`);
-      crowRenderer = null;
-    }
-  }
+  ensureCrowRenderer();
   if (!crowRenderer) return;
   const start = performance.now();
   let count = 0;
@@ -365,6 +371,8 @@ function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
     canvas.width = frame.displayWidth;
     canvas.height = frame.displayHeight;
+    // Crows live in pixels of the old size: respawn them from the next mask.
+    crows = null;
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -378,7 +386,10 @@ function draw(frame: VideoFrame, t: number) {
   const state = machine.update(sealed, t);
   const effect = effects.update(state, t);
   reveal(frame, t, effect);
-  if (effect.face) eyeGlow(frame, t, effect.glow);
+  if (effect.face) {
+    eyeGlow(frame, t, effect.glow);
+    ensureCrowRenderer();
+  }
   if (effect.segmenter) drawCrows(effect.vanish, state === "REAPPEAR");
   else crows = null;
   shownFps = fps.tick(t);

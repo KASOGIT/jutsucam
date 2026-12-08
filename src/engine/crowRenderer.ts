@@ -13,7 +13,9 @@ out vec2 uv;
 out float alpha;
 void main() {
   float c = cos(posSizeHeading.w), s = sin(posSizeHeading.w);
-  vec2 p = posSizeHeading.xy + mat2(c, s, -s, c) * (corner * posSizeHeading.z);
+  // A crow heading left is mirrored, not turned upside down: its back stays up.
+  vec2 k = c < 0.0 ? vec2(corner.x, -corner.y) : corner;
+  vec2 p = posSizeHeading.xy + mat2(c, s, -s, c) * (k * posSizeHeading.z);
   gl_Position = vec4(p.x / viewport.x * 2.0 - 1.0, 1.0 - p.y / viewport.y * 2.0, 0.0, 1.0);
   uv = vec2((corner.x + 0.5 + floor(alphaFrame.y)) / ${FRAMES}.0, corner.y + 0.5);
   alpha = alphaFrame.x;
@@ -29,13 +31,20 @@ void main() {
   color = texture(atlas, uv) * alpha;
 }`;
 
-// Four wing positions of a black crow facing right, drawn once.
+// Four wing positions of a black crow facing right, seen from slightly above, drawn once:
+// wings up, level, down, then level again on the way back up.
 function drawAtlas(): OffscreenCanvas {
   const atlas = new OffscreenCanvas(CELL * FRAMES, CELL);
   const g = atlas.getContext("2d")!;
   g.fillStyle = "#050505";
-  const wingLift = [-0.9, -0.3, 0.3, 0.8];
-  wingLift.forEach((lift, f) => {
+  // Per frame: how far the near wing (drawn above the body) and the far wing reach, and their sweep back.
+  const wings = [
+    { near: 1, far: 0.55, sweep: 4 },
+    { near: 0.7, far: 0.7, sweep: 0 },
+    { near: 0.35, far: 1, sweep: -4 },
+    { near: 0.6, far: 0.6, sweep: 2 },
+  ];
+  wings.forEach(({ near, far, sweep }, f) => {
     g.save();
     g.translate(f * CELL + CELL / 2, CELL / 2);
     g.beginPath();
@@ -55,11 +64,11 @@ function drawAtlas(): OffscreenCanvas {
     g.lineTo(-26, 5);
     g.lineTo(-14, 2);
     g.fill();
-    for (const side of [-1, 1]) {
+    for (const [side, reach] of [[-1, near], [1, far]] as const) {
       g.beginPath();
       g.moveTo(-6, 0);
-      g.quadraticCurveTo(-2, side * 26 * lift, 6, side * 28 * lift);
-      g.quadraticCurveTo(6, side * 10 * lift, 6, 0);
+      g.quadraticCurveTo(-4 - sweep, side * 26 * reach, 2 - sweep * 2, side * 28 * reach);
+      g.quadraticCurveTo(6, side * 10 * reach, 6, 0);
       g.fill();
     }
     g.restore();
