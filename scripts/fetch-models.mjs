@@ -9,13 +9,20 @@ const MODELS = [
     url: "https://raw.githubusercontent.com/Kazuhito00/NARUTO-HandSignDetection/main/model/yolox/yolox_nano.onnx",
     sha256: "8a12da84bdf35fa68f11a53aca1e775f49c8545995a21e54b5a32be2d19d9901",
   },
+  {
+    // Space Grotesk (OFL), the popup's display face (design lock).
+    file: "SpaceGrotesk.ttf",
+    dir: "fonts",
+    url: "https://raw.githubusercontent.com/google/fonts/main/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf",
+    sha256: "acad6de1fc93436f5c0f1f4137751ef04f1aea3063e7036535970ffcfbd79f72",
+  },
 ];
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
-await mkdir("models", { recursive: true });
-for (const { file, url, sha256: expected } of MODELS) {
-  const path = `models/${file}`;
+for (const { file, dir = "models", url, sha256: expected } of MODELS) {
+  await mkdir(dir, { recursive: true });
+  const path = `${dir}/${file}`;
   const existing = await readFile(path).catch(() => null);
   if (existing && sha256(existing) === expected) continue;
   const res = await fetch(url);
