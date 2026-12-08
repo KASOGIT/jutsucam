@@ -2,6 +2,7 @@ import { FilesetResolver, ImageSegmenter } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
 import { maskToAlpha } from "../core/mask";
+import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
@@ -34,6 +35,11 @@ let segmenter: ImageSegmenter | null = null;
 let segmenterLoading: Promise<void> | null = null;
 let segMs: number[] = [];
 let maskPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
+// The segmenter reads a small copy of the frame: its mask comes back at input size, and a full-size
+// mask would cost a GPU readback and a loop over every pixel each frame.
+const SEG_WIDTH = 256;
+const segInput = new OffscreenCanvas(SEG_WIDTH, 144);
+const segInputCtx = segInput.getContext("2d")!;
 const maskCanvas = new OffscreenCanvas(1, 1);
 const maskCtx = maskCanvas.getContext("2d")!;
 const revealCanvas = new OffscreenCanvas(1, 1);
@@ -42,7 +48,8 @@ let pendingCaptures: number[] = [];
 let lastFrameMs = -Infinity;
 const CAMERA_LIVE_MS = 1000;
 const PREVIEW_WIDTH = 240;
-const hasPlate = () => plate !== null;
+// The camera may change resolution after the capture: a plate of another aspect counts as missing.
+const hasPlate = () => plate !== null && plateFits(plate, canvas.width, canvas.height);
 let machine = createVanishStateMachine({ hasPlate });
 let effects = createEffectController();
 
@@ -72,37 +79,35 @@ function setPlate(next: Plate | null) {
 }
 
 async function loadSegmenter() {
-  const vision = await FilesetResolver.forVisionTasks(new URL("./wasm", self.location.href).href);
-  const modelAssetPath = new URL("./models/selfie_segmenter.tflite", self.location.href).href;
-  for (const delegate of ["GPU", "CPU"] as const) {
-    try {
-      segmenter = await ImageSegmenter.createFromOptions(vision, {
-        baseOptions: { modelAssetPath, delegate },
-        runningMode: "VIDEO",
-        outputConfidenceMasks: true,
-        outputCategoryMask: false,
-      });
-      log(`segmenter ready (${delegate})`);
-      return;
-    } catch (err) {
-      log(`segmenter ${delegate} failed: ${err}`);
+  try {
+    const vision = await FilesetResolver.forVisionTasks(new URL("./wasm", self.location.href).href);
+    const modelAssetPath = new URL("./models/selfie_segmenter.tflite", self.location.href).href;
+    for (const delegate of ["GPU", "CPU"] as const) {
+      try {
+        segmenter = await ImageSegmenter.createFromOptions(vision, {
+          baseOptions: { modelAssetPath, delegate },
+          runningMode: "VIDEO",
+          outputConfidenceMasks: true,
+          outputCategoryMask: false,
+        });
+        log(`segmenter ready (${delegate})`);
+        return;
+      } catch (err) {
+        log(`segmenter ${delegate} failed: ${err}`);
+      }
     }
+  } catch (err) {
+    log(`segmenter unavailable: ${err}`);
   }
 }
 
-// out = frame + (plate - frame) * mask * vanish, the blend compositeCpu specifies: the plate is cut
-// to the person's shape, then laid over the frame at the vanish opacity.
-function reveal(frame: VideoFrame, t: number, effect: Effect) {
-  if (effect.vanish <= 0 || !plateCanvas) return;
-  const { width, height } = canvas;
-  if (effect.vanish >= 1) {
-    ctx.drawImage(plateCanvas, 0, 0, width, height);
-    return;
-  }
-  if (!effect.segmenter || !segmenter) return;
-  const start = performance.now();
+// Fills maskCanvas with the person mask of this frame; false if the segmenter gave none.
+function segment(frame: VideoFrame, t: number): boolean {
+  const height = Math.round((SEG_WIDTH * frame.displayHeight) / frame.displayWidth);
+  if (segInput.height !== height) segInput.height = height;
+  segInputCtx.drawImage(frame, 0, 0, SEG_WIDTH, height);
   let masked = false;
-  segmenter.segmentForVideo(frame, t, (result) => {
+  segmenter!.segmentForVideo(segInput, t, (result) => {
     const mask = result.confidenceMasks?.[0];
     if (!mask) return;
     if (maskCanvas.width !== mask.width || maskCanvas.height !== mask.height) {
@@ -113,6 +118,29 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
     maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
     masked = true;
   });
+  return masked;
+}
+
+// out = frame + (plate - frame) * mask * vanish, the blend compositeCpu specifies: the plate is cut
+// to the person's shape, then laid over the frame at the vanish opacity.
+function reveal(frame: VideoFrame, t: number, effect: Effect) {
+  const plan = revealPlan(effect, hasPlate(), segmenter !== null);
+  if (plan === "frame") return;
+  const { width, height } = canvas;
+  if (plan === "plate") {
+    ctx.drawImage(plateCanvas!, 0, 0, width, height);
+    return;
+  }
+  const start = performance.now();
+  let masked = false;
+  try {
+    masked = segment(frame, t);
+  } catch (err) {
+    // Inference can fail after a successful load (GPU context lost): drop the segmenter, keep the feed.
+    log(`segmenter failed, reveal off: ${err}`);
+    segmenter?.close();
+    segmenter = null;
+  }
   segMs.push(performance.now() - start);
   if (!masked) return;
   if (revealCanvas.width !== width || revealCanvas.height !== height) {
@@ -122,7 +150,7 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
   revealCtx.globalCompositeOperation = "copy";
   revealCtx.drawImage(maskCanvas, 0, 0, width, height);
   revealCtx.globalCompositeOperation = "source-in";
-  revealCtx.drawImage(plateCanvas, 0, 0, width, height);
+  revealCtx.drawImage(plateCanvas!, 0, 0, width, height);
   ctx.globalAlpha = effect.vanish;
   ctx.drawImage(revealCanvas, 0, 0);
   ctx.globalAlpha = 1;
@@ -228,7 +256,7 @@ function draw(frame: VideoFrame, t: number) {
   ctx.fillText(`VANISHCAM M1 (${mode})`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${state}${sealed ? "  SEAL" : ""}${plate ? "" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${state}${sealed ? "  SEAL" : ""}${hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);

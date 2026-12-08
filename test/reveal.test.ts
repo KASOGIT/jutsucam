@@ -35,7 +35,7 @@ describe("plateFits", () => {
     expect(plateFits({ width: 640, height: 480 }, 1280, 720)).toBe(false);
   });
   it("tolerates a 1% aspect difference and rejects 2%", () => {
-    expect(plateFits({ width: 1280, height: 711 }, 1280, 720)).toBe(true);
+    expect(plateFits({ width: 1280, height: 713 }, 1280, 720)).toBe(true);
     expect(plateFits({ width: 1280, height: 705 }, 1280, 720)).toBe(false);
   });
 });
