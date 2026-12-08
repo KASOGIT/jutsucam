@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createSealDetector, evaluateSeal, measureSeal, type Hand, type HandFrame } from "../src/core/sealDetector";
 
@@ -53,9 +54,10 @@ describe("evaluateSeal", () => {
     expect(evaluateSeal({ ...prayer, hands: [prayer.hands[0]] }, true)).toBe(false);
   });
 
-  it("requires the wrist distance ratio strictly below 0.9", () => {
-    expect(evaluateSeal(pair(89, 10), false)).toBe(true);
-    expect(evaluateSeal(pair(90, 10), false)).toBe(false);
+  // 1.3, not the plan's 0.9: a real held seal measures 0.89 to 0.93 (fixture prayer-held).
+  it("requires the wrist distance ratio strictly below 1.3", () => {
+    expect(evaluateSeal(pair(129, 10), false)).toBe(true);
+    expect(evaluateSeal(pair(130, 10), false)).toBe(false);
   });
 
   it("enters only when the tip ratio is strictly below 0.35", () => {
@@ -150,5 +152,25 @@ describe("measureSeal", () => {
 
   it("reports the lowest hand score", () => {
     expect(measureSeal(pair(40, 10, { scores: [0.8, 0.35] }))!.minScore).toBeCloseTo(0.35);
+  });
+});
+
+// Recorded in Meet: hands apart, then palms pressed together and held from about 0.8 s to the end.
+describe("recorded fixture prayer-held", () => {
+  const { frames } = JSON.parse(readFileSync(new URL("./fixtures/prayer-held.json", import.meta.url), "utf8")) as {
+    frames: { t: number; w: number; h: number; hands: Hand[] }[];
+  };
+  const replay = () => {
+    const detector = createSealDetector();
+    return frames.map((f) => ({ t: f.t, seal: detector.update({ width: f.w, height: f.h, hands: f.hands }, f.t) }));
+  };
+
+  it("has no seal while the hands are apart", () => {
+    expect(replay().filter((r) => r.t < 700).every((r) => !r.seal)).toBe(true);
+  });
+
+  it("holds the seal on every frame once the palms are together", () => {
+    const held = replay().filter((r) => r.t >= 1000);
+    expect(held.filter((r) => !r.seal).map((r) => Math.round(r.t))).toEqual([]);
   });
 });
