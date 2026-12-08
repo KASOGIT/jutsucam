@@ -6,7 +6,8 @@ import { createVanishStateMachine } from "../core/vanishStateMachine";
 import { CONNECT, packFrame, unpackFrame, type EngineMessage, type TransportMode } from "./protocol";
 
 const canvas = new OffscreenCanvas(1, 1);
-const ctx = canvas.getContext("2d")!;
+// Buffer transport reads the pixels back every frame.
+const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
 let port: MessagePort | null = null;
 let mode: TransportMode = "buffer";
 let landmarker: HandLandmarker | null = null;
