@@ -6,10 +6,11 @@ const MIN_GAIN = 0.7;
 const MAX_GAIN = 1.4;
 const EASE = 0.2;
 
-// Blends this frame's person mask into the last one, so the edge stops flickering; a new size starts over.
+// Eases this frame's person mask with the last one, so the edge stops flickering; a new size starts over.
 export function smoothMask(prev: Float32Array | undefined, next: Float32Array, keep: number): Float32Array {
   if (!prev || prev.length !== next.length) return Float32Array.from(next);
-  for (let i = 0; i < next.length; i++) prev[i] = keep * prev[i] + (1 - keep) * next[i];
+  // Only a shrinking edge is eased: a growing one would leave a half-visible strip ahead of a moving person.
+  for (let i = 0; i < next.length; i++) prev[i] = Math.max(next[i], keep * prev[i] + (1 - keep) * next[i]);
   return prev;
 }
 

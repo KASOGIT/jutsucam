@@ -81,8 +81,11 @@ let maskPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
 // mask would cost a GPU readback and a loop over every pixel each frame.
 const SEG_WIDTH = 256;
 const segInput = new OffscreenCanvas(SEG_WIDTH, 144);
-// Read back at mask size to match the plate to the live camera.
-const segInputCtx = segInput.getContext("2d", { willReadFrequently: true })!;
+const segInputCtx = segInput.getContext("2d")!;
+// A CPU copy of the segmenter input, read back at most every 250 ms to match the plate to the live camera.
+const gainInput = new OffscreenCanvas(1, 1);
+const gainInputCtx = gainInput.getContext("2d", { willReadFrequently: true })!;
+let gainReadMs = -Infinity;
 const MASK_KEEP = 0.5;
 let smoothBuf: Float32Array | undefined;
 // The plate eased toward the live camera's color: rebuilt on a real change, at most every 250 ms.
@@ -153,7 +156,7 @@ function setPlate(next: Plate | null) {
   plateBase = null;
   resetPlateMatch();
   if (!next) return;
-  plateBase = new Uint8ClampedArray(next.data);
+  plateBase = next.data;
   plateCanvas = new OffscreenCanvas(next.width, next.height);
   plateCanvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(next.data), next.width, next.height), 0, 0);
 }
@@ -514,8 +517,15 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
     // Half the last mask in each new one steadies the edge.
     const confidence = smoothMask(smoothBuf, mask.getAsFloat32Array(), MASK_KEEP);
     smoothBuf = confidence;
-    if (segInput.width === mask.width && segInput.height === mask.height) {
-      const live = segInputCtx.getImageData(0, 0, mask.width, mask.height).data;
+    const now = performance.now();
+    if (segInput.width === mask.width && segInput.height === mask.height && now - gainReadMs >= GAIN_REBUILD_MS) {
+      gainReadMs = now;
+      if (gainInput.width !== mask.width || gainInput.height !== mask.height) {
+        gainInput.width = mask.width;
+        gainInput.height = mask.height;
+      }
+      gainInputCtx.drawImage(segInput, 0, 0);
+      const live = gainInputCtx.getImageData(0, 0, mask.width, mask.height).data;
       gainTracker.update(backgroundGain(live, plateAt(mask.width, mask.height), confidence));
     }
     depthBuf = distanceInside(confidence, mask.width, mask.height, depthBuf);
@@ -681,6 +691,11 @@ function draw(frame: VideoFrame, t: number) {
     dissolveLock.reset();
     smoothBuf = undefined;
     dissolveNoise = null;
+    if (state === "VANISHED") {
+      // The empty room takes its final color at once, small residual included, and keeps it.
+      matchedAtMs = -Infinity;
+      matchedGain = [0, 0, 0];
+    }
     if (state === "IDLE" || state === "CHARGING") eyeFocus = [];
     if (state === "VANISH" || state === "REAPPEAR") send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
   }
