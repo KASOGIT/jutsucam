@@ -1,6 +1,6 @@
 import { CHARGE_MS, REAPPEAR_MS, VANISH_MS, type VanishState } from "./vanishStateMachine";
 
-export type Effect = { face: boolean; segmenter: boolean; glow: number; vanish: number; sinceVanishMs: number | null };
+export type Effect = { face: boolean; segmenter: boolean; glow: number; vanish: number; sinceVanishMs: number | null; morph: number; flare: number };
 
 const ramp = (elapsedMs: number, durationMs: number) => Math.min(1, elapsedMs / durationMs);
 
@@ -34,6 +34,8 @@ export function createEffectController() {
           : state === "REAPPEAR" ? 1 - ramp(elapsed, REAPPEAR_MS)
           : 0,
         sinceVanishMs: vanishStartMs === null ? null : tMs - vanishStartMs,
+        morph: -1,
+        flare: -1,
       };
     },
   };

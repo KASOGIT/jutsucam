@@ -185,3 +185,13 @@ Slice 4: feathers (`src/core/feathers.ts`, same renderer and atlas), `sinceVanis
 None. Remaining unknowns (Meet behaviour, frame crossing, fps) are retired by M0 and M1.
 
 Licences, checked 2026-12-08: the hand-sign model (Kazuhito00/NARUTO-HandSignDetection) is MIT; its bundled font is not used. MediaPipe models (selfie segmenter, face landmarker) are cited as Apache-2.0 by their model cards per secondary sources; no official LICENSE file inside the .task bundle was found. Fine for this personal, unpublished extension; re-check the official model cards before any publication (publishing is on the escalation list anyway).
+
+### M5c: Mangekyō Sharingan
+
+Developer picks (2026-12-08): three-blade pinwheel, transformation at the end of the charge, red glow plus streaks at the moment of the vanish.
+
+- `Effect.morph` (0 Sharingan, 1 Mangekyō): 0 for the first 600 ms of CHARGING, linear to 1 at 1000 ms; 1 in VANISH, VANISHED and REAPPEAR; 0 in IDLE.
+- `Effect.flare`: 1 at the start of VANISH, linear to 0 at 300 ms; 0 everywhere else.
+- `spinRate(glow, morph) = glow * (1 + 8 * morph * (1 - morph))`: the tomoe whirl up to 3x as they merge, normal speed before and after.
+- `pinwheelBlades(x, y, r, angle)`: 3 closed outlines a third of a turn apart, rooted inside the pupil (radius ≤ 0.25 r), tip at 0.85 to 0.95 r, swept forward between 0.5 and π rad from the blade angle.
+- Drawing (worker): the tomoe slide in toward the pupil and fade with `1 - morph` while the blades grow and fade in with `morph`; the flare is a red bloom about 4 r wide plus thin streaks across each eye, drawn additively and scaled by `flare`.

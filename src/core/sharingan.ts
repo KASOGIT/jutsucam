@@ -44,3 +44,13 @@ export function tomoePoints(x: number, y: number, radius: number, angle: number)
     return { x: x + TOMOE_RING * radius * Math.cos(a), y: y + TOMOE_RING * radius * Math.sin(a) };
   });
 }
+
+// The tomoe whirl faster as they merge into the Mangekyō: triple speed halfway through, normal before and after.
+export function spinRate(_glow: number, _morph: number): number {
+  return 0;
+}
+
+// Three curved blades around the pupil, each a closed outline from the pupil out to a point near the iris rim.
+export function pinwheelBlades(_x: number, _y: number, _radius: number, _angle: number): Point[][] {
+  return [];
+}
