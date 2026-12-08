@@ -204,4 +204,5 @@ Developer picks (2026-12-08): red tint plus vignette, on from the charge through
 - `Effect.shock`: progress 0 to 1 over the first 500 ms of VANISH, null elsewhere.
 - `shockCenter(eyes, w, h)`: midpoint of the tracked eyes in px, else the frame center.
 - `shockRing(p, center, w, h)`: radius p times the distance to the farthest frame corner, alpha 1 - p, band width shrinking with p and scaled to the height.
-- Drawing (worker), after the plate composite and before the crows: colors pulled toward red with a `color` blend, a dark red vignette, then the shockwave as the frame zoomed about 4% inside the ring band (a lens ripple) with a faint light edge.
+- Drawing (worker), after the plate composite and before the crows: first the shockwave, the frame zoomed about 4% inside the ring band (a lens ripple) with a faint light edge, its origin fixed where the seal fired; then colors pulled toward red with a `color` blend and a dark red vignette over everything (so the zoomed copy carries no doubled vignette). Its cost is logged every 5 s as `atmosphere avg`.
+- An aborted charge (CHARGING back to IDLE) drops the atmosphere in one frame, like the glow.

@@ -47,6 +47,9 @@ let faceMs: number[] = [];
 let fps = createFpsCounter();
 let crowRenderer: ReturnType<typeof createCrowRenderer> | undefined;
 let crowMs: number[] = [];
+let atmosphereMs: number[] = [];
+// Where the seal fired: the shockwave keeps this origin while the head moves.
+let shockOrigin: { x: number; y: number } | null = null;
 // Spawned from the first person mask of VANISH or REAPPEAR, dropped when the phase ends.
 let crows: Crow[] | null = null;
 let crowSpawnOpen = false;
@@ -108,6 +111,8 @@ function resetSession() {
   segMs = [];
   faceMs = [];
   crowMs = [];
+  atmosphereMs = [];
+  shockOrigin = null;
   crows = null;
   feathers = null;
   tomoeSpin = createTomoeSpin();
@@ -216,46 +221,50 @@ function ensureCrowRenderer() {
 function drawAtmosphere(effect: Effect) {
   const a = effect.atmosphere;
   const { width: w, height: h } = canvas;
+  if (effect.shock === null) shockOrigin = null;
+  if (a <= 0 && effect.shock === null) return;
+  const start = performance.now();
   if (effect.shock !== null) {
-    const ring = shockRing(effect.shock, shockCenter(eyeFocus, w, h), w, h);
-    if (ring.alpha > 0 && ring.width > 0) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(ring.x, ring.y, ring.radius + ring.width / 2, 0, Math.PI * 2);
-      ctx.arc(ring.x, ring.y, Math.max(0, ring.radius - ring.width / 2), 0, Math.PI * 2, true);
-      ctx.clip();
-      // A lens ripple: the frame inside the band, zoomed about the center.
-      const zoom = 1 + SHOCK_ZOOM * ring.alpha;
-      ctx.translate(ring.x, ring.y);
-      ctx.scale(zoom, zoom);
-      ctx.translate(-ring.x, -ring.y);
-      ctx.drawImage(canvas, 0, 0);
-      ctx.restore();
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      ctx.strokeStyle = `rgba(255, 120, 100, ${0.35 * ring.alpha})`;
-      ctx.lineWidth = Math.max(1, ring.width * 0.15);
-      ctx.beginPath();
-      ctx.arc(ring.x, ring.y, ring.radius + ring.width / 2, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
+    shockOrigin ??= shockCenter(eyeFocus, w, h);
+    const ring = shockRing(effect.shock, shockOrigin, w, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(ring.x, ring.y, ring.radius + ring.width / 2, 0, Math.PI * 2);
+    ctx.arc(ring.x, ring.y, Math.max(0, ring.radius - ring.width / 2), 0, Math.PI * 2, true);
+    ctx.clip();
+    // A lens ripple: the frame inside the band, zoomed about the center.
+    const zoom = 1 + SHOCK_ZOOM * ring.alpha;
+    ctx.translate(ring.x, ring.y);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-ring.x, -ring.y);
+    ctx.drawImage(canvas, 0, 0);
+    ctx.restore();
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.strokeStyle = `rgba(255, 120, 100, ${0.35 * ring.alpha})`;
+    ctx.lineWidth = Math.max(1, ring.width * 0.15);
+    ctx.beginPath();
+    ctx.arc(ring.x, ring.y, ring.radius + ring.width / 2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
-  if (a <= 0) return;
-  ctx.save();
-  ctx.globalCompositeOperation = "color";
-  ctx.globalAlpha = 0.7 * a;
-  ctx.fillStyle = "#b00000";
-  ctx.fillRect(0, 0, w, h);
-  ctx.globalCompositeOperation = "source-over";
-  ctx.globalAlpha = 1;
-  const r = Math.hypot(w, h) / 2;
-  const vignette = ctx.createRadialGradient(w / 2, h / 2, r * 0.35, w / 2, h / 2, r);
-  vignette.addColorStop(0, "rgba(20, 0, 0, 0)");
-  vignette.addColorStop(1, `rgba(20, 0, 0, ${0.85 * a})`);
-  ctx.fillStyle = vignette;
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
+  if (a > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = "color";
+    ctx.globalAlpha = 0.7 * a;
+    ctx.fillStyle = "#b00000";
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    const r = Math.hypot(w, h) / 2;
+    const vignette = ctx.createRadialGradient(w / 2, h / 2, r * 0.35, w / 2, h / 2, r);
+    vignette.addColorStop(0, "rgba(20, 0, 0, 0)");
+    vignette.addColorStop(1, `rgba(20, 0, 0, ${0.85 * a})`);
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+  atmosphereMs.push(performance.now() - start);
 }
 
 // Feathers first, so the crows fly over them.
@@ -630,11 +639,12 @@ function draw(frame: VideoFrame, t: number) {
 
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, ${shownFps} fps`);
     signMs = [];
     segMs = [];
     faceMs = [];
     crowMs = [];
+    atmosphereMs = [];
     lastReportMs = t;
   }
 }

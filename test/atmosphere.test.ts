@@ -34,6 +34,6 @@ describe("shockRing", () => {
     expect(b.alpha).toBeLessThan(a.alpha);
     expect(b.width).toBeLessThan(a.width);
     expect(a.width).toBeGreaterThan(0);
-    expect(shockRing(0.25, c, 640, 360).width).toBeCloseTo(a.width / 2);
+    expect(shockRing(0.25, c, 1280, 360).width).toBeCloseTo(a.width / 2);
   });
 });
