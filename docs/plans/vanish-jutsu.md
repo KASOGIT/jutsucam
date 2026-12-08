@@ -67,10 +67,11 @@ Unverified condition: frames must cross from the page to the extension iframe, w
   - `engine/`: `engine.html`, `worker.ts`, `mediapipeAdapter`, WebGL2 `renderer`, `idbPlateBackend`.
   - `popup/`: plate capture, warnings, fixture recorder toggle.
 - Inference gated by state, to fit the frame budget:
-  - hands every frame
+  - hand-sign model in its own worker, one request in flight (about 1 frame in 3); the MediaPipe hand tracker was dropped on 2026-12-08 once the seal came from the sign model
   - face landmarks only in CHARGING
-  - segmenter around VANISH and REAPPEAR
-- Rendering: WebGL2 on its own canvas, about 2000 instanced crow sprites sampled from the mask. MediaPipe keeps its own OffscreenCanvas context.
+  - segmenter only in VANISH and REAPPEAR (VANISHED shows the plate as is)
+  - `effectController` turns the state and the time spent in it into the gating above, the glow (0 to 1 over CHARGING) and the vanish (0 to 1 over VANISH, 1 in VANISHED, 1 to 0 over REAPPEAR), all linear
+- Rendering: Canvas2D in M1 for the glow and the plate reveal (decided 2026-12-08); WebGL2 arrives with the crows in M2. M2 target: WebGL2 on its own canvas, about 2000 instanced crow sprites sampled from the mask. MediaPipe keeps its own OffscreenCanvas context.
 - Toolchain: TypeScript, esbuild and Vitest.
   - `scripts/build.mjs` bundles one IIFE per entry, then copies the manifest, HTML, `vision_wasm_internal.{js,wasm}` and `models/*` into `dist/`.
   - Models come from a one-off download script with checksums.
@@ -79,7 +80,7 @@ Unverified condition: frames must cross from the page to the extension iframe, w
 
 ## Spec (literals)
 - Input: Meet's `getUserMedia` video request. Output: a MediaStream with processed 1280x720 video at about 30 fps, plus the original audio.
-- Plate: a popup button captures it with nobody in frame. Stored in the extension's IndexedDB.
+- Plate: a toolbar popup button captures it with nobody in frame, after a 3 s countdown; the popup previews the stored plate and warns when none exists. Stored in the extension's IndexedDB.
 - Seal: the Tiger sign (寅: index and middle fingers of both hands up and pressed together, the other fingers interlocked). MediaPipe merges that pose into one hand, so the landmark rule (palms together) was dropped on 2026-12-08 for the Naruto hand-sign model (Kazuhito00/NARUTO-HandSignDetection, YOLOX-Nano ONNX, MIT code) run with onnxruntime-web, approved as a new dependency. Confirmed in Meet the same day.
   - Input: the frame letterboxed top-left into 416x416 on grey 114, BGR planes, 0-255 floats. Output: 3549 rows of [box, objectness, 16 class scores]; the sign is the class with the best objectness x class score. Model class 2 is Tora(Tiger) (labels.csv read at class + 1).
   - Seal enters at a Tiger score of 0.5, holds at 0.3, and survives misses (or frames where the model did not run) for 250 ms after the last qualifying sample.

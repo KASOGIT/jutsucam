@@ -1,4 +1,3 @@
-import type { Recording } from "../core/recorder";
 import { CONNECT, ENGINE_IFRAME_ID, packFrame, unpackFrame, type EngineMessage, type TransportMode } from "../engine/protocol";
 
 const PROBE_TIMEOUT_MS = 1000;
@@ -6,13 +5,12 @@ const PROBE_TIMEOUT_MS = 1000;
 type Handlers = {
   onFrame(frame: VideoFrame, sentMs: number): void;
   onFail(err: unknown): void;
-  onRecording(recording: Recording): void;
 };
 
 // Page side of the engine link. The first frame sent opens the channel and probes whether a
 // VideoFrame can be transferred to the extension worker; otherwise frames travel as pixel buffers.
 // The worker answers every probe, so a probe timeout means the engine is not there: fail.
-export function connectEngine({ onFrame, onFail, onRecording }: Handlers) {
+export function connectEngine({ onFrame, onFail }: Handlers) {
   let state: "idle" | "connecting" | "ready" | "closed" = "idle";
   let port: MessagePort | null = null;
   let mode: TransportMode = "buffer";
@@ -38,7 +36,6 @@ export function connectEngine({ onFrame, onFail, onRecording }: Handlers) {
     if (msg.type === "probe") setMode(msg.ok ? "frame" : "buffer");
     else if (msg.type === "log") console.info(`[vanishcam engine] ${msg.message}`);
     else if (msg.type === "error") fail(new Error(msg.message));
-    else if (msg.type === "recording") onRecording(msg.recording);
     else if (msg.type === "frame") {
       try {
         const frame = unpackFrame(msg);
@@ -102,11 +99,6 @@ export function connectEngine({ onFrame, onFail, onRecording }: Handlers) {
           }
         })
         .catch(fail);
-    },
-    record(ms: number): boolean {
-      if (state !== "ready") return false;
-      port!.postMessage({ type: "record", ms } satisfies EngineMessage);
-      return true;
     },
     close,
   };

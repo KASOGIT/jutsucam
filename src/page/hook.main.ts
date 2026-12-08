@@ -1,5 +1,4 @@
 import { createFrameRelay } from "../core/frameRelay";
-import type { Recording } from "../core/recorder";
 import { connectEngine } from "./engineClient";
 import { installHook, type Pipeline } from "./hook";
 
@@ -12,27 +11,6 @@ declare const MediaStreamTrackGenerator: {
 
 const ENGINE_TIMEOUT_MS = 500;
 const STATS_EVERY_MS = 5000;
-
-let currentEngine: ReturnType<typeof connectEngine> | null = null;
-
-function download(recording: Recording) {
-  const blob = new Blob([JSON.stringify(recording)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `vanishcam-hands-${Date.now()}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-  console.info(`[vanishcam] recorded ${recording.frames.length} frames`);
-}
-
-// Dev tool, from the Meet console: vanishcam.record(5) saves 5 s of hand landmarks as a fixture.
-(window as unknown as { vanishcam: unknown }).vanishcam = {
-  record(seconds = 5) {
-    if (!(seconds > 0 && seconds <= 30)) return console.info("[vanishcam] record(seconds): 0 < seconds <= 30");
-    const ok = currentEngine?.record(seconds * 1000) ?? false;
-    console.info(ok ? `[vanishcam] recording ${seconds} s` : "[vanishcam] engine not ready, turn the camera on");
-  },
-};
 
 function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
   const processor = new MediaStreamTrackProcessor({ track: raw });
@@ -62,14 +40,11 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
         roundTripMs = 0;
       }
     },
-    onRecording: download,
     onFail(err) {
       console.error("[vanishcam] engine failed, falling back to the raw camera", err);
       relay.fail();
     },
   });
-
-  currentEngine = engine;
 
   const transformer = new TransformStream<VideoFrame, VideoFrame>({
     transform(frame, controller) {
@@ -100,7 +75,6 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
     close() {
       abort.abort();
       engine.close();
-      if (currentEngine === engine) currentEngine = null;
       latest?.close();
       shown?.close();
     },

@@ -1,6 +1,3 @@
-import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
-import { toHandFrame } from "../core/handFrame";
-import { createRecorder } from "../core/recorder";
 import { createEffectController } from "../core/effectController";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
@@ -12,9 +9,6 @@ const canvas = new OffscreenCanvas(1, 1);
 const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
 let port: MessagePort | null = null;
 let mode: TransportMode = "buffer";
-let landmarker: HandLandmarker | null = null;
-let landmarkerLoading: Promise<void> | null = null;
-let detectMs: number[] = [];
 let lastReportMs = 0;
 let seal = createSignSealDetector();
 let signer: Worker | null = null;
@@ -30,9 +24,6 @@ const signCtx = signCanvas.getContext("2d", { willReadFrequently: true })!;
 // No plate capture until slice 3: run the whole sequence so it can be watched on the feed.
 let machine = createVanishStateMachine({ hasPlate: () => true });
 let effects = createEffectController();
-let recorder = createRecorder();
-let recordingUntil = -Infinity;
-let pendingRecordMs = 0;
 
 // A new connection is a new camera session: no state carries over from the previous one.
 function resetSession() {
@@ -42,32 +33,11 @@ function resetSession() {
   shownSign = null;
   machine = createVanishStateMachine({ hasPlate: () => true });
   effects = createEffectController();
-  recorder = createRecorder();
-  recordingUntil = -Infinity;
-  pendingRecordMs = 0;
 }
 
 const send = (msg: EngineMessage, transfer: Transferable[] = []) => port?.postMessage(msg, transfer);
 const log = (message: string) => send({ type: "log", message });
 const fail = (err: unknown) => send({ type: "error", message: String(err) });
-
-async function loadLandmarker() {
-  const vision = await FilesetResolver.forVisionTasks(new URL("./wasm", self.location.href).href);
-  const modelAssetPath = new URL("./models/hand_landmarker.task", self.location.href).href;
-  for (const delegate of ["GPU", "CPU"] as const) {
-    try {
-      landmarker = await HandLandmarker.createFromOptions(vision, {
-        baseOptions: { modelAssetPath, delegate },
-        runningMode: "VIDEO",
-        numHands: 2,
-      });
-      log(`hand landmarker ready (${delegate})`);
-      return;
-    } catch (err) {
-      log(`hand landmarker ${delegate} failed: ${err}`);
-    }
-  }
-}
 
 function startSigner() {
   signer = new Worker(new URL("./signer.js", self.location.href).href);
@@ -138,27 +108,9 @@ function draw(frame: VideoFrame, t: number) {
 
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`detect avg ${avg(detectMs)} ms over ${detectMs.length} frames, sign avg ${avg(signMs)} ms over ${signMs.length} runs`);
-    detectMs = [];
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs`);
     signMs = [];
     lastReportMs = t;
-  }
-  if (!landmarker) return;
-  const start = performance.now();
-  const result = landmarker.detectForVideo(frame, t);
-  detectMs.push(performance.now() - start);
-  const hands = toHandFrame(result, width, height);
-  const recording = recorder.push(t, hands);
-  if (recording) send({ type: "recording", recording });
-
-  ctx.fillStyle = sealed ? "red" : "lime";
-  for (const hand of result.landmarks) {
-    for (const p of hand) ctx.fillRect(p.x * width - 5, p.y * height - 5, 10, 10);
-  }
-  ctx.font = "bold 64px sans-serif";
-  if (t < recordingUntil) {
-    ctx.fillStyle = "red";
-    ctx.fillText("● REC", width - 260, 90);
   }
 }
 
@@ -174,11 +126,6 @@ async function reply(t: number, timestamp: number) {
 }
 
 async function onFrame(msg: Extract<EngineMessage, { type: "frame" }>) {
-  if (pendingRecordMs) {
-    recorder.start(msg.t, pendingRecordMs);
-    recordingUntil = msg.t + pendingRecordMs;
-    pendingRecordMs = 0;
-  }
   const frame = unpackFrame(msg);
   try {
     draw(frame, msg.t);
@@ -198,9 +145,6 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
     mode = msg.mode;
   } else if (msg.type === "frame") {
     onFrame(msg).catch(fail);
-  } else if (msg.type === "record") {
-    if (landmarker) pendingRecordMs = msg.ms;
-    else log("hand landmarker not ready, nothing recorded");
   }
 }
 
@@ -214,6 +158,5 @@ self.onmessage = (event: MessageEvent) => {
   // A VideoFrame from another agent cluster cannot be deserialized here: tell the page to copy pixels.
   port.onmessageerror = () => send({ type: "probe", ok: false });
   log("worker connected");
-  landmarkerLoading ??= loadLandmarker();
   if (!signer) startSigner();
 };

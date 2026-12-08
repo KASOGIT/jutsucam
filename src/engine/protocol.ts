@@ -2,7 +2,6 @@ export const ENGINE_IFRAME_ID = "vanishcam-engine";
 export const CONNECT = "vanishcam-connect";
 export const MEET_ORIGIN = "https://meet.google.com";
 
-import type { Recording } from "../core/recorder";
 
 // "frame": VideoFrame transferred as is. "buffer": pixels copied into an ArrayBuffer, for when the
 // page and the extension frame are in different agent clusters and VideoFrame cannot cross.
@@ -17,9 +16,7 @@ export type EngineMessage =
   | { type: "probe"; frame?: VideoFrame; ok?: boolean }
   | { type: "mode"; mode: TransportMode }
   | { type: "log"; message: string }
-  | { type: "error"; message: string }
-  | { type: "record"; ms: number }
-  | { type: "recording"; recording: Recording };
+  | { type: "error"; message: string };
 
 export async function packFrame(
   frame: VideoFrame,
