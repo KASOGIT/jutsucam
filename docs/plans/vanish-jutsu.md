@@ -136,7 +136,13 @@ Unverified condition: frames must cross from the page to the extension iframe, w
   - Step 3: `wasm in page: allowed` (Meet CSP has `unsafe-eval`). HandLandmarker runs on the GPU delegate in the worker at 12 to 26 ms per frame (about 17 ms typical).
   - Consequence for M1: hands alone take about half of the 33 ms budget, so the face and segmentation models must be gated by state as planned. If the copies plus models overrun, the fallback is to run only inference in the worker on a downscaled frame and composite in the page (wasm is allowed there).
 - M1 (2-3 days): three models, core wiring, glow, plate reveal, fps counter, fixture recorder. Retires model loading and the frame budget.
-- M2 (2-3 days): 2000 instanced crows, reappear.
+- M1 result (2026-12-08, real Meet call): passed. Tiger seal, plate popup, segmented vanish and reappear, red iris glow, 30 fps. The fixture recorder was dropped with the landmark seal.
+- M2 (2-3 days): 2000 instanced crows, reappear. Spec:
+  - One flight per crow, in flight time `s` from 0 to 1. The worker passes `effect.vanish` as `s`: VANISH plays the flight forward (crows burst out of the body as it fades), REAPPEAR plays it backward (crows fly in and land as the body returns). Crows draw only in VANISH and REAPPEAR.
+  - Spawn: at the first frame of VANISH or REAPPEAR with a mask, sample 2000 points where the mask confidence is >= 0.5 (normalized coordinates); no person pixel means no crows. Seeded random, so a run is reproducible in tests.
+  - Each crow: start point, unit direction away from the mask centroid plus an upward bias, speed 0.6 to 1.4 screen widths per flight, delay 0 to 0.4 of `s`, flight span 0.6 of `s`, size 18 to 42 px at 720p, flap phase.
+  - `crowFrame(crow, s)`: hidden before its delay and after its span; position = start + direction * speed * local, rising by 0.25 * local^2; alpha ramps in over the first 15% of the local flight and out over the last 30%; size grows from 0.6x to 1.2x; flap frame cycles 4 frames, 6 flaps per flight; heading follows the direction.
+  - Renderer: WebGL2 on its own OffscreenCanvas in the worker, one instanced quad per crow, a 4-frame black crow atlas drawn procedurally with Canvas2D, composited onto the 2D canvas after the plate reveal and before the overlay text. If WebGL2 is not available, crows are skipped and the vanish still runs.
 - M3 (1-2 days): polish (motion blur, sound?).
 
 Total: about 7-11 dev-days.
