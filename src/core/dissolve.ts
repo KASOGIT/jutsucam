@@ -68,8 +68,8 @@ const nearestEye = (i: number, width: number, points: Point[]) => {
   const x = i % width;
   const y = Math.floor(i / width);
   let nearest = Infinity;
-  for (const p of points) nearest = Math.min(nearest, Math.hypot(x - p.x, y - p.y));
-  return nearest;
+  for (const p of points) nearest = Math.min(nearest, (x - p.x) ** 2 + (y - p.y) ** 2);
+  return Math.sqrt(nearest);
 };
 
 // How far the body reaches from the eyes: the farthest person pixel leaves first.
@@ -134,11 +134,19 @@ export function timeAt(times: Float32Array, width: number, height: number, point
 
 export type DissolveLock = { scale: number; reach: number | null };
 
+// The scale, and the order (by the eyes, or outline inward), lock on the first frame of a phase that
+// found the person: a switch mid-phase would re-cover pixels already gone and strand the crows.
 export function createDissolveLock() {
+  let locked: DissolveLock | null = null;
   return {
-    update(_depthMax: number, _hasEyes: boolean, _reachOf: () => number): DissolveLock {
-      return { scale: 0, reach: null };
+    update(depthMax: number, hasEyes: boolean, reachOf: () => number): DissolveLock {
+      if (locked) return locked;
+      const frame = { scale: depthMax, reach: hasEyes ? reachOf() : null };
+      if (depthMax > 1) locked = frame;
+      return frame;
     },
-    reset() {},
+    reset() {
+      locked = null;
+    },
   };
 }

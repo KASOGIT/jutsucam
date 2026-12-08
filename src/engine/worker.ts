@@ -6,7 +6,7 @@ import type { Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, sharinganEyes, tomoePoints, TOMOE_RING, type SharinganEye } from "../core/sharingan";
-import { dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../core/dissolve";
+import { createDissolveLock, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../core/dissolve";
 import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
@@ -48,14 +48,14 @@ let crowMs: number[] = [];
 // Spawned from the first person mask of VANISH or REAPPEAR, dropped when the phase ends.
 let crows: Crow[] | null = null;
 let crowSpawnOpen = false;
-// Frozen per phase, so the front speed and its raggedness stay stable while the mask moves.
-let dissolveScale: number | null = null;
+// Locked per phase, so the front speed, order and raggedness stay stable while the mask moves.
+const dissolveLock = createDissolveLock();
 let dissolveNoise: Float32Array | null = null;
 let depthBuf: Float32Array | undefined;
 let timesBuf: Float32Array | undefined;
-// Eye centres of this phase as fractions of the frame, from the face model: the eyes leave last.
+// Last eye centres seen as fractions of the frame, from the face model: the eyes leave last. Kept from
+// VANISH through REAPPEAR in case the face is lost, cleared when a new seal starts.
 let eyeFocus: { x: number; y: number }[] = [];
-let dissolveReach: number | null = null;
 // Each crow draws up to 3 sprites: two trail copies and itself.
 const crowData = new Float32Array(CROW_COUNT * 3 * CROW_FLOATS);
 // Off until the engine sends the stored settings: everyone in the call sees the overlay.
@@ -105,9 +105,8 @@ function resetSession() {
   crowMs = [];
   crows = null;
   tomoeSpin = createTomoeSpin();
-  dissolveScale = null;
+  dissolveLock.reset();
   dissolveNoise = null;
-  dissolveReach = null;
   eyeFocus = [];
   lastState = "IDLE";
   // A renderer lost to a GPU reset gets another try with the next camera session.
@@ -235,11 +234,13 @@ function drawCrows(s: number, reverse: boolean) {
   crowMs.push(performance.now() - start);
 }
 
-// Red light on both irises, brighter as the charge builds.
+// Red light on both irises, brighter as the charge builds. The eyes are tracked even before they glow
+// (first frame of REAPPEAR), so the dissolve starts from where they are now.
 function eyeGlow(frame: VideoFrame, t: number, glow: number) {
-  if (glow <= 0) return;
   const landmarks = faceLandmarks(frame, t);
   if (!landmarks) return;
+  eyeFocus = sharinganEyes(landmarks, canvas.width, canvas.height, 1).map((eye) => ({ x: eye.x / canvas.width, y: eye.y / canvas.height }));
+  if (glow <= 0) return;
   const angle = tomoeSpin.update(t, glow);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
@@ -252,9 +253,7 @@ function eyeGlow(frame: VideoFrame, t: number, glow: number) {
     ctx.fillRect(spot.x - spot.radius, spot.y - spot.radius, spot.radius * 2, spot.radius * 2);
   }
   ctx.restore();
-  const eyes = sharinganEyes(landmarks, canvas.width, canvas.height, glow);
-  eyeFocus = eyes.map((eye) => ({ x: eye.x / canvas.width, y: eye.y / canvas.height }));
-  for (const eye of eyes) drawSharingan(eye, angle);
+  for (const eye of sharinganEyes(landmarks, canvas.width, canvas.height, glow)) drawSharingan(eye, angle);
 }
 
 // Iris clipped to the eye opening so the lids cover it: red disk, dark rims, pupil, three tomoe.
@@ -328,16 +327,13 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
     depthBuf = distanceInside(confidence, mask.width, mask.height, depthBuf);
     if (dissolveNoise?.length !== confidence.length) {
       dissolveNoise = noiseField(mask.width, mask.height, Math.random);
-      dissolveScale = null;
-      dissolveReach = null;
+      dissolveLock.reset();
     }
-    // A first mask that missed the person would freeze a scale of 1 and drop the whole body at once.
-    const depth = maxDepth(depthBuf);
-    if (depth > 1) dissolveScale ??= depth;
-    const points = eyeFocus.map((p) => ({ x: p.x * mask.width, y: p.y * mask.height }));
-    const reach = dissolveReach ?? eyeReach(depthBuf, mask.width, points);
-    if (points.length && depth > 1) dissolveReach = reach;
-    timesBuf = dissolveTimes(depthBuf, dissolveScale ?? depth, dissolveNoise, { width: mask.width, points, reach: dissolveReach ?? reach }, timesBuf);
+    // Mask pixels are indexed by their corner: shift the eye centres by half a pixel to match.
+    const points = eyeFocus.map((p) => ({ x: p.x * mask.width - 0.5, y: p.y * mask.height - 0.5 }));
+    const depth = depthBuf;
+    const { scale, reach } = dissolveLock.update(maxDepth(depth), points.length > 0, () => eyeReach(depth, mask.width, points));
+    timesBuf = dissolveTimes(depth, scale, dissolveNoise, reach === null ? undefined : { width: mask.width, points, reach }, timesBuf);
     // The mask is only valid inside this callback: crows sample it here, each taking off as the front passes its point.
     if (!crows && crowSpawnOpen) {
       const birth = sampleMaskPoints(confidence, mask.width, mask.height, CROW_COUNT, Math.random);
@@ -480,9 +476,9 @@ function draw(frame: VideoFrame, t: number) {
   const state = machine.update(sealed, t);
   const effect = effects.update(state, t);
   if (state !== lastState) {
-    dissolveScale = null;
+    dissolveLock.reset();
     dissolveNoise = null;
-    dissolveReach = null;
+    if (state === "IDLE" || state === "CHARGING") eyeFocus = [];
     if (state === "VANISH" || state === "REAPPEAR") send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear" });
   }
   lastState = state;
