@@ -46,4 +46,17 @@ describe("effectController", () => {
       run([["CHARGING", 0], ["CHARGING", 800], ["IDLE", 900], ["CHARGING", 2000], ["CHARGING", 2250]]).glow,
     ).toBeCloseTo(0.25);
   });
+
+  it("restarts the vanish ramp on a second cycle", () => {
+    const cycle: [VanishState, number][] = [["VANISH", 0], ["VANISHED", 2500], ["REAPPEAR", 6000], ["IDLE", 8000], ["CHARGING", 9000]];
+    expect(run([...cycle, ["VANISH", 10000], ["VANISH", 11250]]).vanish).toBeCloseTo(0.5);
+  });
+
+  it("shares no state between controllers", () => {
+    const a = createEffectController();
+    a.update("CHARGING", 0);
+    a.update("CHARGING", 900);
+    const b = createEffectController();
+    expect(b.update("CHARGING", 900).glow).toBe(0);
+  });
 });
