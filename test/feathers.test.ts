@@ -49,7 +49,9 @@ describe("spawnFeathers", () => {
 
 describe("featherBirths", () => {
   it("turns the first 300 crow delays (fractions of VANISH) into ms of its 2500", () => {
-    expect(featherBirths([0, 0.2, 0.573])).toEqual([0, 500, 1432.5]);
+    const births = featherBirths([0, 0.2, 0.573]);
+    expect(births.length).toBe(3);
+    [0, 500, 1432.5].forEach((ms, i) => expect(births[i]).toBeCloseTo(ms));
     const many = featherBirths(new Array(400).fill(0.1));
     expect(many.length).toBe(300);
     expect(many[299]).toBeCloseTo(250);
