@@ -57,11 +57,11 @@ describe("createFpsCounter", () => {
     expect(createFpsCounter().tick(5000)).toBe(1);
   });
 
-  it("counts the frames of the last second at 30 fps", () => {
+  it("counts the frames of the last second at 40 fps", () => {
     const fps = createFpsCounter();
     let last = 0;
-    for (let i = 0; i < 90; i++) last = fps.tick(1000 + (i * 1000) / 30);
-    expect(last).toBe(30);
+    for (let i = 0; i < 120; i++) last = fps.tick(1000 + i * 25);
+    expect(last).toBe(40);
   });
 
   it("drops a frame exactly one second old", () => {

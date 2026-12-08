@@ -1,6 +1,7 @@
-import { FilesetResolver, ImageSegmenter } from "@mediapipe/tasks-vision";
+import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
+import { createFpsCounter, irisGlow } from "../core/glow";
 import { maskToAlpha } from "../core/mask";
 import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
@@ -32,8 +33,16 @@ let plate: Plate | null = null;
 let plateCanvas: OffscreenCanvas | null = null;
 const plateLoading = plates.load().then(setPlate);
 let segmenter: ImageSegmenter | null = null;
-let segmenterLoading: Promise<void> | null = null;
+let modelsLoading: Promise<void> | null = null;
 let segMs: number[] = [];
+let faceLandmarker: FaceLandmarker | null = null;
+let faceMs: number[] = [];
+let fps = createFpsCounter();
+let shownFps = 0;
+// Landmarks are normalized, so a 640 px copy keeps the irises at about 10 px across, enough for the iris model.
+const FACE_WIDTH = 640;
+const faceInput = new OffscreenCanvas(FACE_WIDTH, 360);
+const faceInputCtx = faceInput.getContext("2d")!;
 let maskPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
 // The segmenter reads a small copy of the frame: its mask comes back at input size, and a full-size
 // mask would cost a GPU readback and a loop over every pixel each frame.
@@ -64,6 +73,7 @@ function resetSession() {
   shownSign = null;
   machine = createVanishStateMachine({ hasPlate });
   effects = createEffectController();
+  fps = createFpsCounter();
 }
 
 const send = (msg: EngineMessage, transfer: Transferable[] = []) => port?.postMessage(msg, transfer);
@@ -78,27 +88,78 @@ function setPlate(next: Plate | null) {
   plateCanvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(next.data), next.width, next.height), 0, 0);
 }
 
-async function loadSegmenter() {
+// GPU first, CPU if the GPU delegate cannot start; null if neither can.
+async function withFallback<T>(name: string, create: (delegate: "GPU" | "CPU") => Promise<T>): Promise<T | null> {
+  for (const delegate of ["GPU", "CPU"] as const) {
+    try {
+      const task = await create(delegate);
+      log(`${name} ready (${delegate})`);
+      return task;
+    } catch (err) {
+      log(`${name} ${delegate} failed: ${err}`);
+    }
+  }
+  return null;
+}
+
+async function loadModels() {
   try {
     const vision = await FilesetResolver.forVisionTasks(new URL("./wasm", self.location.href).href);
-    const modelAssetPath = new URL("./models/selfie_segmenter.tflite", self.location.href).href;
-    for (const delegate of ["GPU", "CPU"] as const) {
-      try {
-        segmenter = await ImageSegmenter.createFromOptions(vision, {
-          baseOptions: { modelAssetPath, delegate },
-          runningMode: "VIDEO",
-          outputConfidenceMasks: true,
-          outputCategoryMask: false,
-        });
-        log(`segmenter ready (${delegate})`);
-        return;
-      } catch (err) {
-        log(`segmenter ${delegate} failed: ${err}`);
-      }
-    }
+    const model = (file: string) => new URL(`./models/${file}`, self.location.href).href;
+    segmenter = await withFallback("segmenter", (delegate) =>
+      ImageSegmenter.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: model("selfie_segmenter.tflite"), delegate },
+        runningMode: "VIDEO",
+        outputConfidenceMasks: true,
+        outputCategoryMask: false,
+      }),
+    );
+    faceLandmarker = await withFallback("face landmarker", (delegate) =>
+      FaceLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: model("face_landmarker.task"), delegate },
+        runningMode: "VIDEO",
+        numFaces: 1,
+      }),
+    );
   } catch (err) {
-    log(`segmenter unavailable: ${err}`);
+    log(`vision models unavailable: ${err}`);
   }
+}
+
+function faceLandmarks(frame: VideoFrame, t: number): NormalizedLandmark[] | null {
+  if (!faceLandmarker) return null;
+  const start = performance.now();
+  try {
+    const height = Math.round((FACE_WIDTH * frame.displayHeight) / frame.displayWidth);
+    if (faceInput.height !== height) faceInput.height = height;
+    faceInputCtx.drawImage(frame, 0, 0, FACE_WIDTH, height);
+    return faceLandmarker.detectForVideo(faceInput, t).faceLandmarks[0] ?? null;
+  } catch (err) {
+    log(`face landmarker failed, glow off: ${err}`);
+    faceLandmarker.close();
+    faceLandmarker = null;
+    return null;
+  } finally {
+    faceMs.push(performance.now() - start);
+  }
+}
+
+// Red light on both irises, brighter as the charge builds.
+function eyeGlow(frame: VideoFrame, t: number, glow: number) {
+  if (glow <= 0) return;
+  const landmarks = faceLandmarks(frame, t);
+  if (!landmarks) return;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  for (const spot of irisGlow(landmarks, canvas.width, canvas.height, glow)) {
+    const gradient = ctx.createRadialGradient(spot.x, spot.y, 0, spot.x, spot.y, spot.radius);
+    gradient.addColorStop(0, `rgba(255, 60, 40, ${spot.alpha})`);
+    gradient.addColorStop(0.35, `rgba(220, 0, 0, ${spot.alpha * 0.8})`);
+    gradient.addColorStop(1, "rgba(120, 0, 0, 0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(spot.x - spot.radius, spot.y - spot.radius, spot.radius * 2, spot.radius * 2);
+  }
+  ctx.restore();
 }
 
 // Fills maskCanvas with the person mask of this frame; false if the segmenter gave none.
@@ -250,10 +311,12 @@ function draw(frame: VideoFrame, t: number) {
   const state = machine.update(sealed, t);
   const effect = effects.update(state, t);
   reveal(frame, t, effect);
+  if (effect.face) eyeGlow(frame, t, effect.glow);
+  shownFps = fps.tick(t);
 
   ctx.font = "bold 48px sans-serif";
   ctx.fillStyle = "white";
-  ctx.fillText(`VANISHCAM M1 (${mode})`, 40, height - 40);
+  ctx.fillText(`VANISHCAM M1 (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
   ctx.fillText(`${state}${sealed ? "  SEAL" : ""}${hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
@@ -268,9 +331,10 @@ function draw(frame: VideoFrame, t: number) {
 
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, ${shownFps} fps`);
     signMs = [];
     segMs = [];
+    faceMs = [];
     lastReportMs = t;
   }
 }
@@ -325,5 +389,5 @@ self.onmessage = (event: MessageEvent) => {
   port.onmessageerror = () => send({ type: "probe", ok: false });
   log("worker connected");
   if (!signer) startSigner();
-  segmenterLoading ??= loadSegmenter();
+  modelsLoading ??= loadModels();
 };
