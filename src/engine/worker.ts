@@ -324,9 +324,14 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
       if (points.length) crows = spawnCrows(points, canvas.width, canvas.height, Math.random);
     }
     depthBuf = distanceInside(confidence, mask.width, mask.height, depthBuf);
-    dissolveScale ??= maxDepth(depthBuf);
-    if (dissolveNoise?.length !== confidence.length) dissolveNoise = noiseField(mask.width, mask.height, Math.random);
-    timesBuf = dissolveTimes(depthBuf, dissolveScale, dissolveNoise, timesBuf);
+    if (dissolveNoise?.length !== confidence.length) {
+      dissolveNoise = noiseField(mask.width, mask.height, Math.random);
+      dissolveScale = null;
+    }
+    // A first mask that missed the person would freeze a scale of 1 and drop the whole body at once.
+    const depth = maxDepth(depthBuf);
+    if (depth > 1) dissolveScale ??= depth;
+    timesBuf = dissolveTimes(depthBuf, dissolveScale ?? depth, dissolveNoise, timesBuf);
     maskPixels = dissolveAlpha(confidence, timesBuf, s, maskPixels);
     maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
     masked = true;

@@ -19,6 +19,11 @@ describe("distanceInside", () => {
     expect(d[2 * 5 + 2]).toBe(2);
   });
 
+  it("measures the L1 distance, so a diagonal neighbour is 2 steps away", () => {
+    const m = new Float32Array([0, 1, 1, 1, 1, 1, 1, 1, 1]);
+    expect(Array.from(distanceInside(m, 3, 3))).toEqual([0, 1, 2, 1, 2, 3, 2, 3, 4]);
+  });
+
   it("treats confidence below 0.5 as background", () => {
     const m = new Float32Array([0.49, 0.5, 0.9]);
     expect(Array.from(distanceInside(m, 3, 1))).toEqual([0, 1, 2]);
@@ -63,8 +68,15 @@ describe("noiseField", () => {
   it("is smooth: neighbours differ far less than the full range", () => {
     const n = noiseField(64, 64, seeded(2));
     let worst = 0;
-    for (let i = 0; i < 63; i++) worst = Math.max(worst, Math.abs(n[i + 1] - n[i]));
-    expect(worst).toBeLessThan(0.25);
+    for (let y = 0; y < 63; y++) {
+      for (let x = 0; x < 63; x++) {
+        const i = y * 64 + x;
+        worst = Math.max(worst, Math.abs(n[i + 1] - n[i]), Math.abs(n[i + 64] - n[i]));
+      }
+    }
+    // 8 px cells: one step moves at most 1/8 of the full range.
+    expect(worst).toBeLessThanOrEqual(0.125 + 1e-6);
+    expect(worst).toBeGreaterThan(0);
   });
 
   it("is the same for the same seed", () => {
@@ -118,7 +130,7 @@ describe("dissolveTimes", () => {
 
 describe("dissolveAlpha", () => {
   const mask = new Float32Array([1, 1, 0.6, 0]);
-  const times = new Float32Array([0.1, 0.9, 0.5, 0.5]);
+  const times = new Float32Array([0.1, 0.999, 0.5, 0.5]);
 
   it("is black and fully transparent at s = 0", () => {
     const a = dissolveAlpha(mask, times, 0);
