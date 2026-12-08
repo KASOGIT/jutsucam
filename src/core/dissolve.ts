@@ -59,7 +59,16 @@ export function noiseField(width: number, height: number, rand: () => number): F
   return out;
 }
 
-export function dissolveTimes(depth: Float32Array, scale: number, noise: Float32Array, out?: Float32Array): Float32Array {
+// The eye centres in mask px, and the mask width to place each pixel.
+export type EyeFocus = { width: number; points: { x: number; y: number }[] };
+
+export function dissolveTimes(
+  depth: Float32Array,
+  scale: number,
+  noise: Float32Array,
+  _eyes?: EyeFocus,
+  out?: Float32Array,
+): Float32Array {
   const t = out && out.length === depth.length ? out : new Float32Array(depth.length);
   for (let i = 0; i < depth.length; i++) t[i] = (1 - NOISE) * Math.min(1, depth[i] / scale) + NOISE * noise[i];
   return t;

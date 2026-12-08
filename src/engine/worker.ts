@@ -331,7 +331,7 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
     // A first mask that missed the person would freeze a scale of 1 and drop the whole body at once.
     const depth = maxDepth(depthBuf);
     if (depth > 1) dissolveScale ??= depth;
-    timesBuf = dissolveTimes(depthBuf, dissolveScale ?? depth, dissolveNoise, timesBuf);
+    timesBuf = dissolveTimes(depthBuf, dissolveScale ?? depth, dissolveNoise, undefined, timesBuf);
     maskPixels = dissolveAlpha(confidence, timesBuf, s, maskPixels);
     maskCtx.putImageData(new ImageData(maskPixels, mask.width, mask.height), 0, 0);
     masked = true;

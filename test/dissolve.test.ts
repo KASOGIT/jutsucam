@@ -128,6 +128,52 @@ describe("dissolveTimes", () => {
   });
 });
 
+describe("dissolveTimes with the eyes", () => {
+  const flat = (v: number, n: number) => new Float32Array(n).fill(v);
+  const ramp = (n: number) => Float32Array.from({ length: n }, (_, i) => i + 1);
+
+  it("makes the pixel on an eye leave after every other pixel, the deepest torso included", () => {
+    const t = dissolveTimes(ramp(20), 8, flat(0.5, 20), { width: 20, points: [{ x: 0, y: 0 }] });
+    for (let i = 1; i < 20; i++) expect(t[0]).toBeGreaterThan(t[i]);
+  });
+
+  it("delays a pixel more the closer it is to an eye", () => {
+    const t = dissolveTimes(flat(1, 30), 10, flat(0.5, 30), { width: 30, points: [{ x: 0, y: 0 }] });
+    for (let i = 1; i < 10; i++) expect(t[i]).toBeLessThan(t[i - 1]);
+  });
+
+  it("leaves pixels far from the eyes as if there were no eyes", () => {
+    const depth = ramp(40);
+    const noise = flat(0.3, 40);
+    const withEyes = dissolveTimes(depth, 10, noise, { width: 40, points: [{ x: 0, y: 0 }] });
+    const without = dissolveTimes(depth, 10, noise);
+    expect(withEyes[39]).toBe(without[39]);
+    expect(withEyes[0]).toBeGreaterThan(without[0]);
+  });
+
+  it("counts the nearest of several eyes", () => {
+    const t = dissolveTimes(flat(1, 40), 4, flat(0.5, 40), { width: 40, points: [{ x: 0, y: 0 }, { x: 39, y: 0 }] });
+    expect(t[39]).toBe(t[0]);
+    expect(t[39]).toBeGreaterThan(t[20]);
+  });
+
+  it("measures the distance in 2-D from the mask width", () => {
+    // 4x4 mask, eye at (0, 0): (0, 1) is 1 px away, (3, 0) is 3 px away.
+    const t = dissolveTimes(flat(1, 16), 4, flat(0.5, 16), { width: 4, points: [{ x: 0, y: 0 }] });
+    expect(t[4]).toBe(t[1]);
+    expect(t[4]).toBeGreaterThan(t[3]);
+  });
+
+  it("stays in [0, 1]", () => {
+    const t = dissolveTimes(new Float32Array([0, 50, Infinity]), 10, new Float32Array([0.99, 0.99, 0.99]), { width: 3, points: [{ x: 1, y: 0 }] });
+    expect(t.length).toBe(3);
+    for (const v of t) {
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
 describe("dissolveAlpha", () => {
   const mask = new Float32Array([1, 1, 0.6, 0]);
   const times = new Float32Array([0.1, 0.999, 0.5, 0.5]);
