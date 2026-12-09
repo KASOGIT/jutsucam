@@ -7,7 +7,7 @@ Chrome extension that turns hand gestures into effects on your camera in Google 
 | Jutsu | Trigger | Effect |
 |---|---|---|
 | Crow vanish | Tiger seal, or your own recorded gesture | Red eyes, a burst of crows, then the empty room. The same gesture brings you back. |
-| Shadow clones | Recorded gesture | Copies of you appear around you. |
+| Shadow clones | Recorded gesture | Copies of you appear around you. Charm mode (popup) turns them pink, wrapped in drifting clouds, with hearts popping around them. |
 | Lightning blade | Recorded gesture | Lightning gathers between your hands, then follows your raised hand. |
 | Substitution | Recorded gesture | A puff of smoke, and a log drops in where you were sitting. The same gesture brings you back. |
 | Fireball | Recorded gesture | Fire gathers at your mouth, then a jet of flame shoots the way your head points. The fireball at its tip breaks off and bursts at the edge of the frame; face the camera and it bursts on the screen. Ends by itself in smoke. |

@@ -8,7 +8,8 @@ import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, typ
 import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
 import { applyJutsu, cueVolume, DEFAULT_SETTINGS, type JutsuId, type Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
-import { activeJutsu, canStart, cloneLayout, createCloneController, cutoutAlpha, personBox, pickDelayed, type Box, type CloneStep, type CloneTransform } from "../core/clones";
+import { activeJutsu, canStart, cloneLayout, cloneRect, createCloneController, cutoutAlpha, personBox, pickDelayed, type Box, type CloneStep, type CloneTransform, type Rect } from "../core/clones";
+import { CHARM_PINK, cloudBands, type Heart, heartFrame, spawnHeart } from "../core/charm";
 import { puffFrame, spawnPuff, type PuffParticle } from "../core/smoke";
 import { createSubstitutionController, logDrop, logLayout, type SubstitutionStep } from "../core/substitution";
 import { type Aim, autoEndMs, breathFire, burstFrame, type CastMode, castMode, createFireballController, detachedBall, edgePoint, type Ember, emberFrame, fireballBall, type FireballStep, headAim, launchPoint, mouthAnchor } from "../core/fireball";
@@ -802,7 +803,17 @@ function resetClones() {
   personAt = null;
   layout = null;
   puffs = null;
+  hearts = [];
+  lastHeartMs = -Infinity;
 }
+
+// Charm mode: hearts popping around the clones, and a cached soft cloud puff.
+let hearts: Heart[] = [];
+let lastHeartMs = -Infinity;
+let cloudPuff: OffscreenCanvas | null = null;
+const HEART_EVERY_MS = 250;
+const CHARM_TINT = 0.35;
+const pink = (a: number) => `rgba(${CHARM_PINK.r}, ${CHARM_PINK.g}, ${CHARM_PINK.b}, ${a})`;
 
 const sizeTo = (c: OffscreenCanvas, width: number, height: number) => {
   if (c.width !== width || c.height !== height) {
@@ -839,7 +850,7 @@ function cutOut(frame: VideoFrame, t: number): boolean {
 // The live person's cutout is the slot just written.
 const liveCutout = () => ring[(ringNext + RING_SIZE - 1) % RING_SIZE];
 
-// A blue aura around the person: the mask tinted, blurred at mask size and scaled up a little.
+// A blue aura around the person (pink in charm mode): the mask tinted, blurred at mask size and scaled up a little.
 function drawChakra(level: number, t: number) {
   const w = cutMask.width;
   const h = cutMask.height;
@@ -848,7 +859,7 @@ function drawChakra(level: number, t: number) {
   chakraTintCtx.globalCompositeOperation = "copy";
   chakraTintCtx.drawImage(cutMask, 0, 0);
   chakraTintCtx.globalCompositeOperation = "source-in";
-  chakraTintCtx.fillStyle = "rgb(70, 170, 255)";
+  chakraTintCtx.fillStyle = settings.jutsus.shadowClones.charm ? pink(1) : "rgb(70, 170, 255)";
   chakraTintCtx.fillRect(0, 0, w, h);
   chakraGlowCtx.clearRect(0, 0, w, h);
   chakraGlowCtx.filter = "blur(4px)";
@@ -894,13 +905,86 @@ function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
       cloneCtx.drawImage(ring[slot], 0, 0);
     });
     cloneCtx.setTransform(1, 0, 0, 1, 0, 0);
+    const charm = settings.jutsus.shadowClones.charm;
+    // Clouds and hearts follow the person; with nobody seen, the clones keep their tint and lose those.
+    const rects = charm && personAt ? layout.map((c) => cloneRect(personAt!, c, width, height)) : [];
+    if (charm) {
+      // Pink over the clones only (source-atop keeps it inside them), then clouds across them; the live
+      // person is drawn after, so neither touches them.
+      cloneCtx.globalCompositeOperation = "source-atop";
+      cloneCtx.fillStyle = pink(CHARM_TINT);
+      cloneCtx.fillRect(0, 0, width, height);
+      cloneCtx.globalCompositeOperation = "source-over";
+      for (const r of rects) drawClouds(r, t);
+    }
     cloneCtx.drawImage(liveCutout(), 0, 0);
     ctx.save();
     ctx.globalAlpha = step.alpha;
     ctx.drawImage(cloneCanvas, 0, 0);
     ctx.restore();
+    if (charm) drawHearts(rects, t, step.alpha);
   }
   cloneMs.push(performance.now() - start);
+}
+
+// Each band is a row of overlapping soft white puffs, a little uneven so it reads as cloud.
+function drawClouds(rect: Rect, t: number) {
+  if (!cloudPuff) {
+    cloudPuff = new OffscreenCanvas(64, 64);
+    const g = cloudPuff.getContext("2d")!;
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, "rgba(255, 255, 255, 1)");
+    grad.addColorStop(0.7, "rgba(255, 250, 253, 0.95)");
+    grad.addColorStop(1, "rgba(255, 240, 248, 0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+  }
+  cloudBands(rect, t).forEach((band, b) => {
+    const step = band.puffR * 1.1;
+    const n = Math.ceil(band.width / step);
+    for (let i = 0; i <= n; i++) {
+      const r = band.puffR * (0.8 + 0.4 * flameRand(i, 11 + b));
+      const x = band.x - band.width / 2 + i * step;
+      const y = band.y + (flameRand(i, 21 + b) - 0.5) * band.puffR * 0.8;
+      cloneCtx.drawImage(cloudPuff!, x - r * 1.3, y - r * 1.3, r * 2.6, r * 2.6);
+    }
+  });
+}
+
+// New hearts every 250 ms on a random clone; each pops, rises and fades.
+function drawHearts(rects: Rect[], t: number, alpha: number) {
+  if (rects.length && t - lastHeartMs >= HEART_EVERY_MS) {
+    // Keeps the 250 ms rhythm whatever the frame rate; restarts from now after a gap.
+    lastHeartMs = t - lastHeartMs > 2 * HEART_EVERY_MS ? t : lastHeartMs + HEART_EVERY_MS;
+    hearts.push(spawnHeart(rects[Math.floor(Math.random() * rects.length)], t, Math.random));
+  }
+  const alive: Heart[] = [];
+  ctx.save();
+  for (const h of hearts) {
+    const f = heartFrame(h, t);
+    if (!f) continue;
+    alive.push(h);
+    ctx.globalAlpha = alpha * f.alpha;
+    ctx.fillStyle = pink(1);
+    heartPath(f.x, f.y, f.size);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
+    ctx.beginPath();
+    ctx.arc(f.x - f.size * 0.22, f.y - f.size * 0.12, f.size * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  hearts = alive;
+}
+
+// A heart `size` wide, centred on (x, y).
+function heartPath(x: number, y: number, size: number) {
+  const s = size / 2;
+  ctx.beginPath();
+  ctx.moveTo(x, y + s * 0.9);
+  ctx.bezierCurveTo(x - s * 1.2, y + s * 0.1, x - s * 0.9, y - s * 0.9, x, y - s * 0.35);
+  ctx.bezierCurveTo(x + s * 0.9, y - s * 0.9, x + s * 1.2, y + s * 0.1, x, y + s * 0.9);
+  ctx.closePath();
 }
 
 // A puff of smoke on each clone, spawned as the puff starts.
@@ -914,11 +998,8 @@ function drawPuffs(step: CloneStep) {
     const box = personAt;
     puffs = layout.map((c) => {
       // The layout is frozen but the clones follow the person: place the puff from where they are now.
-      const cx = ((box.x0 + box.x1) / 2) * width;
-      const cy = ((box.y0 + box.y1) / 2) * height;
-      const x = c.anchorX + c.dx - (c.anchorX - cx) * c.scale;
-      const y = c.anchorY + c.dy - (c.anchorY - cy) * c.scale;
-      return spawnPuff(x, y, (box.x1 - box.x0) * width * c.scale * 0.6, Math.random);
+      const r = cloneRect(box, c, width, height);
+      return spawnPuff(r.cx, r.cy, r.w * 0.6, Math.random);
     });
   }
   if (puffs) renderPuffs(puffs, step.puffMs);

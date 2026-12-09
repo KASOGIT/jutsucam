@@ -4,7 +4,7 @@ export type EyesStyle = "mangekyo" | "sharingan" | "none";
 export type CrowVanishSettings = { crows: boolean; genjutsu: boolean; eyes: EyesStyle };
 export type JutsuId = "crowVanish" | "shadowClones" | "lightningBlade" | "substitution" | "fireball";
 export type LightningBladeSettings = { dim: boolean; faceLight: boolean; sparks: boolean };
-export type ShadowClonesSettings = { chakra: boolean };
+export type ShadowClonesSettings = { chakra: boolean; charm: boolean };
 export type SoundSettings = { enabled: boolean; volume: number; monitor: boolean };
 export type Settings = { debugOverlay: boolean; consoleLogs: boolean; sound: SoundSettings; jutsus: { crowVanish: CrowVanishSettings; shadowClones: ShadowClonesSettings; lightningBlade: LightningBladeSettings } };
 
@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS: Settings = {
   debugOverlay: false,
   consoleLogs: false,
   sound: { enabled: true, volume: 1, monitor: true },
-  jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true }, lightningBlade: { dim: true, faceLight: true, sparks: true } },
+  jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true, charm: false }, lightningBlade: { dim: true, faceLight: true, sparks: true } },
 };
 
 const obj = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {});
@@ -41,7 +41,7 @@ export function readSettings(raw: unknown): Settings {
         genjutsu: bool(crow.genjutsu, d.jutsus.crowVanish.genjutsu),
         eyes: oneOf(crow.eyes, EYES, d.jutsus.crowVanish.eyes),
       },
-      shadowClones: { chakra: bool(obj(obj(stored.jutsus).shadowClones).chakra, d.jutsus.shadowClones.chakra) },
+      shadowClones: { chakra: bool(obj(obj(stored.jutsus).shadowClones).chakra, d.jutsus.shadowClones.chakra), charm: bool(obj(obj(stored.jutsus).shadowClones).charm, d.jutsus.shadowClones.charm) },
       lightningBlade: {
         dim: bool(blade.dim, d.jutsus.lightningBlade.dim),
         faceLight: bool(blade.faceLight, d.jutsus.lightningBlade.faceLight),
