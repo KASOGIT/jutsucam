@@ -1,5 +1,5 @@
 import { readSettings, SETTINGS_KEY } from "../core/settings";
-import { CONNECT, GESTURE_RECORD, GESTURE_STATUS, MEET_ORIGIN, PLATE_CAPTURE, PLATE_STATUS, SETTINGS, type GestureWorkerReply, type PlateWorkerReply } from "./protocol";
+import { CONNECT, ENGINE_STATUS_KEY, GESTURE_RECORD, GESTURE_STATUS, MEET_ORIGIN, PLATE_CAPTURE, PLATE_STATUS, SETTINGS, type GestureWorkerReply, type PlateWorkerReply, type StatusWorkerMessage } from "./protocol";
 
 // Extension-origin page inside Meet: hands the page's port to a worker that runs the engine, and
 // relays the popup's plate and gesture commands to it.
@@ -13,7 +13,11 @@ window.addEventListener("message", (event) => {
   worker.postMessage({ type: CONNECT }, [event.ports[0]]);
 });
 
-worker.onmessage = (event: MessageEvent<PlateWorkerReply | GestureWorkerReply>) => {
+worker.onmessage = (event: MessageEvent<PlateWorkerReply | GestureWorkerReply | StatusWorkerMessage>) => {
+  if (event.data.type === "status") {
+    chrome.storage.local.set({ [ENGINE_STATUS_KEY]: event.data.status });
+    return;
+  }
   const respond = pending.get(event.data.id);
   pending.delete(event.data.id);
   // Several Meet tabs may answer a capture: only the one with a live camera replies.

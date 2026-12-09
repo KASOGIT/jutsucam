@@ -1,8 +1,8 @@
 import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "../core/capturePanel";
 import { DEFAULT_SETTINGS, readSettings, SETTINGS_KEY, type EyesStyle, type Settings } from "../core/settings";
-import { GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
+import { ENGINE_STATUS_KEY, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
 import type { RecordedJutsu } from "../core/gesture";
-import { jutsuStatus, nextTab } from "../core/popupView";
+import { jutsuStatus, nextTab, readEngineStatus, type EngineStatus } from "../core/popupView";
 
 const REPLY_TIMEOUT_MS = 2000;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -28,6 +28,8 @@ const controls = [debug, eyes, crows, genjutsu, chakra, bladeDim, bladeLight, bl
 
 let state = initialPanel;
 let plateKnown = false;
+// What the engine last stored: shown until (or instead of) a live answer from a Meet tab.
+let stored: EngineStatus | null = null;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 // The engine iframe in a Meet tab answers; no Meet tab, or none with a live camera, means null.
@@ -183,8 +185,8 @@ function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?:
 function showGestureStatus(reply: GestureReply | null) {
   gestureReply = reply;
   for (const row of gestureRows) {
-    row.status.textContent = jutsuStatus(row.jutsu, reply?.recorded ?? null, state.hasPlate || !plateKnown);
-    row.button.textContent = reply?.recorded[row.jutsu] ? "Re-record gesture" : "Record gesture";
+    row.status.textContent = jutsuStatus(row.jutsu, reply?.recorded ?? stored?.gestures ?? null, state.hasPlate || (plateKnown ? false : (stored?.plate ?? true)));
+    row.button.textContent = (reply?.recorded ?? stored?.gestures)?.[row.jutsu] ? "Re-record gesture" : "Record gesture";
   }
 }
 
@@ -216,9 +218,10 @@ async function record(row: (typeof gestureRows)[number]) {
 }
 
 for (const row of gestureRows) row.button.addEventListener("click", () => record(row));
-askGesture(GESTURE_STATUS).then((reply) => {
-  showGestureStatus(reply);
-  if (!reply) showGestureMessage("Open a Meet call with your camera on to record gestures.", "warn");
+chrome.storage.local.get(ENGINE_STATUS_KEY).then((got) => {
+  stored = readEngineStatus(got[ENGINE_STATUS_KEY]);
+  showGestureStatus(gestureReply);
 });
+askGesture(GESTURE_STATUS).then(showGestureStatus);
 // Last: render reads the gesture rows declared above.
 render();
