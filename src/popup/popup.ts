@@ -1,5 +1,5 @@
 import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "../core/capturePanel";
-import { DEFAULT_SETTINGS, JUTSUS, readSettings, SETTINGS_KEY, type EyesStyle, type JutsuId, type Settings } from "../core/settings";
+import { DEFAULT_SETTINGS, readSettings, SETTINGS_KEY, type EyesStyle, type Settings } from "../core/settings";
 import { GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
 import type { RecordedJutsu } from "../core/gesture";
 
@@ -11,7 +11,6 @@ const countdown = $("countdown");
 const message = $("message");
 const button = $<HTMLButtonElement>("capture");
 const debug = $<HTMLInputElement>("debug");
-const jutsu = $<HTMLSelectElement>("jutsu");
 const eyes = $<HTMLSelectElement>("eyes");
 const crows = $<HTMLInputElement>("crows");
 const genjutsu = $<HTMLInputElement>("genjutsu");
@@ -24,7 +23,7 @@ const sound = $<HTMLInputElement>("sound");
 const volume = $<HTMLInputElement>("volume");
 const volumeValue = $<HTMLOutputElement>("volume-value");
 const settingsError = $("settings-error");
-const controls = [debug, jutsu, eyes, crows, genjutsu, chakra, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
+const controls = [debug, eyes, crows, genjutsu, chakra, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
 
 let state = initialPanel;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -65,14 +64,11 @@ button.addEventListener("click", () => dispatch({ type: "start" }));
 render();
 ask(PLATE_STATUS).then((reply) => dispatch({ type: "status", reply }));
 
-for (const { id, label } of JUTSUS) jutsu.add(new Option(label, id));
 
 let settings: Settings = DEFAULT_SETTINGS;
 
 function showSettings() {
   debug.checked = settings.debugOverlay;
-  jutsu.value = settings.jutsu;
-  for (const block of document.querySelectorAll<HTMLElement>("[data-jutsu]")) block.hidden = block.dataset.jutsu !== settings.jutsu;
   const crow = settings.jutsus.crowVanish;
   eyes.value = crow.eyes;
   crows.checked = crow.crows;
@@ -128,7 +124,6 @@ function load() {
 }
 load();
 debug.addEventListener("change", () => save({ ...settings, debugOverlay: debug.checked }));
-jutsu.addEventListener("change", () => save({ ...settings, jutsu: jutsu.value as JutsuId }));
 eyes.addEventListener("change", () => save(crowWith({ eyes: eyes.value as EyesStyle })));
 crows.addEventListener("change", () => save(crowWith({ crows: crows.checked })));
 genjutsu.addEventListener("change", () => save(crowWith({ genjutsu: genjutsu.checked })));

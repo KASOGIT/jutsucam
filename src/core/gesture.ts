@@ -138,10 +138,34 @@ export function createCountHistory(windowMs: number) {
   };
 }
 
-export function createGestureDetector(_cfg: { enter: number; hold: number; graceMs: number }) {
-  return { update: (_distances: Partial<Record<RecordedJutsu, number>> | null, _tMs: number): RecordedJutsu | null => "shadowClones" };
+// The recorded gesture being made: one enters at `enter` or closer (the closest wins), holds up to `hold`,
+// and survives misses or frames where the model did not run (null) for graceMs after its last hold.
+export function createGestureDetector(cfg: { enter: number; hold: number; graceMs: number }) {
+  let held: RecordedJutsu | null = null;
+  let lastMs = -Infinity;
+  return {
+    update(distances: Partial<Record<RecordedJutsu, number>> | null, tMs: number): RecordedJutsu | null {
+      if (held && distances && (distances[held] ?? Infinity) <= cfg.hold) lastMs = tMs;
+      if (held && tMs - lastMs > cfg.graceMs) held = null;
+      if (!held && distances) {
+        let best = cfg.enter;
+        for (const [jutsu, d] of Object.entries(distances) as [RecordedJutsu, number][]) {
+          if (d <= best) {
+            best = d;
+            held = jutsu;
+          }
+        }
+        if (held) lastMs = tMs;
+      }
+      return held;
+    },
+  };
 }
 
-export function pickSeal(_state: VanishState, _tiger: boolean, _gesture: RecordedJutsu | null): { candidate: JutsuId | null; sealed: boolean } {
-  return { candidate: "crowVanish", sealed: false };
+// In IDLE the gesture picks the jutsu (a recorded gesture beats the seal, which starts crow vanish);
+// during an effect any gesture or the seal counts, so any of them ends it.
+export function pickSeal(state: VanishState, tiger: boolean, gesture: RecordedJutsu | null): { candidate: JutsuId | null; sealed: boolean } {
+  if (state !== "IDLE") return { candidate: null, sealed: tiger || gesture !== null };
+  const candidate = gesture ?? (tiger ? "crowVanish" : null);
+  return { candidate, sealed: candidate !== null };
 }

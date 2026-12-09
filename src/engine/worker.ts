@@ -20,7 +20,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
-import { createCountHistory, createRecorder, normalizePose, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
+import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
 import { CROW_FLOATS, createCrowRenderer } from "./crowRenderer";
 
 const canvas = new OffscreenCanvas(1, 1);
@@ -49,6 +49,11 @@ let recordings: Recordings = {};
 let templates: Partial<Record<RecordedJutsu, Float32Array[]>> = {};
 let recording: { id: number; jutsu: RecordedJutsu; rec: ReturnType<typeof createRecorder>; lastMs: number } | null = null;
 const handCounts = createCountHistory(GAP_WINDOW_MS);
+const IDLE_HAND_MS = 100;
+let lastHandRunMs = -Infinity;
+// Thresholds from the M9a probe: a held pose reads 0.07 to 0.08, the other gesture about 0.75.
+const newGestureDetector = () => createGestureDetector({ enter: 0.25, hold: 0.35, graceMs: 400 });
+let gestures = newGestureDetector();
 let shownGesture: { hands: number; rows: { jutsu: RecordedJutsu; hands: number; distance: number; gap: number }[] } | null = null;
 const gesturesLoading = gestureStore.load().then(setRecordings, (err) => log(`gestures not loaded: ${err}`));
 let plate: Plate | null = null;
@@ -136,7 +141,9 @@ const PREVIEW_WIDTH = 240;
 const hasPlate = () => plate !== null && plateFits(plate, canvas.width, canvas.height);
 // The jutsu the seal starts is the one selected in IDLE, kept until the effect ends.
 let latched: JutsuId = "crowVanish";
-const canArm = () => canStart(settings.jutsu, { plate: hasPlate(), segmenter: segmenter !== null, hands: handLandmarker !== null });
+// The jutsu the gesture being made would start (IDLE only); null when no gesture is made.
+let candidate: JutsuId | null = null;
+const canArm = () => candidate !== null && canStart(candidate, { plate: hasPlate(), segmenter: segmenter !== null, hands: handLandmarker !== null });
 let machine = createVanishStateMachine({ canArm });
 let effects = createEffectController();
 let clones = createCloneController();
@@ -166,6 +173,8 @@ let tomoeSpin = createTomoeSpin();
 // A new connection is a new camera session: no state carries over from the previous one.
 function resetSession() {
   dropRecording("camera restarted");
+  gestures = newGestureDetector();
+  candidate = null;
   // A capture asked for in the previous session must not grab the first frame of the next one.
   for (const id of pendingCaptures) replyPlate(id, null);
   pendingCaptures = [];
@@ -971,8 +980,8 @@ async function finishRecording(id: number, jutsu: RecordedJutsu, step: Exclude<R
   replyGesture(id, { recorded: gestureInfo() });
 }
 
-// Feeds the recorder, and for the debug overlay measures how far the live hands are from each recording.
-function trackGestures(hands: NormalizedLandmark[][], t: number) {
+// Feeds the recorder and measures how far the live hands are from each recording (also shown on the overlay).
+function trackGestures(hands: NormalizedLandmark[][], t: number): Partial<Record<RecordedJutsu, number>> {
   const aspect = canvas.width / canvas.height;
   const points = hands.map((hand) => hand.map(({ x, y }) => ({ x, y })));
   if (recording && performance.now() - recording.lastMs > CAMERA_LIVE_MS) dropRecording("camera stopped");
@@ -995,6 +1004,7 @@ function trackGestures(hands: NormalizedLandmark[][], t: number) {
       return { jutsu, hands: recordedHands, distance, gap: handCounts.longestOff(recordedHands, t) };
     }),
   };
+  return Object.fromEntries(shownGesture.rows.map((row) => [row.jutsu, row.distance]));
 }
 
 const replyPlate = (id: number, reply: PlateReply | null) => self.postMessage({ type: "plate", id, reply } satisfies PlateWorkerReply);
@@ -1098,19 +1108,26 @@ function draw(frame: VideoFrame, t: number) {
     pendingCaptures = [];
   }
   runSigner(frame);
-  // The seal is ignored while a gesture is recorded, so the pose cannot start crow vanish.
-  const sealed = seal.update(freshSign, t) && recording === null;
+  // One hand model run per frame, shared by the blade, the recorder and the gestures; in IDLE, with
+  // nothing else needing it, the gestures alone run it at most every 100 ms (the grace covers the rest).
+  const idle = lastState === "IDLE";
+  const needHands = recording !== null || (latched === "lightningBlade" && !idle);
+  const gesturesOn = Object.keys(templates).length > 0;
+  const runHands = needHands || (gesturesOn && (!idle || t - lastHandRunMs >= IDLE_HAND_MS));
+  if (runHands) lastHandRunMs = t;
+  const hands = runHands ? handPoints(frame, t) : [];
+  const distances = runHands ? trackGestures(hands, t) : null;
+  const gesture = gestures.update(distances, t);
+  // The seal and the gestures are ignored while one is recorded, so the pose starts nothing.
+  const pick = pickSeal(lastState as VanishState, seal.update(freshSign, t), gesture);
   freshSign = null;
+  if (idle) candidate = pick.candidate;
+  const sealed = pick.sealed && recording === null;
   const state = machine.update(sealed, t);
-  latched = activeJutsu(latched, lastState as VanishState, settings.jutsu);
+  latched = activeJutsu(latched, lastState as VanishState, candidate ?? latched);
   const effect = applyJutsu(effects.update(state, t), settings.jutsus.crowVanish);
   const step = clones.update(state, t);
   const bladeStep = blade.update(state, t);
-  // One hand model run per frame, shared by the blade, the recorder and the gesture readout.
-  // M9a: the readout only shows on the debug overlay, so the recordings alone do not run the model.
-  const wantHands = recording !== null || (settings.debugOverlay && Object.keys(templates).length > 0) || (latched === "lightningBlade" && bladeStep.hands);
-  const hands = wantHands ? handPoints(frame, t) : [];
-  if (wantHands) trackGestures(hands, t);
   if (state !== lastState) {
     dissolveLock.reset();
     smoothBuf = undefined;

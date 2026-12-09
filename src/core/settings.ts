@@ -6,22 +6,16 @@ export type JutsuId = "crowVanish" | "shadowClones" | "lightningBlade";
 export type LightningBladeSettings = { dim: boolean; faceLight: boolean; sparks: boolean };
 export type ShadowClonesSettings = { chakra: boolean };
 export type SoundSettings = { enabled: boolean; volume: number; monitor: boolean };
-export type Settings = { debugOverlay: boolean; sound: SoundSettings; jutsu: JutsuId; jutsus: { crowVanish: CrowVanishSettings; shadowClones: ShadowClonesSettings; lightningBlade: LightningBladeSettings } };
+export type Settings = { debugOverlay: boolean; sound: SoundSettings; jutsus: { crowVanish: CrowVanishSettings; shadowClones: ShadowClonesSettings; lightningBlade: LightningBladeSettings } };
 
 // chrome.storage.local key, shared by the popup (writes) and the engine (reads).
 export const SETTINGS_KEY = "settings";
 
-export const JUTSUS: { id: JutsuId; label: string }[] = [
-  { id: "crowVanish", label: "Crow vanish" },
-  { id: "shadowClones", label: "Shadow clones" },
-  { id: "lightningBlade", label: "Lightning blade" },
-];
 const EYES: EyesStyle[] = ["mangekyo", "sharingan", "none"];
 
 export const DEFAULT_SETTINGS: Settings = {
   debugOverlay: false,
   sound: { enabled: true, volume: 1, monitor: true },
-  jutsu: "crowVanish",
   jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true }, lightningBlade: { dim: true, faceLight: true, sparks: true } },
 };
 
@@ -39,7 +33,6 @@ export function readSettings(raw: unknown): Settings {
   return {
     debugOverlay: bool(stored.debugOverlay, d.debugOverlay),
     sound: { enabled: bool(sound.enabled, d.sound.enabled), volume, monitor: bool(sound.monitor, d.sound.monitor) },
-    jutsu: oneOf(stored.jutsu, JUTSUS.map((j) => j.id), d.jutsu),
     jutsus: {
       crowVanish: {
         crows: bool(crow.crows, d.jutsus.crowVanish.crows),
