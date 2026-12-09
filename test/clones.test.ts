@@ -20,6 +20,11 @@ describe("canStart", () => {
     expect(canStart("lightningBlade", { ...none, hands: true })).toBe(true);
     expect(canStart("lightningBlade", { plate: true, segmenter: true, hands: false })).toBe(false);
   });
+
+  it("needs the plate only for the substitution", () => {
+    expect(canStart("substitution", { ...none, plate: true })).toBe(true);
+    expect(canStart("substitution", { plate: false, segmenter: true, hands: true })).toBe(false);
+  });
 });
 
 describe("createCloneController", () => {

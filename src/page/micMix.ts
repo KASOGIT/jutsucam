@@ -4,7 +4,7 @@ import { log } from "./log";
 
 const RESUME_TIMEOUT_MS = 300;
 // Playback level of the user's sound files, tuned by ear in a call.
-const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1 };
+const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1, substitution: 1, substitutionEnd: 1 };
 
 // play takes the synthesized plan from the caller, so every mix plays the same one, and returns the cue's
 // length in seconds; effectLevel is the RMS of the effect bus over the last ~43 ms, 0 to 1.

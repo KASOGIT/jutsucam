@@ -1106,6 +1106,7 @@ const CUES: Record<JutsuId, [SoundCue, SoundCue]> = {
   crowVanish: ["vanish", "reappear"],
   shadowClones: ["clones", "clonesPop"],
   lightningBlade: ["blade", "bladeEnd"],
+  substitution: ["substitution", "substitutionEnd"],
 };
 
 function draw(frame: VideoFrame, t: number) {
@@ -1202,7 +1203,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
-const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade" };
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst" };
 
 // Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
 // distance to the live pose and the longest stretch in the last 5 s where the live count differed.

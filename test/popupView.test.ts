@@ -42,6 +42,12 @@ describe("jutsuStatus", () => {
     expect(jutsuStatus("crowVanish", { crowVanish: { hands: 2 } }, false)).toBe("recorded, 2 hands, needs room photo");
     expect(jutsuStatus("shadowClones", {}, false)).toBe("not recorded");
   });
+
+  it("flags the substitution without the empty-room photo too", () => {
+    expect(jutsuStatus("substitution", {}, false)).toBe("not recorded, needs room photo");
+    expect(jutsuStatus("substitution", { substitution: { hands: 1 } }, false)).toBe("recorded, 1 hand, needs room photo");
+    expect(jutsuStatus("substitution", {}, true)).toBe("not recorded");
+  });
 });
 
 describe("readEngineStatus", () => {
@@ -51,6 +57,7 @@ describe("readEngineStatus", () => {
       plate: true,
     });
     expect(readEngineStatus({}, false)).toEqual({ gestures: {}, plate: false });
+    expect(readEngineStatus({ substitution: { samples: 30, hands: 2 } }, true)).toEqual({ gestures: { substitution: { hands: 2 } }, plate: true });
   });
 
   it("keeps each part unknown (null) when nothing usable is stored for it", () => {
