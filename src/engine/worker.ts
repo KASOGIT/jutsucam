@@ -22,7 +22,7 @@ import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
-import { aimCorner, convexHull, type Corner, cornerPoint, createDustCubeController, CUBE_EDGES, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, pointDirection, prismVertices, spawnMotes } from "../core/dustCube";
+import { convexHull, createDustCubeController, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
 import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
@@ -221,22 +221,19 @@ let holoLite = false;
 let holoBox: Box | null = null;
 let holoFace: Box | null = null;
 let cloudSprite: OffscreenCanvas | undefined;
-// Dust cube: its own clasp anchor, the anchor and corner frozen once aimed, the path and dust times on a
-// small grid, the void drawn at grid size, the person cut out over it, the motes, and a lighter mode.
+// Dust cube: its own clasp anchor, frozen when the charge ends; the spin, frozen when the cube lands; the
+// cube's outline and dust times on a small grid; the void drawn at grid size; the motes; and a lighter mode.
 const dustCube = createDustCubeController();
 const cubeHands = createBladeAnchor();
 const cubeSmooth = createAnchorSmoother();
 let cubeAnchor: Anchor | null = null;
-let cubeCorner: Corner | null = null;
-let cubeRoll = 0;
+let cubeSpin = 0;
 let cubePath: Float32Array | undefined;
 let cubeTimes: Float32Array | null = null;
 let cubeAlpha: Uint8ClampedArray | undefined;
 let cubeVoidPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
 const cubeVoid = new OffscreenCanvas(1, 1);
 const cubeVoidCtx = cubeVoid.getContext("2d")!;
-const cubePerson = new OffscreenCanvas(1, 1);
-const cubePersonCtx = cubePerson.getContext("2d")!;
 let cubeMotes: Mote[] = [];
 let cubeDustStartMs: number | null = null;
 let cubeVoidDust = -1;
@@ -1136,84 +1133,53 @@ const DUST_GRID = 160;
 const DUST_NOISE = 0.35;
 const MOTES = 600;
 const MOTES_LITE = 150;
-const CUBE_GLASS = "220, 240, 255";
-// The void left where the room turned to dust.
+const SPARKLES = 24;
+const SPARKLES_LITE = 8;
+// The cube's half side in the hands, as a share of the hand size.
+const CUBE_IN_HANDS = 0.9;
+// White glass with a pale pink edge, like the reference frames.
+const GLASS_FACE = "255, 240, 248";
+const GLASS_EDGE = "255, 225, 240";
+const GLASS_GLOW = "rgba(255, 170, 210, 0.9)";
+// The void left where the cube turned to dust.
 const VOID_RGB = [6, 6, 14];
 const CUBE_FACES = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+// The boom's cloud: puffs around the middle, as [x, y, radius] shares of the ball's radius.
+const BOOM_PUFFS = [[0, 0, 1], [-0.35, -0.2, 0.7], [0.4, -0.25, 0.65], [0.3, 0.35, 0.7], [-0.3, 0.35, 0.6], [0, -0.45, 0.55], [0.5, 0.1, 0.5]];
 
 function resetDustCube() {
   cubeHands.reset();
   cubeSmooth.reset();
   cubeAnchor = null;
-  cubeCorner = null;
   cubeTimes = null;
   cubeMotes = [];
   cubeDustStartMs = null;
   cubeVoidDust = -1;
-  sizeTo(cubePerson, 1, 1);
 }
 
-// A glass cube grows between the clasped hands, is aimed, stretches into a prism to the corner, flashes, and
-// the room inside the prism crumbles into white motes over a dark void; the person stays on top.
-function drawDustCube(frame: VideoFrame, t: number, step: DustCubeStep, hands: NormalizedLandmark[][], gesture: boolean) {
+// A glass cube grows between the clasped hands with arcs and sparkles around it, is thrown at the screen and
+// lands around the person, its middle booms white, and everything inside crumbles into motes over a dark void.
+function drawDustCube(t: number, step: DustCubeStep, hands: NormalizedLandmark[][], gesture: boolean) {
   if (step.cube <= 0 && step.void <= 0) return;
+  const start = performance.now();
   const { width, height } = canvas;
-  // The cube forms between the clasped hands and stays there: during the aim the hands part to point, and the
-  // clasp anchor would jump to one palm.
-  if (step.hands && !step.aim) {
+  if (step.hands) {
     const anchor = cubeSmooth.update(cubeHands.update(hands, width, height, t, gesture), t);
     if (anchor) cubeAnchor = anchor;
-    // The cube turns slowly while it forms and keeps its last angle once it leaves the hands.
-    cubeRoll = 0.15 + 0.25 * Math.sin(t / 700);
   }
-  const anchor = cubeAnchor ?? launchPoint(null, width, height);
-  if (step.aim) cubeCorner = aimCorner(anchor, pointDirection(hands, width, height), width, height, cubeCorner);
-  // The default corner only once the aim read nothing, so it never biases the aim's hysteresis.
-  if (!step.aim && step.extend > 0) cubeCorner ??= aimCorner(anchor, null, width, height, null);
-  const corner = cornerPoint(cubeCorner ?? aimCorner(anchor, null, width, height, null), width, height);
-  // The extended prism, and the room inside it turning to dust.
-  let drawMs = 0;
-  if (step.extend >= 1 && step.void > 0) {
-    let start = performance.now();
-    const gw = DUST_GRID;
-    const gh = Math.max(1, Math.round((DUST_GRID * height) / width));
-    if (!cubeTimes) {
-      const k = gw / width;
-      const hull = convexHull(prismVertices(anchor, corner, 1, cubeRoll).map((p) => ({ x: p.x * k, y: p.y * k })));
-      cubePath = pathMask(hull, gw, gh, cubePath);
-      cubeTimes = dustTimes(cubePath, gw, gh, { x: anchor.x * k, y: anchor.y * k }, { x: corner.x * k, y: corner.y * k }, DUST_NOISE);
-      cubeMotes = spawnMotes(cubeTimes, gw, gh, dustLite ? MOTES_LITE : MOTES, mulberry32(Math.floor(t)));
-    }
-    if (step.dust > 0) cubeDustStartMs ??= t;
-    // Past the crumble the void layer stops changing: rebuild it only while the dust moves.
-    if (step.dust !== cubeVoidDust) {
-      cubeVoidDust = step.dust;
-      const dust = (cubeAlpha = dustAlpha(cubeTimes, step.dust, cubeAlpha));
-      cubeVoidPixels = cubeVoidPixels && cubeVoidPixels.length === dust.length * 4 ? cubeVoidPixels : new Uint8ClampedArray(dust.length * 4);
-      for (let i = 0; i < dust.length; i++) {
-        cubeVoidPixels[i * 4] = VOID_RGB[0];
-        cubeVoidPixels[i * 4 + 1] = VOID_RGB[1];
-        cubeVoidPixels[i * 4 + 2] = VOID_RGB[2];
-        cubeVoidPixels[i * 4 + 3] = dust[i];
-      }
-      sizeTo(cubeVoid, gw, gh);
-      cubeVoidCtx.putImageData(new ImageData(cubeVoidPixels, gw, gh), 0, 0);
-    }
-    ctx.save();
-    ctx.globalAlpha = step.void;
-    ctx.drawImage(cubeVoid, 0, 0, width, height);
-    ctx.restore();
-    drawMs += performance.now() - start;
-    drawPersonOver(frame, t, step.void);
-    start = performance.now();
-    if (cubeDustStartMs !== null) drawMotes(t - cubeDustStartMs, step.void);
-    drawMs += performance.now() - start;
+  // The spin runs until the cube lands, then holds, so the dust outline matches the cube.
+  if (step.throw < 1) cubeSpin = 0.6 + t / 900;
+  const clasp = cubeAnchor ?? launchPoint(null, width, height);
+  const inHands = { ...clasp, r: clasp.r * CUBE_IN_HANDS };
+  const target = cubeTarget(clasp, width, height);
+  if (step.boom > 0 && step.void > 0) drawCubeDust(t, step, target);
+  if (step.cube > 0) {
+    const thrown = step.throw > 0 || !step.hands;
+    const at = thrown ? throwAnchor(inHands, target, step.throw) : { ...inHands, r: inHands.r * step.cube };
+    drawGlassCube(at, thrown ? step.cube : 1, thrown ? 1 - step.boom : step.cube);
+    if (step.hands) drawOrbit(inHands, step.cube, t);
   }
-  const start = performance.now();
-  // In the hands the cube grows; once it has left them, it fades with the void.
-  const grow = step.extend > 0 ? 1 : step.cube;
-  const alpha = step.extend > 0 ? step.cube : 1;
-  if (grow > 0 && alpha > 0) drawPrism({ ...anchor, r: anchor.r * grow }, corner, step.extend, alpha, step.extend > 0 ? 0 : step.cube);
+  if (step.boom > 0 && step.dust < 1) drawBoom(target, step.boom, 1 - step.dust);
   if (step.flash > 0) {
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
@@ -1221,38 +1187,41 @@ function drawDustCube(frame: VideoFrame, t: number, step: DustCubeStep, hands: N
     ctx.fillRect(0, 0, width, height);
     ctx.restore();
   }
-  dustMs.push(drawMs + performance.now() - start);
+  dustMs.push(performance.now() - start);
 }
 
-// The live person cut out over the void, fading back into the frame with it.
-function drawPersonOver(frame: VideoFrame, t: number, level: number) {
-  if (!segmenter) return;
-  let masked = false;
-  try {
-    segmentMask(frame, t, (confidence, mask) => {
-      sizeTo(cutMask, mask.width, mask.height);
-      cutPixels = cutoutAlpha(confidence, cutPixels);
-      cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
-      masked = true;
-    });
-  } catch (err) {
-    logError(`segmenter failed, dust cube person off: ${err}`);
-    dispose(segmenter);
-    segmenter = null;
-  }
-  if (!masked) return;
+// Inside the landed cube's outline the frame turns into a dark void from the middle outward, shedding motes.
+function drawCubeDust(t: number, step: DustCubeStep, target: Anchor) {
   const { width, height } = canvas;
-  sizeTo(cubePerson, width, height);
-  const g = cubePersonCtx;
-  g.globalCompositeOperation = "copy";
-  g.drawImage(cutMask, 0, 0, width, height);
-  g.globalCompositeOperation = "source-in";
-  g.drawImage(frame, 0, 0, width, height);
-  g.globalCompositeOperation = "source-over";
+  const gw = DUST_GRID;
+  const gh = Math.max(1, Math.round((DUST_GRID * height) / width));
+  if (!cubeTimes) {
+    const k = gw / width;
+    const hull = convexHull(cubeVertices(target, cubeSpin).map((p) => ({ x: p.x * k, y: p.y * k })));
+    cubePath = pathMask(hull, gw, gh, cubePath);
+    cubeTimes = dustTimes(cubePath, gw, gh, { x: target.x * k, y: target.y * k }, DUST_NOISE);
+    cubeMotes = spawnMotes(cubeTimes, gw, gh, dustLite ? MOTES_LITE : MOTES, mulberry32(Math.floor(t)));
+  }
+  if (step.dust > 0) cubeDustStartMs ??= t;
+  // Past the crumble the void layer stops changing: rebuild it only while the dust moves.
+  if (step.dust !== cubeVoidDust) {
+    cubeVoidDust = step.dust;
+    const dust = (cubeAlpha = dustAlpha(cubeTimes, step.dust, cubeAlpha));
+    cubeVoidPixels = cubeVoidPixels && cubeVoidPixels.length === dust.length * 4 ? cubeVoidPixels : new Uint8ClampedArray(dust.length * 4);
+    for (let i = 0; i < dust.length; i++) {
+      cubeVoidPixels[i * 4] = VOID_RGB[0];
+      cubeVoidPixels[i * 4 + 1] = VOID_RGB[1];
+      cubeVoidPixels[i * 4 + 2] = VOID_RGB[2];
+      cubeVoidPixels[i * 4 + 3] = dust[i];
+    }
+    sizeTo(cubeVoid, gw, gh);
+    cubeVoidCtx.putImageData(new ImageData(cubeVoidPixels, gw, gh), 0, 0);
+  }
   ctx.save();
-  ctx.globalAlpha = level;
-  ctx.drawImage(cubePerson, 0, 0);
+  ctx.globalAlpha = step.void;
+  ctx.drawImage(cubeVoid, 0, 0, width, height);
   ctx.restore();
+  if (cubeDustStartMs !== null) drawMotes(t - cubeDustStartMs, step.void);
 }
 
 function drawMotes(clockMs: number, level: number) {
@@ -1260,7 +1229,7 @@ function drawMotes(clockMs: number, level: number) {
   const size = Math.max(2, width / 400);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
-  ctx.fillStyle = "rgb(235, 240, 255)";
+  ctx.fillStyle = "rgb(240, 232, 238)";
   for (const mote of cubeMotes) {
     const f = moteFrame(mote, clockMs - mote.at * DUST_MS);
     if (!f) continue;
@@ -1270,26 +1239,25 @@ function drawMotes(clockMs: number, level: number) {
   ctx.restore();
 }
 
-// The glass: faint pale faces, thin bright edges, and a white core in the hands that becomes a streak
-// along the prism once it extends.
-function drawPrism(anchor: Anchor, corner: Point, u: number, alpha: number, core: number) {
-  const v = prismVertices(anchor, corner, u, cubeRoll);
+// The glass: faint pale faces, thin bright pink-white edges, and a white core.
+function drawGlassCube(at: Anchor, alpha: number, core: number) {
+  const v = cubeVertices(at, cubeSpin);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
   ctx.globalAlpha = alpha;
   CUBE_FACES.forEach((face, i) => {
-    ctx.fillStyle = `rgba(${CUBE_GLASS}, ${i === 0 ? 0.14 : 0.07})`;
+    ctx.fillStyle = `rgba(${GLASS_FACE}, ${i === 0 ? 0.12 : 0.06})`;
     ctx.beginPath();
     face.forEach((k, j) => (j ? ctx.lineTo(v[k].x, v[k].y) : ctx.moveTo(v[k].x, v[k].y)));
     ctx.closePath();
     ctx.fill();
   });
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
-  ctx.lineWidth = Math.max(1.5, anchor.r * 0.04);
-  // The edge glow only on the small cube in the hands: on the full prism it costs too much on the CPU canvas.
-  if (!dustLite && u === 0) {
-    ctx.shadowColor = "rgba(200, 230, 255, 0.9)";
-    ctx.shadowBlur = anchor.r * 0.3;
+  ctx.strokeStyle = `rgba(${GLASS_EDGE}, 0.95)`;
+  ctx.lineWidth = Math.max(1.5, Math.min(4, at.r * 0.03));
+  // The pink glow only while the cube is small: across the frame it costs too much on the CPU canvas.
+  if (!dustLite && at.r < canvas.height * 0.2) {
+    ctx.shadowColor = GLASS_GLOW;
+    ctx.shadowBlur = at.r * 0.3;
   }
   ctx.beginPath();
   for (const [a, b] of CUBE_EDGES) {
@@ -1299,30 +1267,63 @@ function drawPrism(anchor: Anchor, corner: Point, u: number, alpha: number, core
   ctx.stroke();
   ctx.shadowBlur = 0;
   if (core > 0) {
-    const r = anchor.r * 1.1 * core;
-    const glow = ctx.createRadialGradient(anchor.x, anchor.y, 0, anchor.x, anchor.y, Math.max(1, r));
+    const r = Math.max(1, at.r * 0.75 * core);
+    const glow = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, r);
     glow.addColorStop(0, "rgba(255, 255, 255, 1)");
-    glow.addColorStop(0.35, "rgba(255, 255, 255, 0.8)");
-    glow.addColorStop(1, "rgba(220, 240, 255, 0)");
+    glow.addColorStop(0.4, "rgba(255, 255, 255, 0.85)");
+    glow.addColorStop(1, `rgba(${GLASS_FACE}, 0)`);
     ctx.fillStyle = glow;
-    ctx.fillRect(anchor.x - r, anchor.y - r, r * 2, r * 2);
+    ctx.fillRect(at.x - r, at.y - r, r * 2, r * 2);
   }
-  if (u > 0) {
-    const far = { x: (v[4].x + v[6].x) / 2, y: (v[4].y + v[6].y) / 2 };
-    const streak = ctx.createLinearGradient(anchor.x, anchor.y, far.x, far.y);
-    streak.addColorStop(0, "rgba(255, 255, 255, 0.95)");
-    streak.addColorStop(0.6, "rgba(235, 245, 255, 0.4)");
-    streak.addColorStop(1, "rgba(220, 240, 255, 0)");
-    ctx.strokeStyle = streak;
-    ctx.lineCap = "round";
-    for (const [w, a] of [[anchor.r * 1.4, 0.35], [anchor.r * 0.5, 1]]) {
-      ctx.globalAlpha = alpha * a;
-      ctx.lineWidth = w;
-      ctx.beginPath();
-      ctx.moveTo(anchor.x, anchor.y);
-      ctx.lineTo(far.x, far.y);
-      ctx.stroke();
-    }
+  ctx.restore();
+}
+
+// Two thin glowing arcs orbiting the charging cube on tilted ellipses, and sparkles drifting around it.
+function drawOrbit(at: Anchor, level: number, t: number) {
+  const r = at.r * Math.max(0.3, level);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = level;
+  ctx.strokeStyle = `rgba(${GLASS_EDGE}, 0.85)`;
+  ctx.lineWidth = Math.max(1, r * 0.05);
+  ctx.lineCap = "round";
+  if (!dustLite) {
+    ctx.shadowColor = GLASS_GLOW;
+    ctx.shadowBlur = r * 0.25;
+  }
+  for (const [speed, tilt, phase] of [[1 / 500, 0.5, 0], [-1 / 650, -0.7, 2]]) {
+    const a = t * speed + phase;
+    ctx.beginPath();
+    ctx.ellipse(at.x, at.y, r * 1.8, r * 0.55, tilt, a, a + Math.PI * 1.1);
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "rgb(255, 235, 245)";
+  const size = Math.max(1.5, r * 0.07);
+  const count = dustLite ? SPARKLES_LITE : SPARKLES;
+  for (let i = 0; i < count; i++) {
+    const f = sparkleFrame(i, t);
+    ctx.globalAlpha = level * f.alpha;
+    ctx.fillRect(at.x + Math.cos(f.angle) * f.radius * r - size / 2, at.y + Math.sin(f.angle) * f.radius * r * 0.7 - size / 2, size, size);
+  }
+  ctx.restore();
+}
+
+// The cube's middle booms: a white cloud filling it, fading as the dust takes over.
+function drawBoom(at: Anchor, grow: number, level: number) {
+  const ball = at.r * (0.3 + 0.9 * grow);
+  ctx.save();
+  ctx.globalAlpha = level;
+  for (const [dx, dy, k] of BOOM_PUFFS) {
+    const x = at.x + dx * ball;
+    const y = at.y + dy * ball;
+    const r = ball * k;
+    const puff = ctx.createRadialGradient(x, y, 0, x, y, r);
+    puff.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+    puff.addColorStop(0.6, "rgba(255, 250, 252, 0.7)");
+    puff.addColorStop(1, "rgba(255, 245, 250, 0)");
+    ctx.fillStyle = puff;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
   ctx.restore();
 }
@@ -2090,7 +2091,7 @@ function draw(frame: VideoFrame, t: number) {
   } else if (latched === "hologram") {
     drawHologram(frame, t, holoStep);
   } else if (latched === "dustCube") {
-    drawDustCube(frame, t, cubeStep, hands, gesture !== null);
+    drawDustCube(t, cubeStep, hands, gesture !== null);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }

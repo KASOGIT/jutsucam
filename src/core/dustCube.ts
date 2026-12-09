@@ -1,5 +1,5 @@
 import type { Anchor, Point } from "./blade";
-import { type VanishState } from "./vanishStateMachine";
+import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
 
 export type DustCubeStep = { hands: boolean; cube: number; throw: number; boom: number; flash: number; dust: number; void: number };
 // A mote of dust in mask-normalised coordinates (0 to 1); `at` is the dust progress at which it breaks off.
@@ -7,32 +7,108 @@ export type Mote = { x: number; y: number; at: number; vx: number; vy: number };
 export type MoteFrame = { x: number; y: number; alpha: number };
 export type Sparkle = { angle: number; radius: number; alpha: number };
 
+// Inside the 2.5 s VANISH: the throw, the boom with its flash, then the cube turns to dust.
+const THROW_MS = 600;
+const BOOM_MS = 300;
+const FLASH_MS = 200;
 export const DUST_MS = 1400;
+const DUST_AT = THROW_MS + BOOM_MS;
+const RETURN_MS = 1200;
 export const MOTE_MS = 900;
+// The soft edge of the dust front, as a share of its progress.
 const DUST_SOFT = 0.08;
+// Where the thrown cube lands: its centre this share of the frame height above the hands, kept in the
+// middle band of the frame, with a half side enclosing head and torso.
+const TARGET_RISE = 0.15;
+const TARGET_HALF = 0.42;
+const TARGET_X: [number, number] = [0.3, 0.7];
+const TARGET_Y: [number, number] = [0.35, 0.65];
+// The cube is seen tilted forward and canted a little, like the reference frames.
+const TILT = 0.5;
+const CANT = 0.25;
+
+const ramp = (elapsed: number, duration: number) => Math.min(1, Math.max(0, elapsed / duration));
+const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(lo, v));
 
 export function createDustCubeController() {
+  let state: VanishState = "IDLE";
+  let enteredMs = 0;
   return {
-    update(_next: VanishState, _tMs: number): DustCubeStep {
-      return { hands: false, cube: 0, throw: 0, boom: 0, flash: 0, dust: 0, void: 0 };
+    update(next: VanishState, tMs: number): DustCubeStep {
+      if (next !== state) {
+        state = next;
+        enteredMs = tMs;
+      }
+      const e = tMs - enteredMs;
+      const off = { hands: false, cube: 0, throw: 0, boom: 0, flash: 0, dust: 0, void: 0 };
+      const held = { ...off, throw: 1, boom: 1, dust: 1, void: 1 };
+      switch (state) {
+        case "IDLE":
+          return off;
+        case "CHARGING":
+          return { ...off, hands: true, cube: ramp(e, CHARGE_MS) };
+        case "VANISH": {
+          const dust = ramp(e - DUST_AT, DUST_MS);
+          return {
+            hands: false,
+            cube: 1 - dust,
+            throw: ramp(e, THROW_MS),
+            boom: ramp(e - THROW_MS, BOOM_MS),
+            flash: e < THROW_MS ? 0 : 1 - ramp(e - THROW_MS, FLASH_MS),
+            dust,
+            void: 1,
+          };
+        }
+        case "VANISHED":
+          return held;
+        case "REAPPEAR":
+          return { ...held, void: 1 - ramp(e, RETURN_MS) };
+      }
     },
   };
 }
 
-export function cubeTarget(anchor: Anchor, _width: number, _height: number): Anchor {
-  return anchor;
+// The person's middle, read from the clasped hands at chest height.
+export function cubeTarget(anchor: Anchor, width: number, height: number): Anchor {
+  return {
+    x: clamp(anchor.x, [TARGET_X[0] * width, TARGET_X[1] * width]),
+    y: clamp(anchor.y - TARGET_RISE * height, [TARGET_Y[0] * height, TARGET_Y[1] * height]),
+    r: TARGET_HALF * height,
+  };
 }
 
-export function throwAnchor(from: Anchor, _to: Anchor, _u: number): Anchor {
-  return from;
+// The cube in flight: fast off the hands, settling on the person.
+export function throwAnchor(from: Anchor, to: Anchor, u: number): Anchor {
+  if (u >= 1) return to;
+  const k = 1 - (1 - u) ** 3;
+  return { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, r: from.r + (to.r - from.r) * k };
 }
 
-export function cubeVertices(center: Anchor, _spin: number): Point[] {
-  return Array.from({ length: 8 }, () => ({ x: center.x, y: center.y }));
+const CORNERS_3D = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+
+// A cube of half side r turned by spin about the vertical, tilted forward and canted, seen flat on.
+export function cubeVertices(center: Anchor, spin: number): Point[] {
+  const [cs, ss] = [Math.cos(spin), Math.sin(spin)];
+  const [ct, st] = [Math.cos(TILT), Math.sin(TILT)];
+  const [cc, sc] = [Math.cos(CANT), Math.sin(CANT)];
+  return CORNERS_3D.map(([a, b, c]) => {
+    const x1 = a * cs + c * ss;
+    const z1 = -a * ss + c * cs;
+    const y2 = b * ct - z1 * st;
+    return { x: center.x + (x1 * cc - y2 * sc) * center.r, y: center.y + (x1 * sc + y2 * cc) * center.r };
+  });
 }
 
-export function sparkleFrame(_i: number, _tMs: number): Sparkle {
-  return { angle: 0, radius: 0, alpha: 0 };
+// A sparkle drifting around the charging cube: its own orbit speed, distance and twinkle.
+export function sparkleFrame(i: number, tMs: number): Sparkle {
+  const seed = hash(i, 7);
+  const s = tMs / 1000;
+  const direction = i % 2 ? 1 : -1;
+  return {
+    angle: seed * 2 * Math.PI + direction * s * (0.4 + 0.6 * hash(i, 11)),
+    radius: 1.2 + 0.7 * hash(i, 13),
+    alpha: 0.5 + 0.5 * Math.sin(s * (2 + 3 * hash(i, 17)) + seed * 2 * Math.PI),
+  };
 }
 
 // Vertices 0-3 are the front ring, 4-7 the back ring in the same order.
@@ -95,9 +171,28 @@ function hash(x: number, y: number): number {
   return (h >>> 0) / 4294967296;
 }
 
-export function dustTimes(path: Float32Array, width: number, height: number, _center: Point, _noise: number, out?: Float32Array): Float32Array {
+// When each pixel inside the cube turns to dust, 0 to 1: its distance from the middle over the farthest
+// one's, blended with noise so the front crumbles. Outside the cube, never (Infinity).
+export function dustTimes(path: Float32Array, width: number, height: number, center: Point, noise: number, out?: Float32Array): Float32Array {
   const times = out && out.length === width * height ? out : new Float32Array(width * height);
-  for (let i = 0; i < times.length; i++) times[i] = path[i] ? 0 : Infinity;
+  let farthest = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (!path[i]) {
+        times[i] = Infinity;
+        continue;
+      }
+      times[i] = Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y);
+      farthest = Math.max(farthest, times[i]);
+    }
+  }
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (times[i] !== Infinity) times[i] = (farthest ? times[i] / farthest : 0) * (1 - noise) + hash(x, y) * noise;
+    }
+  }
   return times;
 }
 

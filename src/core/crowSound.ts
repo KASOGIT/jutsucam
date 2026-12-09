@@ -31,10 +31,12 @@ const BURST_S = 1.4;
 // The dust cube: a rumble through the charge, a whoosh as the prism extends, a boom with the flash, then
 // soft crumbling through the dust; a low rumble as the room comes back.
 const CUBE_CHARGE: SoundEvent = { at: 0, kind: "rumble", duration: 1, pitch: 0, gain: 0.4 };
-const CUBE_WHOOSH: SoundEvent = { at: 0.3, kind: "flap", duration: 0.6, pitch: 0, gain: 0.5 };
-const CUBE_BOOM: SoundEvent = { at: 0.9, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.8 };
+const CUBE_WHOOSH: SoundEvent = { at: 0, kind: "flap", duration: 0.6, pitch: 0, gain: 0.5 };
+const CUBE_BOOM: SoundEvent = { at: 0.6, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.8 };
 const CRUMBLES = 30;
-const CRUMBLE_FROM_S = 1.1;
+const CRUMBLE_FROM_S = 0.9;
+// The dust is done by 2.3 s, before the cue window ends.
+const CRUMBLE_TO_S = 2.3;
 const CUBE_END: SoundEvent = { at: 0, kind: "rumble", duration: 0.5, pitch: 0, gain: 0.3 };
 
 // Times in seconds from the cue; every sound ends inside the cue's window.
@@ -49,7 +51,7 @@ export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
     const events: SoundEvent[] = [CUBE_WHOOSH, CUBE_BOOM];
     for (let i = 0; i < CRUMBLES; i++) {
       const duration = 0.02 + 0.05 * rand();
-      events.push({ at: CRUMBLE_FROM_S + rand() * (SOUND_WINDOW_S.dustCube - CRUMBLE_FROM_S - duration), kind: "crackle", duration, pitch: 0, gain: 0.1 + 0.15 * rand() });
+      events.push({ at: CRUMBLE_FROM_S + rand() * (CRUMBLE_TO_S - CRUMBLE_FROM_S - duration), kind: "crackle", duration, pitch: 0, gain: 0.1 + 0.15 * rand() });
     }
     return events.sort((a, b) => a.at - b.at);
   }
