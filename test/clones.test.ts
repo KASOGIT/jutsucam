@@ -11,19 +11,24 @@ describe("activeJutsu", () => {
 });
 
 describe("canStart", () => {
-  const none = { plate: false, segmenter: false, hands: false };
+  const none = { plate: false, segmenter: false, hands: false, face: false };
   it("needs the plate for the crow vanish, the segmenter for the clones and the hand model for the blade", () => {
     expect(canStart("crowVanish", { ...none, plate: true })).toBe(true);
-    expect(canStart("crowVanish", { plate: false, segmenter: true, hands: true })).toBe(false);
+    expect(canStart("crowVanish", { plate: false, segmenter: true, hands: true, face: true })).toBe(false);
     expect(canStart("shadowClones", { ...none, segmenter: true })).toBe(true);
-    expect(canStart("shadowClones", { plate: true, segmenter: false, hands: true })).toBe(false);
+    expect(canStart("shadowClones", { plate: true, segmenter: false, hands: true, face: true })).toBe(false);
     expect(canStart("lightningBlade", { ...none, hands: true })).toBe(true);
-    expect(canStart("lightningBlade", { plate: true, segmenter: true, hands: false })).toBe(false);
+    expect(canStart("lightningBlade", { plate: true, segmenter: true, hands: false, face: true })).toBe(false);
   });
 
   it("needs the plate only for the substitution", () => {
     expect(canStart("substitution", { ...none, plate: true })).toBe(true);
-    expect(canStart("substitution", { plate: false, segmenter: true, hands: true })).toBe(false);
+    expect(canStart("substitution", { plate: false, segmenter: true, hands: true, face: true })).toBe(false);
+  });
+
+  it("needs the face model only for the fireball", () => {
+    expect(canStart("fireball", { ...none, face: true })).toBe(true);
+    expect(canStart("fireball", { plate: true, segmenter: true, hands: true, face: false })).toBe(false);
   });
 });
 

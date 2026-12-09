@@ -4,7 +4,7 @@ import { log } from "./log";
 
 const RESUME_TIMEOUT_MS = 300;
 // Playback level of the user's sound files, tuned by ear in a call.
-const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1, substitution: 1, substitutionEnd: 1 };
+const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1, substitution: 1, substitutionEnd: 1, fireballCharge: 1, fireball: 1, fireballEnd: 1 };
 
 // play takes the synthesized plan from the caller, so every mix plays the same one, and returns the cue's
 // length in seconds; effectLevel is the RMS of the effect bus over the last ~43 ms, 0 to 1.
@@ -93,7 +93,7 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
         src.start(start);
         return file.duration;
       }
-      for (const e of plan) (e.kind === "caw" ? caw : e.kind === "crackle" ? crackle : e.kind === "knock" ? knock : flap)(ctx, out, noise, e, start + e.at);
+      for (const e of plan) (e.kind === "caw" ? caw : e.kind === "crackle" ? crackle : e.kind === "knock" ? knock : e.kind === "rumble" ? rumble : flap)(ctx, out, noise, e, start + e.at);
       return SOUND_WINDOW_S[cue];
     },
     close() {
@@ -189,5 +189,25 @@ function crackle(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: Sound
   src.buffer = noise;
   src.connect(high);
   src.start(at, Math.random() * (1 - e.duration));
+  src.stop(at + e.duration);
+}
+
+// Fire gathering: low-passed noise whose cutoff and level rise through the event, then a short release.
+function rumble(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, at);
+  env.gain.linearRampToValueAtTime(e.gain, at + e.duration * 0.9);
+  env.gain.linearRampToValueAtTime(0.0001, at + e.duration);
+  env.connect(out);
+  const low = ctx.createBiquadFilter();
+  low.type = "lowpass";
+  low.frequency.setValueAtTime(200, at);
+  low.frequency.exponentialRampToValueAtTime(800, at + e.duration);
+  low.connect(env);
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.loop = true;
+  src.connect(low);
+  src.start(at);
   src.stop(at + e.duration);
 }

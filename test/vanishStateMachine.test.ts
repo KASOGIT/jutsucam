@@ -130,4 +130,37 @@ describe("vanishStateMachine", () => {
     expect(sm.update(true, 3650)).toBe("VANISHED");
     expect(sm.update(true, 4650)).toBe("VANISHED");
   });
+
+  describe("autoEndMs", () => {
+    // VANISHED at 3650 with the seal held, as in toVanished.
+    const auto = (ms: number | null) => {
+      const sm = createVanishStateMachine({ canArm: () => true, autoEndMs: () => ms });
+      for (const t of [0, 150, 1150, 3650]) sm.update(true, t);
+      return sm;
+    };
+
+    it("ends VANISHED by itself once the time is up, not a ms before", () => {
+      const sm = auto(3000);
+      expect(sm.update(false, 6649)).toBe("VANISHED");
+      expect(sm.update(false, 6650)).toBe("REAPPEAR");
+    });
+
+    it("still lets the gesture end it earlier", () => {
+      const sm = auto(3000);
+      sm.update(false, 3700);
+      expect(sm.update(true, 4000)).toBe("VANISHED");
+      expect(sm.update(true, 4999)).toBe("VANISHED");
+      expect(sm.update(true, 5000)).toBe("REAPPEAR");
+    });
+
+    it("goes straight on to REAPPEAR at 0", () => {
+      const sm = auto(0);
+      expect(sm.update(false, 3651)).toBe("REAPPEAR");
+    });
+
+    it("never ends by itself when null", () => {
+      const sm = auto(null);
+      expect(sm.update(false, 100000)).toBe("VANISHED");
+    });
+  });
 });

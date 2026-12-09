@@ -8,7 +8,7 @@ describe("crowSoundPlan", () => {
     const count = (cue: "vanish" | "reappear", kind: string) => crowSoundPlan(cue, Math.random).filter((e) => e.kind === kind).length;
     expect([count("vanish", "caw"), count("vanish", "flap")]).toEqual([4, 14]);
     expect([count("reappear", "caw"), count("reappear", "flap")]).toEqual([2, 10]);
-    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5 });
+    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5, fireballCharge: 1, fireball: 2.5, fireballEnd: 0.5 });
   });
 
   it("gives caws 0.25 to 0.4 s, 600 to 900 Hz and gain 0.3 to 0.45", () => {
@@ -64,6 +64,37 @@ describe("substitution", () => {
 
   it("only poofs on the return", () => {
     expect(crowSoundPlan("substitutionEnd", Math.random)).toEqual([poof]);
+  });
+});
+
+describe("fireball", () => {
+  it("rumbles low through the 1 s charge", () => {
+    expect(crowSoundPlan("fireballCharge", Math.random)).toEqual([{ at: 0, kind: "rumble", duration: 1, pitch: 0, gain: 0.5 }]);
+  });
+
+  it("roars with the jet, whooshes as the ball leaves, booms as it bursts", () => {
+    expect(crowSoundPlan("fireball", at(0.5)).filter((e) => e.kind === "flap")).toEqual([
+      { at: 0, kind: "flap", duration: 0.8, pitch: 0, gain: 0.5 },
+      { at: 0.8, kind: "flap", duration: 0.6, pitch: 0, gain: 0.4 },
+      { at: 1.4, kind: "flap", duration: 1, pitch: 0, gain: 0.9 },
+    ]);
+  });
+
+  it("crackles 20 times through the burst, 1.4 to 2.5 s, in time order", () => {
+    for (const r of [0, 0.5, 0.999999]) {
+      const plan = crowSoundPlan("fireball", at(r));
+      const crackles = plan.filter((e) => e.kind === "crackle");
+      expect(crackles).toHaveLength(20);
+      expect(plan).toHaveLength(23);
+      for (const e of crackles) expect(e.at).toBeGreaterThanOrEqual(1.4);
+      for (const e of plan) expect(e.at + e.duration).toBeLessThanOrEqual(2.5);
+    }
+    const plan = crowSoundPlan("fireball", Math.random);
+    expect(plan.map((e) => e.at)).toEqual([...plan.map((e) => e.at)].sort((a, b) => a - b));
+  });
+
+  it("only poofs at the end", () => {
+    expect(crowSoundPlan("fireballEnd", Math.random)).toEqual([{ at: 0, kind: "flap", duration: 0.35, pitch: 0, gain: 0.6 }]);
   });
 });
 

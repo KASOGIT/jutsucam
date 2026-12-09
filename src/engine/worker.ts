@@ -11,6 +11,7 @@ import type { SoundCue } from "../core/crowSound";
 import { activeJutsu, canStart, cloneLayout, createCloneController, cutoutAlpha, personBox, pickDelayed, type Box, type CloneStep, type CloneTransform } from "../core/clones";
 import { puffFrame, spawnPuff, type PuffParticle } from "../core/smoke";
 import { createSubstitutionController, logDrop, logLayout, type SubstitutionStep } from "../core/substitution";
+import { type Aim, autoEndMs, breathFire, burstFrame, type CastMode, castMode, createFireballController, detachedBall, edgePoint, type Ember, emberFrame, fireballBall, type FireballStep, headAim, launchPoint, mouthAnchor } from "../core/fireball";
 import { drawLog } from "./logSprite";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, pinwheelBlades, type SharinganEye, sharinganEyes, spinRate, TOMOE_RING, tomoePoints } from "../core/sharingan";
@@ -148,8 +149,9 @@ const hasPlate = () => plate !== null && plateFits(plate, canvas.width, canvas.h
 let latched: JutsuId = "crowVanish";
 // The jutsu the gesture being made would start (IDLE only); null when no gesture is made.
 let candidate: JutsuId | null = null;
-const canArm = () => candidate !== null && canStart(candidate, { plate: hasPlate(), segmenter: segmenter !== null, hands: handLandmarker !== null });
-let machine = createVanishStateMachine({ canArm });
+const canArm = () => candidate !== null && canStart(candidate, { plate: hasPlate(), segmenter: segmenter !== null, hands: handLandmarker !== null, face: faceLandmarker !== null });
+const machineDeps = { canArm, autoEndMs: () => autoEndMs(latched) };
+let machine = createVanishStateMachine(machineDeps);
 let effects = createEffectController();
 let clones = createCloneController();
 // Past cutouts of the person (frame through the mask), newest written over the oldest; NaN marks an empty slot.
@@ -180,6 +182,20 @@ let logSprite: OffscreenCanvas | null = null;
 // Set when the sprite threw: plate only until IDLE, so the error prints once.
 let logFailed = false;
 let stateSinceMs = 0;
+// Fireball: the mouth seen while charging (where the ball starts), embers drawn into it, the end smoke,
+// a cached soft flame blob, and a switch to gradients only when the flames cost too much.
+const fireball = createFireballController();
+const mouthSmooth = createAnchorSmoother();
+let fireOrigin: Anchor | null = null;
+// Where the head points (smoothed), and the cast picked from it as the ball leaves: sideways or at the camera.
+let fireAim: Aim | null = null;
+let fireMode: CastMode | null = null;
+let embers: { ember: Ember; born: number }[] = [];
+let lastEmberMs = -Infinity;
+let firePuffs: PuffParticle[][] | null = null;
+let fireBlob: OffscreenCanvas | null = null;
+let fireMs: number[] = [];
+let fireLite = false;
 
 let lastState = "IDLE";
 let tomoeSpin = createTomoeSpin();
@@ -198,11 +214,14 @@ function resetSession() {
   seal = createSignSealDetector();
   freshSign = null;
   shownSign = null;
-  machine = createVanishStateMachine({ canArm });
+  machine = createVanishStateMachine(machineDeps);
   effects = createEffectController();
   clones = createCloneController();
   blade = createBladeController();
   resetBlade();
+  resetFireball();
+  // A slow machine stays on gradients for the whole camera session, not just the fireball that tripped it.
+  fireLite = false;
   latched = "crowVanish";
   resetClones();
   fps = createFpsCounter();
@@ -213,6 +232,7 @@ function resetSession() {
   crowMs = [];
   atmosphereMs = [];
   cloneMs = [];
+  fireMs = [];
   boltOrigins = null;
   crows = null;
   feathers = null;
@@ -966,6 +986,247 @@ function drawSubstitution(frame: VideoFrame, t: number, state: VanishState, step
   renderPuffs(subPuffs, step.puffMs);
 }
 
+function resetFireball() {
+  mouthSmooth.reset();
+  fireOrigin = null;
+  fireAim = null;
+  fireMode = null;
+  embers = [];
+  lastEmberMs = -Infinity;
+  firePuffs = null;
+}
+
+const EMBER_EVERY_MS = 30;
+const FIRE_BLOBS = 150;
+const BLOB_MAX = 0.15;
+const FIRE_LITE_MS = 8;
+const FIRE_PUFF_AT = [0.3, 0.5, 0.7];
+
+// Fire gathers at the mouth while charging. Head turned: a jet grows the way the head points, the ball at its tip
+// detaches, flies to the frame edge and bursts there. Facing the camera: the ball swells at the mouth, flies at the
+// camera and bursts full screen. Smoke follows. The face model runs until the ball is gone.
+function drawFireball(frame: VideoFrame, t: number, step: FireballStep) {
+  const { width, height } = canvas;
+  if (step.jet > 0) fireMode ??= castMode(fireAim);
+  // At the camera the face model stops after the charge; sideways it keeps following the head.
+  if (step.face && fireMode !== "camera") {
+    const landmarks = faceLandmarks(frame, t);
+    fireOrigin = mouthSmooth.update(mouthAnchor(landmarks, width, height), t) ?? fireOrigin;
+    fireAim = smoothAim(fireAim, headAim(landmarks, width, height));
+  }
+  const origin = launchPoint(fireOrigin, width, height);
+  const active = step.jet > 0 && step.burst < 1;
+  const start = performance.now();
+  ctx.save();
+  if (step.charge > 0) drawFireCharge(origin, t, step.charge);
+  drawEmbers(t);
+  if (fireMode === "side" && fireAim) drawSideCast(origin, fireAim, t, step);
+  else if (active) drawCameraCast(origin, t, step);
+  if (step.smoke > 0 && fireMode !== "side") {
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = `rgba(60, 56, 52, ${0.35 * step.smoke})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+  ctx.restore();
+  if (active) fireMs.push(performance.now() - start);
+  if (step.puffMs === null) {
+    firePuffs = null;
+    return;
+  }
+  if (fireMode === "side" && fireAim) {
+    const end = sideBallAt(origin, fireAim, 1);
+    firePuffs ??= [spawnPuff(end.x, end.y, 1.5 * end.r, Math.random)];
+  } else firePuffs ??= FIRE_PUFF_AT.map((f) => spawnPuff(f * width, 0.55 * height, 0.35 * width, Math.random));
+  renderPuffs(firePuffs, step.puffMs);
+}
+
+// The detached ball `u` of the way from the jet tip to the frame edge the head points at.
+function sideBallAt(origin: Anchor, aim: Aim, u: number): Anchor {
+  const { width, height } = canvas;
+  const jet = breathFire(origin, aim, width, height, 1);
+  return detachedBall(jet.ball, edgePoint(jet.tip, aim, width, height), height, u);
+}
+
+function drawSideCast(origin: Anchor, aim: Aim, t: number, step: FireballStep) {
+  const { width, height } = canvas;
+  if (step.jet > 0 && step.flight === 0) {
+    const { ball } = breathFire(origin, aim, width, height, step.jet);
+    drawStream(origin, ball, t, 1);
+    drawFire(ball, t, 1);
+  } else if (step.flight > 0 && step.flight < 1) {
+    // The jet dies out behind the ball as it leaves.
+    drawStream(origin, breathFire(origin, aim, width, height, 1).ball, t, 1 - step.flight);
+    drawFire(sideBallAt(origin, aim, step.flight), t, 1);
+  } else if (step.flight === 1 && step.burst < 1) drawBurst(burstFrame(sideBallAt(origin, aim, 1), step.burst), t);
+}
+
+function drawCameraCast(origin: Anchor, t: number, step: FireballStep) {
+  const { width, height } = canvas;
+  const launch = { ...origin, r: 1.5 * origin.r };
+  if (step.flight === 0) drawFire({ ...origin, r: origin.r * (0.5 + step.jet) }, t, 1);
+  else if (step.flight < 1) drawFire(fireballBall(launch, width, height, step.flight), t, 1);
+  else {
+    // Burst on the screen: a flash over the whole frame, the fire fading under it.
+    const alpha = 1 - step.burst;
+    drawFire(fireballBall(launch, width, height, 1), t, alpha * alpha);
+    ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = `rgba(255, 200, 120, ${0.6 * alpha})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+}
+
+// An expanding fireball with a bright flash around it, fading out.
+function drawBurst(burst: { x: number; y: number; r: number; alpha: number }, t: number) {
+  if (burst.alpha <= 0) return;
+  drawFire(burst, t, burst.alpha);
+  ctx.globalCompositeOperation = "lighter";
+  const flash = ctx.createRadialGradient(burst.x, burst.y, 0, burst.x, burst.y, burst.r * 1.4);
+  flash.addColorStop(0, `rgba(255, 230, 170, ${0.7 * burst.alpha})`);
+  flash.addColorStop(1, "rgba(255, 120, 30, 0)");
+  ctx.fillStyle = flash;
+  ctx.fillRect(burst.x - burst.r * 1.4, burst.y - burst.r * 1.4, burst.r * 2.8, burst.r * 2.8);
+}
+
+const AIM_EASE = 0.3;
+const AIM_MIN_TURN = 0.1;
+
+// Eases toward the new aim so the stream sweeps instead of jittering; keeps the last one when the face is lost,
+// and keeps the last direction when facing the camera (a near-zero normal points nowhere reliable).
+function smoothAim(last: Aim | null, next: Aim | null): Aim | null {
+  if (!next) return last;
+  if (!last) return next;
+  if (next.turn < AIM_MIN_TURN) return { ...last, turn: last.turn + (next.turn - last.turn) * AIM_EASE };
+  const x = last.x + (next.x - last.x) * AIM_EASE;
+  const y = last.y + (next.y - last.y) * AIM_EASE;
+  const len = Math.hypot(x, y);
+  return { x: len ? x / len : next.x, y: len ? y / len : next.y, turn: last.turn + (next.turn - last.turn) * AIM_EASE };
+}
+
+const STREAM_BLOBS = 28;
+
+// A tapered jet of flame from the mouth to the ball, flickering along its length.
+function drawStream(mouth: Anchor, ball: Anchor, t: number, alpha: number) {
+  const blob = flameBlob();
+  ctx.globalCompositeOperation = "lighter";
+  const dx = ball.x - mouth.x;
+  const dy = ball.y - mouth.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const s = t / 1000;
+  // Gradients-only fallback: a quarter of the blobs, still reading as a stream.
+  for (let i = 0; i < STREAM_BLOBS; i += fireLite ? 4 : 1) {
+    const f = i / (STREAM_BLOBS - 1);
+    const wave = Math.sin(s * 9 + i * 0.9) * 0.15 * (0.3 * mouth.r + f * 0.2 * ball.r);
+    const x = mouth.x + dx * f - (dy / len) * wave;
+    const y = mouth.y + dy * f + (dx / len) * wave;
+    const size = 0.3 * mouth.r + (0.5 * ball.r - 0.3 * mouth.r) * f;
+    ctx.globalAlpha = alpha * (0.55 + 0.25 * flameRand(i, 7 + Math.floor(s * 20) % 3));
+    ctx.drawImage(blob, x - size, y - size, size * 2, size * 2);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawFireCharge(origin: Anchor, t: number, charge: number) {
+  const { width, height } = canvas;
+  ctx.globalCompositeOperation = "screen";
+  const light = ctx.createRadialGradient(origin.x, origin.y, 0, origin.x, origin.y, origin.r * 6);
+  light.addColorStop(0, `rgba(255, 140, 40, ${0.3 * charge})`);
+  light.addColorStop(1, "rgba(255, 140, 40, 0)");
+  ctx.fillStyle = light;
+  ctx.fillRect(0, 0, width, height);
+  ctx.globalCompositeOperation = "lighter";
+  const flicker = 0.85 + 0.15 * Math.sin(t / 29);
+  const radius = origin.r * (0.8 + 1.7 * charge);
+  const glow = ctx.createRadialGradient(origin.x, origin.y, 0, origin.x, origin.y, radius);
+  glow.addColorStop(0, `rgba(255, 240, 180, ${0.9 * charge * flicker})`);
+  glow.addColorStop(0.4, `rgba(255, 140, 30, ${0.6 * charge * flicker})`);
+  glow.addColorStop(1, "rgba(255, 60, 0, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(origin.x, origin.y, radius, 0, Math.PI * 2);
+  ctx.fill();
+  if (t - lastEmberMs < EMBER_EVERY_MS) return;
+  lastEmberMs = t;
+  const angle = Math.random() * Math.PI * 2;
+  const dist = origin.r * (2 + 2 * Math.random());
+  embers.push({ ember: { start: { x: origin.x + Math.cos(angle) * dist, y: origin.y + Math.sin(angle) * dist }, mouth: { x: origin.x, y: origin.y } }, born: t });
+}
+
+function drawEmbers(t: number) {
+  if (!embers.length) return;
+  ctx.globalCompositeOperation = "lighter";
+  const alive: typeof embers = [];
+  for (const e of embers) {
+    const f = emberFrame(e.ember, t - e.born);
+    if (!f) continue;
+    alive.push(e);
+    ctx.fillStyle = `rgba(255, 170, 60, ${f.alpha})`;
+    ctx.fillRect(f.x - 2, f.y - 2, 4, 4);
+  }
+  embers = alive;
+}
+
+// Fixed pseudo-random value in [0, 1) per flame and channel, so the flames keep their place frame to frame.
+const flameRand = (i: number, k: number) => {
+  const s = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+};
+
+// An opaque body (it hides the person), swirling flames over it, a bright flickering core.
+function drawFire(ball: Anchor, t: number, alpha: number) {
+  ctx.globalCompositeOperation = "source-over";
+  const wobble = ball.r * 0.04;
+  const body = ctx.createRadialGradient(ball.x + Math.sin(t / 97) * wobble, ball.y + Math.sin(t / 131) * wobble, 0, ball.x, ball.y, ball.r);
+  body.addColorStop(0, `rgba(255, 220, 120, ${alpha})`);
+  body.addColorStop(0.55, `rgba(255, 110, 20, ${alpha})`);
+  body.addColorStop(0.85, `rgba(200, 40, 0, ${0.85 * alpha})`);
+  body.addColorStop(1, "rgba(120, 20, 0, 0)");
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalCompositeOperation = "lighter";
+  if (!fireLite) drawFlames(ball, t, alpha);
+  const flicker = 0.8 + 0.2 * Math.sin(t / 37);
+  const core = ctx.createRadialGradient(ball.x, ball.y, 0, ball.x, ball.y, ball.r * 0.45);
+  core.addColorStop(0, `rgba(255, 255, 230, ${0.8 * alpha * flicker})`);
+  core.addColorStop(1, "rgba(255, 200, 80, 0)");
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(ball.x, ball.y, ball.r * 0.45, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function flameBlob(): OffscreenCanvas {
+  if (!fireBlob) {
+    fireBlob = new OffscreenCanvas(64, 64);
+    const g = fireBlob.getContext("2d")!;
+    const blob = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    blob.addColorStop(0, "rgba(255, 170, 60, 1)");
+    blob.addColorStop(1, "rgba(255, 60, 0, 0)");
+    g.fillStyle = blob;
+    g.fillRect(0, 0, 64, 64);
+  }
+  return fireBlob;
+}
+
+function drawFlames(ball: Anchor, t: number, alpha: number) {
+  const fireBlob = flameBlob();
+  const maxSize = BLOB_MAX * canvas.height;
+  const s = t / 1000;
+  for (let i = 0; i < FIRE_BLOBS; i++) {
+    const angle = flameRand(i, 1) * Math.PI * 2 + s * (0.5 + flameRand(i, 2)) * (i % 2 ? 1 : -1);
+    const dist = ball.r * 0.85 * Math.sqrt(flameRand(i, 3));
+    // Each flame rises and shrinks over its own cycle, then starts again.
+    const life = (s * (0.8 + flameRand(i, 4)) + flameRand(i, 5)) % 1;
+    const size = Math.min(maxSize, ball.r * (0.15 + 0.25 * flameRand(i, 6))) * (1 - 0.5 * life);
+    const x = ball.x + Math.cos(angle) * dist;
+    const y = ball.y + Math.sin(angle) * dist - life * ball.r * 0.2;
+    ctx.globalAlpha = alpha * 0.5 * (1 - life);
+    ctx.drawImage(fireBlob, x - size, y - size, size * 2, size * 2);
+  }
+  ctx.globalAlpha = 1;
+}
+
 function drawLogAt(rect: { x: number; y: number; w: number; h: number }, dy: number, angle: number) {
   if (logFailed) return;
   const w = Math.max(1, Math.round(rect.w));
@@ -1049,7 +1310,7 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
   }
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
-  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
   const now = performance.now();
@@ -1188,7 +1449,10 @@ const CUES: Record<JutsuId, [SoundCue, SoundCue]> = {
   shadowClones: ["clones", "clonesPop"],
   lightningBlade: ["blade", "bladeEnd"],
   substitution: ["substitution", "substitutionEnd"],
+  fireball: ["fireball", "fireballEnd"],
 };
+// Played as the charge starts, for the jutsus that have one.
+const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge" };
 
 function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
@@ -1201,6 +1465,7 @@ function draw(frame: VideoFrame, t: number) {
     resetClones();
     resetBlade();
     subPuffs = null;
+    resetFireball();
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -1235,6 +1500,7 @@ function draw(frame: VideoFrame, t: number) {
   const step = clones.update(state, t);
   const bladeStep = blade.update(state, t);
   const subStep = substitution.update(state, t);
+  const fireStep = fireball.update(state, t);
   if (state !== lastState) {
     stateSinceMs = t;
     dissolveLock.reset();
@@ -1253,8 +1519,14 @@ function draw(frame: VideoFrame, t: number) {
       subBox = null;
       subPuffs = null;
       logFailed = false;
+      resetFireball();
     }
     const volume = cueVolume(settings.sound);
+    const chargeCue = state === "CHARGING" ? CHARGE_CUES[latched] : undefined;
+    if (volume !== null && chargeCue) {
+      log(`cue ${chargeCue} (${latched}, ${state})`);
+      send({ type: "cue", cue: chargeCue, volume, monitor: settings.sound.monitor });
+    }
     if (volume !== null && (state === "VANISH" || state === "REAPPEAR")) {
       const appear = state === "VANISH";
       const cue = CUES[latched][appear ? 0 : 1];
@@ -1270,6 +1542,8 @@ function draw(frame: VideoFrame, t: number) {
     drawBlade(t, bladeStep, hands, gesture !== null);
   } else if (latched === "substitution") {
     drawSubstitution(frame, t, state, subStep);
+  } else if (latched === "fireball") {
+    drawFireball(frame, t, fireStep);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }
@@ -1293,7 +1567,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
-const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst" };
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire" };
 
 // Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
 // distance to the live pose and the longest stretch in the last 5 s where the live count differed.
@@ -1326,7 +1600,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`JUTSUCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(templates.crowVanish ? "sign replaced by gesture" : shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
@@ -1346,7 +1620,11 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
 function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, ${shownFps} fps`);
+    if (!fireLite && fireMs.length && Number(avg(fireMs)) > FIRE_LITE_MS) {
+      fireLite = true;
+      log(`fire over ${FIRE_LITE_MS} ms a frame: flames off, gradients only`);
+    }
     signMs = [];
     segMs = [];
     faceMs = [];
@@ -1354,6 +1632,7 @@ function report(t: number) {
     crowMs = [];
     atmosphereMs = [];
     cloneMs = [];
+    fireMs = [];
     lastReportMs = t;
   }
 }
@@ -1398,7 +1677,7 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 let soundFiles: Promise<[SoundCue, ArrayBuffer][]> | null = null;
 const loadSoundFiles = () =>
   Promise.all(
-    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd"] as const).map((cue) =>
+    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd"] as const).map((cue) =>
       fetch(`sounds/${cue}.mp3`)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null)

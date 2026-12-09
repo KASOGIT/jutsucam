@@ -7,7 +7,8 @@ export const VANISH_MS = 2500;
 const REAPPEAR_HOLD_MS = 1000;
 export const REAPPEAR_MS = 2000;
 
-export function createVanishStateMachine(deps: { canArm: () => boolean }) {
+// autoEndMs: how long VANISHED lasts before it ends by itself; null (or absent) waits for the gesture.
+export function createVanishStateMachine(deps: { canArm: () => boolean; autoEndMs?: () => number | null }) {
   let state: VanishState = "IDLE";
   let enteredMs = 0;
   let sealSinceMs: number | null = null;
@@ -50,9 +51,11 @@ export function createVanishStateMachine(deps: { canArm: () => boolean }) {
         case "VANISH":
           if (tMs - enteredMs >= VANISH_MS) enter("VANISHED", tMs, seal);
           break;
-        case "VANISHED":
-          if (released && heldFor(seal, tMs) >= REAPPEAR_HOLD_MS) enter("REAPPEAR", tMs, seal);
+        case "VANISHED": {
+          const auto = deps.autoEndMs?.() ?? null;
+          if ((released && heldFor(seal, tMs) >= REAPPEAR_HOLD_MS) || (auto !== null && tMs - enteredMs >= auto)) enter("REAPPEAR", tMs, seal);
           break;
+        }
         case "REAPPEAR":
           if (tMs - enteredMs >= REAPPEAR_MS) enter("IDLE", tMs, seal);
           break;
