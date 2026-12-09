@@ -5,22 +5,91 @@ export type Sample = { hands: Point[][]; aspect: number };
 export type Recordings = Partial<Record<RecordedJutsu, Sample[]>>;
 export type RecordStep = { done: false } | { done: true; samples: Sample[] } | { done: true; error: string };
 
-export function normalizePose(_hands: Point[][], _aspect: number): Float32Array | null {
-  return null;
+const POINTS = 21;
+const PALM = [0, 5, 9, 13, 17];
+const RECORDED: RecordedJutsu[] = ["shadowClones", "lightningBlade"];
+
+// A pose as 42 values per hand: x scaled by the frame aspect (so the shape is the one in pixels),
+// centred on the mean palm centre of the hands and scaled by the mean wrist to landmark 9 distance.
+// No rotation or handedness invariance: a gesture is held the way it was recorded.
+export function normalizePose(hands: Point[][], aspect: number): Float32Array | null {
+  if (hands.length === 0) return null;
+  const px = hands.map((hand) => hand.map((p) => ({ x: p.x * aspect, y: p.y })));
+  let cx = 0;
+  let cy = 0;
+  let scale = 0;
+  for (const hand of px) {
+    for (const i of PALM) {
+      cx += hand[i].x / (PALM.length * px.length);
+      cy += hand[i].y / (PALM.length * px.length);
+    }
+    scale += Math.hypot(hand[9].x - hand[0].x, hand[9].y - hand[0].y) / px.length;
+  }
+  const out = new Float32Array(px.length * POINTS * 2);
+  px.forEach((hand, h) =>
+    hand.forEach((p, i) => {
+      out[(h * POINTS + i) * 2] = (p.x - cx) / scale;
+      out[(h * POINTS + i) * 2 + 1] = (p.y - cy) / scale;
+    }),
+  );
+  return out;
 }
 
-export function poseDistance(_a: Float32Array, _b: Float32Array): number {
-  return -1;
+function rms(a: Float32Array, b: Float32Array, bOffset: (i: number) => number): number {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 2) {
+    const j = bOffset(i);
+    sum += (a[i] - b[j]) ** 2 + (a[i + 1] - b[j + 1]) ** 2;
+  }
+  return Math.sqrt(sum / (a.length / 2));
 }
 
-export function createRecorder(_durationMs: number, _minSamples: number) {
+// RMS point distance between two normalised poses; for two hands, the smaller over both hand orders.
+export function poseDistance(a: Float32Array, b: Float32Array): number {
+  if (a.length !== b.length) return Infinity;
+  const same = rms(a, b, (i) => i);
+  if (a.length === POINTS * 2) return same;
+  const half = POINTS * 2;
+  return Math.min(same, rms(a, b, (i) => (i + half) % a.length));
+}
+
+// Collects the frames with hands for durationMs from the first push, then keeps the majority hand
+// count (two hands on a tie): fewer than minSamples kept is "no hands seen".
+export function createRecorder(durationMs: number, minSamples: number) {
+  let startMs: number | null = null;
+  const seen: Sample[] = [];
   return {
-    push(_sample: Sample, _tMs: number): RecordStep {
-      return { done: false };
+    push(sample: Sample, tMs: number): RecordStep {
+      startMs ??= tMs;
+      if (tMs - startMs < durationMs) {
+        if (sample.hands.length > 0) seen.push(sample);
+        return { done: false };
+      }
+      const ones = seen.filter((x) => x.hands.length === 1);
+      const twos = seen.filter((x) => x.hands.length === 2);
+      const kept = ones.length > twos.length ? ones : twos;
+      return kept.length >= minSamples ? { done: true, samples: kept } : { done: true, error: "no hands seen" };
     },
   };
 }
 
-export function readRecordings(_raw: unknown): Recordings {
-  return { shadowClones: [] };
+const isPoint = (p: unknown): p is Point => typeof p === "object" && p !== null && Number.isFinite((p as Point).x) && Number.isFinite((p as Point).y);
+const isHand = (h: unknown): h is Point[] => Array.isArray(h) && h.length === POINTS && h.every(isPoint);
+const isSample = (s: unknown): s is Sample => {
+  if (typeof s !== "object" || s === null) return false;
+  const { hands, aspect } = s as Sample;
+  return Array.isArray(hands) && (hands.length === 1 || hands.length === 2) && hands.every(isHand) && Number.isFinite(aspect) && aspect > 0;
+};
+
+// Recordings read back from storage: unknown jutsus, malformed samples and empty lists are dropped.
+export function readRecordings(raw: unknown): Recordings {
+  const out: Recordings = {};
+  if (typeof raw !== "object" || raw === null) return out;
+  for (const jutsu of RECORDED) {
+    const list = (raw as Record<string, unknown>)[jutsu];
+    if (!Array.isArray(list)) continue;
+    const samples = list.filter(isSample);
+    if (samples.length > 0) out[jutsu] = samples;
+  }
+  return out;
 }
