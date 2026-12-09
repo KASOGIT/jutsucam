@@ -907,7 +907,7 @@ const HOLO_LITE_MS = 8;
 const HOLO_STRIPS = 12;
 const HOLO_GREEN = "rgb(60, 255, 140)";
 const HOLO_PURPLE = "rgb(170, 70, 255)";
-// The rainbow bands start a little above the middle of the person and run down to the frame bottom.
+// The rainbow bands start just past the middle of the person box (below the shoulders) and run to the frame bottom.
 const HOLO_BANDS_FROM = 0.55;
 const holoHue = (f: number) => `hsl(${Math.round(f * 360)}, 100%, 55%)`;
 
@@ -916,10 +916,12 @@ const holoHue = (f: number) => `hsl(${Math.round(f * 360)}, 100%, 55%)`;
 // glitch sideways, and pale glowing eyes. While it forms it flickers.
 function drawHologram(frame: VideoFrame, t: number, state: VanishState, step: HologramStep) {
   if (step.level <= 0 || !segmenter) return;
-  const start = performance.now();
+  // Timed without the two models, so the lite switch weighs only the drawing.
+  let drawMs = 0;
   let masked = false;
   try {
     segmentMask(frame, t, (confidence, mask) => {
+      const start = performance.now();
       const { width: w, height: h } = mask;
       sizeTo(cutMask, w, h);
       cutPixels = cutoutAlpha(confidence, cutPixels);
@@ -934,6 +936,7 @@ function drawHologram(frame: VideoFrame, t: number, state: VanishState, step: Ho
       holoEdgeCtx.putImageData(new ImageData(holoPixels, w, h), 0, 0);
       personAt = personBox(confidence, w, h);
       masked = true;
+      drawMs = performance.now() - start;
     });
   } catch (err) {
     logError(`segmenter failed, hologram off: ${err}`);
@@ -941,6 +944,7 @@ function drawHologram(frame: VideoFrame, t: number, state: VanishState, step: Ho
     segmenter = null;
   }
   if (!masked) return;
+  const start = performance.now();
   const { width, height } = canvas;
   const g = holoLayerCtx;
   sizeTo(holoLayer, width, height);
@@ -989,12 +993,13 @@ function drawHologram(frame: VideoFrame, t: number, state: VanishState, step: Ho
     const y1 = Math.floor(((i + 1) * height) / HOLO_STRIPS);
     ctx.drawImage(holoLayer, 0, y0, width, y1 - y0, dx, y0, width, y1 - y0);
   });
+  drawMs += performance.now() - start;
   if (step.face) {
     const landmarks = faceLandmarks(frame, t);
     if (landmarks) drawIrisGlow(landmarks, 1, HOLO_EYE);
   }
   ctx.restore();
-  holoMs.push(performance.now() - start);
+  holoMs.push(drawMs);
 }
 
 // The edge, filled with one color at mask size.
@@ -1734,6 +1739,8 @@ function draw(frame: VideoFrame, t: number) {
       subPuffs = null;
       logFailed = false;
       resetFireball();
+      // The full-size hologram layer is a few MB: give it back between casts.
+      sizeTo(holoLayer, 1, 1);
     }
     const volume = cueVolume(settings.sound);
     const chargeCue = state === "CHARGING" ? CHARGE_CUES[latched] : undefined;

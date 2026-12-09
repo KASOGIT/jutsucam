@@ -135,6 +135,15 @@ describe("edgeBand", () => {
     expect(edgeBand(disc, W, H, 2)).not.toEqual(a);
   });
 
+  it("does not light the frame border where the person is cut off by it", () => {
+    const bottom = new Float32Array(W * H);
+    for (let y = H / 2; y < H; y++) for (let x = 16; x < 48; x++) bottom[y * W + x] = 1;
+    const band = edgeBand(bottom, W, H, 1);
+    expect(at(band, 32, H - 1)).toBe(0);
+    expect(at(band, 32, H / 2)).toBeGreaterThan(0);
+    expect(at(band, 16, H - 1)).toBeGreaterThan(0);
+  });
+
   it("reuses the output buffer when it fits", () => {
     const out = new Float32Array(W * H);
     expect(edgeBand(disc, W, H, 1, out)).toBe(out);

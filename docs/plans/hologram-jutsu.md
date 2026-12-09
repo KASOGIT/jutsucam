@@ -49,10 +49,10 @@ B1: canvas compositing with the noisy edge band in core. Keep C in reserve in ca
 ## Spec
 - `JutsuId` gains `"hologram"`. It is recorded in the popup like the others. `canStart` needs the segmenter and the face model.
 - `src/core/hologram.ts`:
-  - `hologramLevel(state, t)`: CHARGING ramps from 0 to 1 over the charge with a flicker; VANISH reaches 1 by 300 ms; VANISHED is 1; REAPPEAR reaches 0 by 300 ms; IDLE is 0.
-  - `jitterOffsets(seed, strips)` and `rimOffsets(seed)`: the same seed gives the same offsets, bounded by a maximum. The seed is `floor(t/50)`.
+  - `createHologramController().update(state, t)` gives `{ level, segmenter, face }`: CHARGING ramps from 0 to 1 over the charge; VANISH and VANISHED are 1; REAPPEAR reaches 0 by 300 ms; IDLE is 0. The models run while charging or while the level is above 0. The worker adds the flicker while charging.
+  - `jitterOffsets(seed, strips, max)` and `rimOffsets(seed, max)`: the same seed gives the same offsets, bounded by the maximum. The worker seeds them with `floor(t/90)` and `floor(t/80)`.
   - `bandPhase(t)`: periodic.
-  - `edgeAlpha(mask, w, h, seed, out)`: 0 deep inside and outside, above 0 on the boundary.
+  - `edgeBand(mask, w, h, seed, out)`: 0 deep inside and outside, above 0 on the boundary, and 0 on the frame border.
 - `mulberry32` is exported once, from a shared module, and `blade.ts` and `lightning.ts` import it.
 - Worker `drawHologram`:
   - the room dimmed toward blue-grey;
@@ -61,7 +61,7 @@ B1: canvas compositing with the noisy edge band in core. Keep C in reserve in ca
   - the bands below the shoulders;
   - white-cyan glowing eyes, from the eye-glow gradient factored out of `eyeGlow` with a color parameter (crow vanish keeps its red);
   - a strip jitter;
-  - a `holoMs` timer with a lite mode that drops the bands and the RGB split above 8 ms.
+  - a `holoMs` timer for the drawing only (without the segmenter and the face model), with a lite mode that drops the bands and the RGB split above 8 ms.
 - Sounds: the `hologram` cue on VANISH and `hologramEnd` on REAPPEAR, generated, overridable by `sounds/hologram.mp3` and `sounds/hologramEnd.mp3`.
 - A popup card "Hologram", and the README and CLAUDE.md updated.
 
