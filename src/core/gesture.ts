@@ -11,7 +11,7 @@ const RECORDED: RecordedJutsu[] = ["shadowClones", "lightningBlade"];
 
 // A pose as 42 values per hand: x scaled by the frame aspect (so the shape is the one in pixels),
 // centred on the mean palm centre of the hands and scaled by the mean wrist to landmark 9 distance.
-// No rotation or handedness invariance: a gesture is held the way it was recorded.
+// No handedness invariance; rotation is aligned in poseDistance, up to 30 degrees.
 export function normalizePose(hands: Point[][], aspect: number): Float32Array | null {
   if (hands.length === 0) return null;
   const px = hands.map((hand) => hand.map((p) => ({ x: p.x * aspect, y: p.y })));
@@ -35,16 +35,32 @@ export function normalizePose(hands: Point[][], aspect: number): Float32Array | 
   return out;
 }
 
+const MAX_TILT = Math.PI / 6;
+
+// RMS distance after turning b by the rotation that best fits it onto a (least squares, both poses are
+// centred), clamped to 30 degrees either way: a leaning body still matches, a pose turned further does not.
 function rms(a: Float32Array, b: Float32Array, bOffset: (i: number) => number): number {
+  let dot = 0;
+  let cross = 0;
+  for (let i = 0; i < a.length; i += 2) {
+    const j = bOffset(i);
+    dot += b[j] * a[i] + b[j + 1] * a[i + 1];
+    cross += b[j] * a[i + 1] - b[j + 1] * a[i];
+  }
+  const angle = Math.max(-MAX_TILT, Math.min(MAX_TILT, Math.atan2(cross, dot)));
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
   let sum = 0;
   for (let i = 0; i < a.length; i += 2) {
     const j = bOffset(i);
-    sum += (a[i] - b[j]) ** 2 + (a[i + 1] - b[j + 1]) ** 2;
+    const x = b[j] * cos - b[j + 1] * sin;
+    const y = b[j] * sin + b[j + 1] * cos;
+    sum += (a[i] - x) ** 2 + (a[i + 1] - y) ** 2;
   }
   return Math.sqrt(sum / (a.length / 2));
 }
 
-// RMS point distance between two normalised poses; for two hands, the smaller over both hand orders.
+// RMS point distance between two normalised poses, tilt aligned; for two hands, the smaller over both hand orders.
 export function poseDistance(a: Float32Array, b: Float32Array): number {
   if (a.length !== b.length) return Infinity;
   const same = rms(a, b, (i) => i);
