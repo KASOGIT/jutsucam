@@ -51,3 +51,6 @@ A. Fall back to B, scoped to the frame the spike shows, only if spike step 1 or 
 
 ## Open questions
 None.
+
+## Result
+2026-12-09, developer: the call test passed ("works"). Merged as v0.0.30.
