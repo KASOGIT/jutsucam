@@ -29,7 +29,7 @@ const DUST_SOFT = 0.08;
 // Where the thrown cube lands: its centre this share of the frame height above the hands, kept in the
 // middle band of the frame, with a half side enclosing head and torso.
 const TARGET_RISE = 0.15;
-const TARGET_HALF = 0.42;
+const TARGET_HALF = 0.55;
 const TARGET_X: [number, number] = [0.3, 0.7];
 const TARGET_Y: [number, number] = [0.35, 0.65];
 // The cube is seen tilted forward and canted a little, like the reference frames.
