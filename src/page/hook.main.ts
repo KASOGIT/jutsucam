@@ -21,8 +21,8 @@ const STATS_EVERY_MS = 5000;
 const mixes = new Set<MicMix>();
 const soundFiles = new Map<SoundCue, ArrayBuffer>();
 
-// The speaker picked in Meet's settings: Meet sets it on its own audio elements. "" is the system default.
-const meetSink = () => [...document.querySelectorAll("audio")].find((a) => a.sinkId)?.sinkId ?? "";
+// The speaker picked in the call's settings: the site sets it on its own audio elements. "" is the system default.
+const callSink = () => [...document.querySelectorAll("audio")].find((a) => a.sinkId)?.sinkId ?? "";
 
 // The local copy's gain, matched after each cue to the level Meet sends for the same effect.
 let localGain = 1;
@@ -104,7 +104,7 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
       const local = localPlays(mixes.size, monitor);
       const plan = crowSoundPlan(cue, Math.random);
       [...mixes].forEach((mix, i) => {
-        const seconds = mix.play(cue, volume, local[i] ? { sink: meetSink(), gain: localGain } : null, plan);
+        const seconds = mix.play(cue, volume, local[i] ? { sink: callSink(), gain: localGain } : null, plan);
         if (local[i]) void calibrate(mix, seconds);
       });
     },

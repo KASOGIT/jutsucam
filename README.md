@@ -2,7 +2,7 @@
 
 # JutsuCam
 
-Chrome extension that turns hand gestures into effects on your Google Meet camera. Everything runs locally in the browser: no server, no virtual camera.
+Chrome extension that turns hand gestures into effects on your camera in Google Meet and Discord (web app, in Chrome). Everything runs locally in the browser: no server, no virtual camera.
 
 | Jutsu | Trigger | Effect |
 |---|---|---|
@@ -38,13 +38,13 @@ npm run build
 npm run update
 ```
 
-It pulls the latest version, installs and rebuilds `dist/`. Then press the reload arrow on JutsuCam's card in `chrome://extensions` and reload your Meet tab.
+It pulls the latest version, installs and rebuilds `dist/`. Then press the reload arrow on JutsuCam's card in `chrome://extensions` and reload your Meet or Discord tab.
 
 Keep the same folder and do not remove the extension: your recorded gestures, room photo and settings are kept across updates, and removing the extension deletes them.
 
 ## Use
 
-1. Join a Meet call with your camera on.
+1. Join a Meet call, or a Discord call on discord.com, with your camera on. The Discord desktop app is not supported: Chrome extensions do not run in it.
 2. Open the extension popup.
    - **Room**: take a photo of the empty room. Crow vanish and substitution need it.
    - **Jutsus**: record a gesture for each jutsu. The popup counts down 3 seconds, then records for 2 seconds.
@@ -61,7 +61,7 @@ npx tsc --noEmit    # type-check
 ```
 
 - `src/core/`: pure logic, unit-tested under Node.
-- `src/page/`: content scripts on meet.google.com that swap the camera track.
+- `src/page/`: content scripts on meet.google.com and discord.com that swap the camera track.
 - `src/engine/`: extension iframe and worker that run the models and draw the frames.
 - `src/popup/`: the popup.
 

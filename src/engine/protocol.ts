@@ -3,7 +3,6 @@ import type { PlateReply } from "../core/capturePanel";
 import type { RecordedJutsu } from "../core/gesture";
 export const ENGINE_IFRAME_ID = "jutsucam-engine";
 export const CONNECT = "jutsucam-connect";
-export const MEET_ORIGIN = "https://meet.google.com";
 
 
 // "frame": VideoFrame transferred as is. "buffer": pixels copied into an ArrayBuffer, for when the
