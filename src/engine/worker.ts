@@ -52,7 +52,9 @@ const handCounts = createCountHistory(GAP_WINDOW_MS);
 const IDLE_HAND_MS = 100;
 let lastHandRunMs = -Infinity;
 // Thresholds from the M9a probe: a held pose reads 0.07 to 0.08, the other gesture about 0.75.
-const newGestureDetector = () => createGestureDetector({ enter: 0.25, hold: 0.35, graceMs: 400 });
+// Grace above the longest dropout (265 ms) plus the IDLE throttle (100 ms) and a frame.
+const newGestureDetector = () => createGestureDetector({ enter: 0.25, hold: 0.35, graceMs: 500 });
+let mustRelease = false;
 let gestures = newGestureDetector();
 let shownGesture: { hands: number; rows: { jutsu: RecordedJutsu; hands: number; distance: number; gap: number }[] } | null = null;
 const gesturesLoading = gestureStore.load().then(setRecordings, (err) => log(`gestures not loaded: ${err}`));
@@ -962,6 +964,7 @@ async function onGestureRequest({ type, id, jutsu }: GestureRequest) {
 
 function dropRecording(error: string) {
   if (!recording) return;
+  mustRelease = true;
   replyGesture(recording.id, { recorded: gestureInfo(), error });
   recording = null;
 }
@@ -991,6 +994,7 @@ function trackGestures(hands: NormalizedLandmark[][], t: number): Partial<Record
     const step = recording.rec.push({ hands: points, aspect }, t);
     if (step.done) {
       recording = null;
+      mustRelease = true;
       finishRecording(id, jutsu, step).catch((err) => replyGesture(id, { recorded: gestureInfo(), error: String(err) }));
     }
   }
@@ -1121,8 +1125,12 @@ function draw(frame: VideoFrame, t: number) {
   // The seal and the gestures are ignored while one is recorded, so the pose starts nothing.
   const pick = pickSeal(lastState as VanishState, seal.update(freshSign, t), gesture);
   freshSign = null;
+  // A candidate that changed this frame restarts the arm hold, so a seal cannot arm another jutsu.
+  const stable = !idle || pick.candidate === candidate;
   if (idle) candidate = pick.candidate;
-  const sealed = pick.sealed && recording === null;
+  // After a recording the pose must be released first, so the recorded pose does not fire at once.
+  if (mustRelease && !pick.sealed) mustRelease = false;
+  const sealed = pick.sealed && stable && recording === null && !mustRelease;
   const state = machine.update(sealed, t);
   latched = activeJutsu(latched, lastState as VanishState, candidate ?? latched);
   const effect = applyJutsu(effects.update(state, t), settings.jutsus.crowVanish);
