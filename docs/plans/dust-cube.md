@@ -43,6 +43,10 @@ Developer, 2026-12-09:
 - After a 200 ms white flash, the path is filled with a dark void.
 
 ## Spec
+- Look, from the developer's reference (2026-12-09):
+  - **Cube in the hands:** a clear glass cube with pale white faces at low alpha. The edges are thin and bright white, and the faces nearest the camera are a little brighter. At its center a bright white glowing core (a radial gradient, white at the center to 0) grows with the charge.
+  - **Extended prism:** a long translucent box in pale cyan-white (about `rgb(220, 240, 255)`, faces at 0.25 to 0.35 alpha) with soft, slightly blurred edges. A bright white streak runs along its axis from the hands to the corner, brightest near the hands and fading toward the far end. The far end looks rounded and soft rather than sharp.
+  - All of it is drawn with `lighter` over the frame, and the person stays visible through the cube.
 - New jutsu `dustCube`, label "Dust cube". `canStart` needs hands and the segmenter. `autoEndMs("dustCube")` = 800.
 - Timeline:
   - CHARGING 1000 ms: a small glowing translucent white cube grows between the hands, scale 0 to 1.
