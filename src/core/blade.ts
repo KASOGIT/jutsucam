@@ -129,3 +129,7 @@ export function sparkFrame(spark: Spark, ageMs: number): { x: number; y: number;
     alpha: 1 - ageMs / SPARK_MS,
   };
 }
+
+export function createBladeAnchor() {
+  return { update: (_hands: Point[][], _width: number, _height: number, _tMs: number): Anchor | null => null, reset() {} };
+}
