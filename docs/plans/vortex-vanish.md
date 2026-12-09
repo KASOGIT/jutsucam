@@ -34,13 +34,19 @@ On top, full size: thin black ink lines spiralling in, pale crescent blades orbi
 ## Decision
 Developer, 2026-12-09:
 - Rendering: option A, the CPU grid warp.
-- An original mask over the face during the jutsu. The developer asked for a copy of the character's mask; declined (character art, public repo). Its look is still open.
+- An original "Spiral mask" over the face during the jutsu. The developer first asked for a copy of the character's mask; declined (character art, public repo). Agreed instead: the generic idea (one eye hole, a spiral around it) with our own shape, colours and pattern. Bone white with indigo ink, the person's own face outline with a pointed chin, one thin hand-inked spiral line (3 turns) around the eye hole, two small ink marks on the other cheek. Never orange, never grooved bands.
 - Stay gone: the empty room holds until the gesture is made again (`autoEndMs` null), then REAPPEAR.
 - Pivot: the person's own left eye (landmark side, so on the right of an unmirrored frame).
 
 ## Spec (draft, literals fixed once the Decision is in)
 - `vortexVanish`, label "Vortex vanish". `canStart` needs segmenter, face and plate.
-- Pivot: chosen during CHARGING from the eyes, frozen at VANISH entry.
+- Pivot: the person's left eye, chosen during CHARGING, frozen at VANISH entry. No face found during the charge: the pivot is the head centre from the person mask's top.
+- Spiral mask:
+  - Fill `#EDE6DA` (bone white) inside the face oval landmarks, the chin point pushed down by 0.08 x the face height; ink `#2B2F6B` (indigo).
+  - Eye hole: a dark ellipse over the left eye, 1.3 x the eye contour size.
+  - `spiralPoints(center, turns, radius, steps)`: an Archimedean spiral from the eye hole edge to 0.9 x the face radius, 3 turns, clipped to the face; stroke 0.015 x the face width.
+  - Two short ink marks on the right cheek.
+  - Fades in over CHARGING 0-600 ms. In VANISH it is painted onto the person cut-out before the warp, so it twists into the vortex with the face. Fades out over REAPPEAR 1600-2000 ms.
 - VANISH (ms):
   - 0-200: plate under the person; darkening 0 to 0.5.
   - 200-1200: twist and pinch 0 to 1; ribbons thin out; darkening to 1.
@@ -53,7 +59,7 @@ Developer, 2026-12-09:
   - 300-1300: twist 1 to 0.
   - 1300-1600: crossfade to the live person.
   - 1600-2000: swirl and lines fade.
-- Core `src/core/vortex.ts`: `createVortexController()`, `twirl(point, center, radius, angle, pinch)`, `ribbonAlpha`, `pickPivot(eyes)`, `inkLineFrame`, `crescentFrame`.
+- Core `src/core/vortex.ts`: `createVortexController()` (adds `mask` to the step), `spiralPoints`, `twirl(point, center, radius, angle, pinch)`, `ribbonAlpha`, `pickPivot(eyes)`, `inkLineFrame`, `crescentFrame`.
 - Worker: `drawVortex`, `resetVortex` (IDLE, resize, resetSession), `vortexMs` / `vortexLite`.
 - Sounds: `vortexCharge`, `vortex`, `vortexEnd`, a low whoosh that spirals up in pitch and is sucked in; reverse on reappear. No crackle.
 
@@ -61,8 +67,10 @@ Developer, 2026-12-09:
 - Controller at VANISH 0, 199, 200, 700, 1200, 1500, 2100, 2500 and REAPPEAR 0, 300, 800, 1300, 1600, 2000.
 - `twirl`: the centre maps to itself; at and beyond the radius, unchanged; angle 0 with pinch 0 is the identity; with falloff (1 - r/R)^2, angle pi at half radius turns pi/4.
 - `ribbonAlpha`: threshold 0 keeps everything, 1 keeps nothing.
-- `pickPivot`: picks the chosen eye; null without a face.
+- `pickPivot`: picks the left eye; null without a face.
+- `spiralPoints`: first point at the inner radius, last at the outer, `turns x 2pi` total angle, radius growing monotonically.
+- Controller `mask`: 0 at CHARGING 0, 1 from 600, 1 through VANISH and VANISHED (drawn on the cut-out only), fading out over REAPPEAR 1600-2000.
 - `canStart` case; `autoEndMs`; sound plan timings.
 
 ## Open questions
-1. The original mask's look.
+None.
