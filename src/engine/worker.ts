@@ -1,5 +1,5 @@
 import { FaceLandmarker, FilesetResolver, HandLandmarker, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
-import { type Anchor, bladeAnchor, createAnchorSmoother, createBladeController, handArcs, type BladeStep, type Spark, sparkFrame, spawnSparks } from "../core/blade";
+import { type Anchor, createAnchorSmoother, createBladeAnchor, createBladeController, handArcs, type BladeStep, type Spark, sparkFrame, spawnSparks } from "../core/blade";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
 import { applyGain, backgroundGain, createGainTracker, smoothMask, type Gain } from "../core/plateMatch";
@@ -73,6 +73,7 @@ const handInput = new OffscreenCanvas(HAND_WIDTH, 1);
 const handInputCtx = handInput.getContext("2d")!;
 let blade = createBladeController();
 let bladeAnchorSmooth = createAnchorSmoother();
+const bladeHands = createBladeAnchor();
 let sparks: { spark: Spark; born: number }[] = [];
 let lastSparkMs = -Infinity;
 let shownBlade: { step: BladeStep; hand: boolean } | null = null;
@@ -358,6 +359,7 @@ function handPoints(frame: VideoFrame, t: number): NormalizedLandmark[][] {
 
 function resetBlade() {
   bladeAnchorSmooth.reset();
+  bladeHands.reset();
   sparks = [];
   lastSparkMs = -Infinity;
 }
@@ -365,7 +367,7 @@ function resetBlade() {
 const ARC_RESEED_MS = 50;
 const SPARK_EVERY_MS = 40;
 
-function drawBlade(t: number, step: BladeStep, hands: NormalizedLandmark[][]) {
+function drawBlade(t: number, step: BladeStep, hands: NormalizedLandmark[][], gesture: boolean) {
   const cfg = settings.jutsus.lightningBlade;
   const { width, height } = canvas;
   if (cfg.dim && step.dim > 0) {
@@ -373,8 +375,12 @@ function drawBlade(t: number, step: BladeStep, hands: NormalizedLandmark[][]) {
     ctx.fillRect(0, 0, width, height);
   }
   shownBlade = { step, hand: false };
-  if (!step.hands) return;
-  const anchor = bladeAnchorSmooth.update(bladeAnchor(hands, width, height), t);
+  if (!step.hands) {
+    // Each effect starts between the clasped hands again.
+    bladeHands.reset();
+    return;
+  }
+  const anchor = bladeAnchorSmooth.update(bladeHands.update(hands, width, height, t, gesture), t);
   shownBlade = { step, hand: anchor !== null };
   if (anchor && step.power > 0) {
     ctx.save();
@@ -1168,7 +1174,7 @@ function draw(frame: VideoFrame, t: number) {
     drawClones(frame, t, step);
     drawPuffs(step);
   } else if (latched === "lightningBlade") {
-    drawBlade(t, bladeStep, hands);
+    drawBlade(t, bladeStep, hands, gesture !== null);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }

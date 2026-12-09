@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bladeAnchor, createAnchorSmoother, createBladeController, handArcs, sparkFrame, spawnSparks } from "../src/core/blade";
+import { bladeAnchor, createAnchorSmoother, createBladeAnchor, createBladeController, handArcs, sparkFrame, spawnSparks } from "../src/core/blade";
 
 const seeded = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 
@@ -130,5 +130,70 @@ describe("sparks", () => {
       expect(sparkFrame(s, 600)).toBeNull();
       expect(sparkFrame(s, -1)).toBeNull();
     }
+  });
+});
+
+describe("createBladeAnchor", () => {
+  // Same flat hand as above: in a 1000 x 500 frame its size r is 50 px and its palm centre 10 px above y.
+  const hand = (x: number, y: number) => {
+    const pts = Array.from({ length: 21 }, () => ({ x, y }));
+    pts[9] = { x, y: y - 0.1 };
+    return pts;
+  };
+  const W = 1000, H = 500;
+
+  it("starts between two clasped hands, palms up to 2.5 sizes apart", () => {
+    const a = createBladeAnchor().update([hand(0.5, 0.6), hand(0.6, 0.5)], W, H, 0, false)!;
+    expect(a.x).toBeCloseTo(550);
+    expect(a.y).toBeCloseTo(265);
+    expect(a.r).toBeCloseTo(50);
+    expect(createBladeAnchor().update([hand(0.5, 0.5), hand(0.62, 0.5)], W, H, 0, false)!.x).toBeCloseTo(560);
+  });
+
+  it("moves to the raised hand once the hands are more than 2.5 sizes apart", () => {
+    const b = createBladeAnchor();
+    b.update([hand(0.5, 0.5), hand(0.55, 0.5)], W, H, 0, false);
+    expect(b.update([hand(0.5, 0.8), hand(0.7, 0.3)], W, H, 33, false)!.x).toBeCloseTo(700);
+  });
+
+  it("goes back between the hands when they clasp again (1.5 sizes or closer), as for the ending seal", () => {
+    const b = createBladeAnchor();
+    b.update([hand(0.5, 0.8), hand(0.7, 0.3)], W, H, 0, false);
+    expect(b.update([hand(0.5, 0.5), hand(0.6, 0.45)], W, H, 33, false)!.x).toBeCloseTo(600);
+    const back = b.update([hand(0.5, 0.5), hand(0.55, 0.45)], W, H, 66, false)!;
+    expect(back.x).toBeCloseTo(525);
+    expect(back.y).toBeCloseTo(227.5);
+    expect(b.update([hand(0.5, 0.5), hand(0.6, 0.45)], W, H, 99, false)!.x).toBeCloseTo(550);
+  });
+
+  it("from clasped, waits 200 ms on a single hand before following it", () => {
+    const b = createBladeAnchor();
+    b.update([hand(0.5, 0.5), hand(0.55, 0.5)], W, H, 0, false);
+    expect(b.update([hand(0.5, 0.5)], W, H, 100, false)).toBeNull();
+    expect(b.update([hand(0.5, 0.5)], W, H, 299, false)).toBeNull();
+    expect(b.update([hand(0.3, 0.2)], W, H, 300, false)!.x).toBeCloseTo(300);
+  });
+
+  it("goes back between both hands if they show again within the 200 ms", () => {
+    const b = createBladeAnchor();
+    b.update([hand(0.5, 0.5), hand(0.55, 0.5)], W, H, 0, false);
+    b.update([hand(0.5, 0.5)], W, H, 100, false);
+    expect(b.update([hand(0.5, 0.5), hand(0.55, 0.5)], W, H, 150, false)!.x).toBeCloseTo(525);
+    expect(b.update([hand(0.5, 0.5)], W, H, 300, false)).toBeNull();
+  });
+
+  it("goes back between the hands while a recorded gesture is held, however far apart the palms read", () => {
+    const b = createBladeAnchor();
+    b.update([hand(0.5, 0.8), hand(0.7, 0.3)], W, H, 0, false);
+    expect(b.update([hand(0.5, 0.5), hand(0.6, 0.45)], W, H, 33, true)!.x).toBeCloseTo(550);
+    expect(b.update([hand(0.5, 0.5), hand(0.6, 0.45)], W, H, 66, false)!.x).toBeCloseTo(550);
+  });
+
+  it("is null with no hand, and starts between the hands again after a reset", () => {
+    const b = createBladeAnchor();
+    expect(b.update([], W, H, 0, false)).toBeNull();
+    b.update([hand(0.5, 0.8), hand(0.9, 0.3)], W, H, 10, false);
+    b.reset();
+    expect(b.update([hand(0.5, 0.5), hand(0.55, 0.5)], W, H, 20, false)!.x).toBeCloseTo(525);
   });
 });
