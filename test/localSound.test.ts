@@ -14,29 +14,23 @@ describe("localPlays", () => {
 });
 
 describe("matchGain", () => {
-  const s = (sent: number, effect: number) => ({ sent, effect });
-
-  it("moves half way to the median sent / effect ratio", () => {
-    // Ratios 0.5, 0.4, 0.6: median 0.5; from 1, half way is 0.75.
-    expect(matchGain([s(0.25, 0.5), s(0.2, 0.5), s(0.3, 0.5)], 1)).toBeCloseTo(0.75);
+  it("moves half way to the sent / effect ratio", () => {
+    expect(matchGain(0.2, 0.4, 1)).toBeCloseTo(0.75);
+    expect(matchGain(0.3, 0.4, 0.5)).toBeCloseTo(0.625);
   });
 
-  it("keeps the previous gain with fewer than 3 usable samples", () => {
-    expect(matchGain([], 0.8)).toBe(0.8);
-    expect(matchGain([s(0.2, 0.5), s(0.2, 0.5)], 0.8)).toBe(0.8);
+  it("keeps the previous gain when the effect is not measurable or nothing is sent", () => {
+    expect(matchGain(0.2, 0.0099, 0.8)).toBe(0.8);
+    expect(matchGain(0.0009, 0.4, 0.8)).toBe(0.8);
+    expect(matchGain(0, 0, 0.8)).toBe(0.8);
   });
 
-  it("ignores samples where the effect is quiet or nothing is sent (muted mic)", () => {
-    const muted = [s(0, 0.5), s(0.001, 0.5), s(0.004, 0.5)];
-    expect(matchGain(muted, 0.8)).toBe(0.8);
-    const quiet = [s(0.3, 0.04), s(0.3, 0.01), s(0.2, 0.5)];
-    expect(matchGain(quiet, 0.8)).toBe(0.8);
-    // Usable at the limits: effect 0.05 and sent 0.005.
-    expect(matchGain([s(0.005, 0.05), s(0.005, 0.05), s(0.005, 0.05)], 0.1)).toBeCloseTo(0.1);
+  it("measures at the limits: effect 0.01, sent 0.001", () => {
+    expect(matchGain(0.001, 0.01, 0.1)).toBeCloseTo(0.1);
   });
 
-  it("clamps the gain between 0.1 and 2", () => {
-    expect(matchGain([s(0.01, 1), s(0.01, 1), s(0.01, 1)], 0.1)).toBe(0.1);
-    expect(matchGain([s(1, 0.1), s(1, 0.1), s(1, 0.1)], 2)).toBe(2);
+  it("never goes above 1 or below 0.1", () => {
+    expect(matchGain(0.8, 0.4, 1)).toBe(1);
+    expect(matchGain(0.001, 1, 0.1)).toBe(0.1);
   });
 });
