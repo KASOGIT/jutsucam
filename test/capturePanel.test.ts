@@ -3,7 +3,7 @@ import { initialPanel, panelReducer, type PanelEvent, type PanelState } from "..
 
 const play = (...events: PanelEvent[]): PanelState => events.reduce(panelReducer, initialPanel);
 
-const NO_ENGINE = "Open a Meet call with the camera on.";
+const NO_ENGINE = "Open a Meet or Discord call with the camera on.";
 const NO_PLATE = "No empty-room photo yet: crow vanish needs one.";
 
 describe("capturePanel", () => {
@@ -20,7 +20,7 @@ describe("capturePanel", () => {
     expect(s).toMatchObject({ hasPlate: true, preview: "data:image/jpeg;base64,AA", message: null });
   });
 
-  it("asks for a Meet call when no engine answers", () => {
+  it("asks for a call when no engine answers", () => {
     expect(play({ type: "status", reply: null }).message).toEqual({ kind: "error", text: NO_ENGINE });
   });
 
@@ -53,7 +53,7 @@ describe("capturePanel", () => {
     expect(s).toMatchObject({ phase: "idle", hasPlate: true, preview: "data:old", message: { kind: "error", text: "camera off" } });
   });
 
-  it("asks for a Meet call when no engine answers the capture", () => {
+  it("asks for a call when no engine answers the capture", () => {
     const s = play({ type: "start" }, { type: "tick" }, { type: "tick" }, { type: "tick" }, { type: "captured", reply: null });
     expect(s).toMatchObject({ phase: "idle", message: { kind: "error", text: NO_ENGINE } });
   });
