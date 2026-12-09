@@ -22,8 +22,7 @@ import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
-import { bandPhase, createHologramController, edgeBand, type HologramStep, jitterOffsets, rimOffsets } from "../core/hologram";
-import { mulberry32 } from "../core/random";
+import { bandPhase, createHologramController, edgeBand, type HologramStep } from "../core/hologram";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
@@ -199,9 +198,8 @@ let firePuffs: PuffParticle[][] | null = null;
 let fireBlob: OffscreenCanvas | null = null;
 let fireMs: number[] = [];
 let fireLite = false;
-// Hologram: the jagged edge at mask size (band, pixels, canvas), its green and purple copies, the
-// full-size layer the projection is built on before it is drawn in strips, and a lighter mode when it
-// costs too much.
+// Hologram: the jagged edge at mask size (band, pixels, canvas), its green and rainbow copies, the body
+// colors at mask size, the full-size layer the projection is built on, and a lighter mode when it costs too much.
 const hologram = createHologramController();
 let holoBand: Float32Array | undefined;
 let holoPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
@@ -209,8 +207,10 @@ const holoEdge = new OffscreenCanvas(1, 1);
 const holoEdgeCtx = holoEdge.getContext("2d")!;
 const holoGreen = new OffscreenCanvas(1, 1);
 const holoGreenCtx = holoGreen.getContext("2d")!;
-const holoPurple = new OffscreenCanvas(1, 1);
-const holoPurpleCtx = holoPurple.getContext("2d")!;
+const holoRainbow = new OffscreenCanvas(1, 1);
+const holoRainbowCtx = holoRainbow.getContext("2d")!;
+const holoTint = new OffscreenCanvas(1, 1);
+const holoTintCtx = holoTint.getContext("2d")!;
 const holoLayer = new OffscreenCanvas(1, 1);
 const holoLayerCtx = holoLayer.getContext("2d")!;
 let holoMs: number[] = [];
@@ -621,7 +621,7 @@ function drawSprites(effect: Effect, reverse: boolean) {
 // Radial glow stops over each iris: offset, rgb, and alpha as a share of the spot's own.
 type GlowStops = [number, string, number][];
 const RED_EYE: GlowStops = [[0, "255, 60, 40", 0.6], [0.35, "220, 0, 0", 0.5], [1, "120, 0, 0", 0]];
-const HOLO_EYE: GlowStops = [[0, "255, 255, 255", 0.95], [0.3, "200, 250, 255", 0.7], [1, "120, 220, 255", 0]];
+const HOLO_EYE: GlowStops = [[0, "230, 140, 255", 0.6], [0.3, "180, 80, 230", 0.35], [1, "90, 20, 140", 0]];
 
 function drawIrisGlow(landmarks: NormalizedLandmark[], glow: number, stops: GlowStops) {
   ctx.save();
@@ -904,17 +904,21 @@ function drawChakra(level: number, t: number) {
 }
 
 const HOLO_LITE_MS = 8;
-const HOLO_STRIPS = 12;
 const HOLO_GREEN = "rgb(60, 255, 140)";
-const HOLO_PURPLE = "rgb(170, 70, 255)";
-// The rainbow bands start just past the middle of the person box (below the shoulders) and run to the frame bottom.
-const HOLO_BANDS_FROM = 0.55;
-const holoHue = (f: number) => `hsl(${Math.round(f * 360)}, 100%, 55%)`;
+// The edge pattern stays still: a reseeded edge twitches like static.
+const HOLO_EDGE_SEED = 1;
+// The rainbow fades in from this share of the person box down to its bottom.
+const HOLO_COLOR_FROM = 0.3;
+const HOLO_COLOR_ALPHA = 0.6;
+const RING_EYE_FILL = "#e08cf0";
+const RING_EYE_LINE = "#6a1e86";
+const RING_EYE_PUPIL = "#2a0838";
+const RING_EYE_SHINE = "rgba(200, 225, 255, 0.9)";
 
-// The person as a hologram: the room dimmed, a near-black silhouette with a faint trace of the person,
-// rainbow bands over the lower body, a jagged outline split into green and purple, drawn in strips that
-// glitch sideways, and pale glowing eyes. While it forms it flickers.
-function drawHologram(frame: VideoFrame, t: number, state: VanishState, step: HologramStep) {
+// The person as a quiet hologram: the room dimmed, a hollow near-black silhouette with a faint trace of the
+// person, soft rainbow colors running left to right and fading in toward the bottom, an outline split into
+// green and rainbow, and pale ringed eyes.
+function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
   if (step.level <= 0 || !segmenter) return;
   // Timed without the two models, so the lite switch weighs only the drawing.
   let drawMs = 0;
@@ -926,7 +930,7 @@ function drawHologram(frame: VideoFrame, t: number, state: VanishState, step: Ho
       sizeTo(cutMask, w, h);
       cutPixels = cutoutAlpha(confidence, cutPixels);
       cutMaskCtx.putImageData(new ImageData(cutPixels, w, h), 0, 0);
-      holoBand = edgeBand(confidence, w, h, Math.floor(t / 80), holoBand);
+      holoBand = edgeBand(confidence, w, h, HOLO_EDGE_SEED, holoBand);
       holoPixels = holoPixels && holoPixels.length === holoBand.length * 4 ? holoPixels : new Uint8ClampedArray(holoBand.length * 4);
       for (let i = 0; i < holoBand.length; i++) {
         holoPixels[i * 4] = holoPixels[i * 4 + 1] = holoPixels[i * 4 + 2] = 255;
@@ -946,70 +950,114 @@ function drawHologram(frame: VideoFrame, t: number, state: VanishState, step: Ho
   if (!masked) return;
   const start = performance.now();
   const { width, height } = canvas;
+  const shift = width / 320;
   const g = holoLayerCtx;
   sizeTo(holoLayer, width, height);
   g.clearRect(0, 0, width, height);
   g.drawImage(cutMask, 0, 0, width, height);
   // A faint green trace of the person inside the silhouette, so the face and hands still read.
   g.globalCompositeOperation = "source-atop";
-  g.globalAlpha = 0.22;
+  g.globalAlpha = 0.15;
   g.drawImage(frame, 0, 0, width, height);
-  g.globalAlpha = 0.18;
+  g.globalAlpha = 0.12;
   g.fillStyle = HOLO_GREEN;
   g.fillRect(0, 0, width, height);
-  if (!holoLite && personAt) {
-    const top = (personAt.y0 + (personAt.y1 - personAt.y0) * HOLO_BANDS_FROM) * height;
-    // The hue at gradient offset o is (o - phase) mod 1, so the bands scroll down without a seam.
-    const phase = bandPhase(t);
-    const bands = g.createLinearGradient(0, top, 0, height);
-    bands.addColorStop(0, holoHue((1 - phase) % 1));
-    for (let k = 0; k < 6; k++) bands.addColorStop((k / 6 + phase) % 1, holoHue(k / 6));
-    bands.addColorStop(1, holoHue((1 - phase) % 1));
-    g.globalAlpha = 0.4;
-    g.fillStyle = bands;
-    g.fillRect(0, top, width, height - top);
+  const colors = !holoLite && personAt;
+  if (colors) {
+    drawHoloTint(personAt!, bandPhase(t));
+    g.globalAlpha = HOLO_COLOR_ALPHA;
+    g.drawImage(holoTint, 0, 0, width, height);
   }
   g.globalAlpha = 1;
-  tintEdge(holoGreen, holoGreenCtx, HOLO_GREEN);
   g.globalCompositeOperation = "lighter";
-  if (holoLite) g.drawImage(holoGreen, 0, 0, width, height);
-  else {
-    tintEdge(holoPurple, holoPurpleCtx, HOLO_PURPLE);
-    const { green, purple } = rimOffsets(Math.floor(t / 80), width / 200);
-    g.drawImage(holoGreen, green.x, green.y, width, height);
-    g.drawImage(holoPurple, purple.x, purple.y, width, height);
-  }
+  tintEdge(holoGreen, holoGreenCtx, HOLO_GREEN);
+  if (colors) {
+    tintEdge(holoRainbow, holoRainbowCtx, rainbow(holoRainbowCtx, personAt!, holoEdge.width, bandPhase(t)));
+    g.drawImage(holoGreen, shift, 0, width, height);
+    g.drawImage(holoRainbow, -shift, 0, width, height);
+  } else g.drawImage(holoGreen, 0, 0, width, height);
   g.globalCompositeOperation = "source-over";
-  // While forming, the projection flickers in and out.
-  const flicker = state === "CHARGING" && mulberry32(Math.floor(t / 60))() < 0.3 ? 0.35 : 1;
-  const alpha = step.level * flicker;
   ctx.save();
-  ctx.globalAlpha = alpha;
+  ctx.globalAlpha = step.level;
   ctx.fillStyle = "rgba(20, 28, 52, 0.55)";
   ctx.fillRect(0, 0, width, height);
-  const shifts = jitterOffsets(Math.floor(t / 90), HOLO_STRIPS, width / 100);
-  shifts.forEach((dx, i) => {
-    const y0 = Math.floor((i * height) / HOLO_STRIPS);
-    const y1 = Math.floor(((i + 1) * height) / HOLO_STRIPS);
-    ctx.drawImage(holoLayer, 0, y0, width, y1 - y0, dx, y0, width, y1 - y0);
-  });
+  ctx.drawImage(holoLayer, 0, 0);
   drawMs += performance.now() - start;
   if (step.face) {
     const landmarks = faceLandmarks(frame, t);
-    if (landmarks) drawIrisGlow(landmarks, 1, HOLO_EYE);
+    if (landmarks) {
+      drawIrisGlow(landmarks, 1, HOLO_EYE);
+      for (const eye of sharinganEyes(landmarks, width, height, 1)) drawRingEye(eye);
+    }
   }
   ctx.restore();
   holoMs.push(drawMs);
 }
 
-// The edge, filled with one color at mask size.
-function tintEdge(target: OffscreenCanvas, g: OffscreenCanvasRenderingContext2D, color: string) {
+// A left-to-right rainbow across the person box at mask size; the hues drift sideways with the phase.
+function rainbow(g: OffscreenCanvasRenderingContext2D, box: Box, w: number, phase: number): CanvasGradient {
+  const gradient = g.createLinearGradient(box.x0 * w, 0, box.x1 * w, 0);
+  for (let k = 0; k <= 6; k++) gradient.addColorStop(k / 6, `hsl(${Math.round((k / 6 + phase) * 360)}, 100%, 55%)`);
+  return gradient;
+}
+
+// The body colors at mask size: the rainbow, faded out toward the top of the person.
+function drawHoloTint(box: Box, phase: number) {
+  const { width: w, height: h } = cutMask;
+  sizeTo(holoTint, w, h);
+  const g = holoTintCtx;
+  g.globalCompositeOperation = "copy";
+  g.fillStyle = rainbow(g, box, w, phase);
+  g.fillRect(0, 0, w, h);
+  const fade = g.createLinearGradient(0, (box.y0 + (box.y1 - box.y0) * HOLO_COLOR_FROM) * h, 0, box.y1 * h);
+  fade.addColorStop(0, "rgba(0, 0, 0, 0)");
+  fade.addColorStop(1, "rgba(0, 0, 0, 1)");
+  g.globalCompositeOperation = "destination-in";
+  g.fillStyle = fade;
+  g.fillRect(0, 0, w, h);
+  g.globalCompositeOperation = "source-over";
+}
+
+// The edge, softened and filled with one color or gradient at mask size.
+function tintEdge(target: OffscreenCanvas, g: OffscreenCanvasRenderingContext2D, fill: string | CanvasGradient) {
   sizeTo(target, holoEdge.width, holoEdge.height);
   g.globalCompositeOperation = "copy";
+  g.filter = "blur(0.6px)";
   g.drawImage(holoEdge, 0, 0);
+  g.filter = "none";
   g.globalCompositeOperation = "source-in";
-  g.fillStyle = color;
+  g.fillStyle = fill;
   g.fillRect(0, 0, target.width, target.height);
+  g.globalCompositeOperation = "source-over";
+}
+
+// A violet eye with dark purple rings around the pupil and a pale shine, clipped to the eye opening.
+function drawRingEye(eye: SharinganEye) {
+  const { x, y, radius: r } = eye;
+  if (r < 1) return;
+  ctx.save();
+  ctx.beginPath();
+  eye.contour.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.clip();
+  ctx.fillStyle = RING_EYE_FILL;
+  ctx.fillRect(x - r * 4, y - r * 4, r * 8, r * 8);
+  ctx.strokeStyle = RING_EYE_LINE;
+  ctx.lineWidth = Math.max(1, r * 0.16);
+  for (const ring of [0.45, 0.9, 1.4, 1.9, 2.4]) {
+    ctx.beginPath();
+    ctx.arc(x, y, r * ring, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = RING_EYE_PUPIL;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = RING_EYE_SHINE;
+  ctx.beginPath();
+  ctx.ellipse(x + r * 0.35, y - r * 0.6, r * 0.32, r * 0.13, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
@@ -1766,7 +1814,7 @@ function draw(frame: VideoFrame, t: number) {
   } else if (latched === "fireball") {
     drawFireball(frame, t, fireStep);
   } else if (latched === "hologram") {
-    drawHologram(frame, t, state, holoStep);
+    drawHologram(frame, t, holoStep);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }
@@ -1850,7 +1898,7 @@ function report(t: number) {
     }
     if (!holoLite && holoMs.length && Number(avg(holoMs)) > HOLO_LITE_MS) {
       holoLite = true;
-      log(`hologram over ${HOLO_LITE_MS} ms a frame: bands and color split off`);
+      log(`hologram over ${HOLO_LITE_MS} ms a frame: rainbow off, green outline only`);
     }
     signMs = [];
     segMs = [];

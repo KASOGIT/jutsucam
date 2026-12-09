@@ -72,3 +72,10 @@ B1: canvas compositing with the noisy edge band in core. Keep C in reserve in ca
 
 ## Open questions
 None.
+
+## Revision after the first live test (2026-12-09)
+The first version felt too aggressive ("electricity"). The theme is discretion: edge and hollow.
+- No static: `hologram` is one quiet hum (rumble 0.8 s, gain 0.2), `hologramEnd` a shorter one (0.3 s, gain 0.15).
+- No glitch: the strip jitter, the charging flicker and the per-frame edge reseed are gone (`jitterOffsets` and `rimOffsets` removed). The edge seed is fixed, the edge is softened with a small blur, the split is a fixed shift.
+- Colors run left to right across the person box, merged, drifting once every 8 s (`bandPhase`), and fade in from 0.3 of the box height down. The second outline copy carries the same rainbow instead of purple.
+- Eyes: a violet eye clipped to the eye opening, five dark purple rings around a dark pupil, a pale shine, over a soft violet glow (replaces the white-cyan glow).

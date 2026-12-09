@@ -11,7 +11,7 @@ Chrome extension that turns hand gestures into effects on your camera in Google 
 | Lightning blade | Recorded gesture | Lightning gathers between your hands, then follows your raised hand. |
 | Substitution | Recorded gesture | A puff of smoke, and a log drops in where you were sitting. The same gesture brings you back. |
 | Fireball | Recorded gesture | Fire gathers at your mouth, then a jet of flame shoots the way your head points. The fireball at its tip breaks off and bursts at the edge of the frame; face the camera and it bursts on the screen. Ends by itself in smoke. |
-| Hologram | Recorded gesture | You turn into a dark projection: a jagged outline split into green and purple, rainbow bands over your lower body, pale glowing eyes, the room dimmed, a light glitch. Stays until any gesture ends it. |
+| Hologram | Recorded gesture | You turn into a quiet, hollow projection: a dark silhouette with a jagged outline split into green and rainbow, soft rainbow colors rising from below, violet ringed eyes, the room dimmed. Stays until any gesture ends it. |
 
 | Crow vanish | Shadow clones |
 |---|---|

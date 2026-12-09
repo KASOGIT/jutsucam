@@ -1,12 +1,10 @@
-import { mulberry32 } from "./random";
 import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
 
 export type HologramStep = { level: number; segmenter: boolean; face: boolean };
-export type Offset = { x: number; y: number };
 
 // The projection forms over the charge, holds until a gesture ends it, and cuts out early in REAPPEAR.
 export const FADE_OUT_MS = 300;
-const BAND_PERIOD_MS = 2000;
+const BAND_PERIOD_MS = 8000;
 // How far, in mask pixels, a spike of the edge can reach out from the person.
 const MAX_SPIKE = 4;
 
@@ -30,26 +28,7 @@ export function createHologramController() {
   };
 }
 
-// Sideways shifts of the horizontal strips the hologram is drawn in: most strips still, a few glitching.
-export function jitterOffsets(seed: number, strips: number, max: number): number[] {
-  const rand = mulberry32(seed);
-  return Array.from({ length: strips }, () => {
-    const glitch = rand() < 0.3;
-    const shift = (rand() * 2 - 1) * max;
-    return glitch ? shift : 0;
-  });
-}
-
-// Where the green and purple copies of the edge sit, so the outline splits into colors.
-export function rimOffsets(seed: number, max: number): { green: Offset; purple: Offset } {
-  const rand = mulberry32(seed);
-  return {
-    green: { x: max * (0.5 + 0.5 * rand()), y: (rand() - 0.5) * max },
-    purple: { x: -max * (0.5 + 0.5 * rand()), y: (rand() - 0.5) * max },
-  };
-}
-
-// Where the rainbow bands are in their scroll, from 0 to just under 1.
+// Where the rainbow colors are in their slow sideways drift, from 0 to just under 1.
 export const bandPhase = (tMs: number): number => (tMs % BAND_PERIOD_MS) / BAND_PERIOD_MS;
 
 function hash(x: number, y: number, seed: number): number {

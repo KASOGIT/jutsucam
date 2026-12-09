@@ -24,10 +24,9 @@ const ROARS: SoundEvent[] = [
 ];
 const FIRE_CRACKLES = 20;
 
-// The hologram: a hum as it forms, static crackling through it; one burst of static as it cuts out.
-const HUM: SoundEvent = { at: 0, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.4 };
-const STATIC_CRACKLES = 12;
-const STATIC_END: SoundEvent = { at: 0, kind: "crackle", duration: 0.3, pitch: 0, gain: 0.4 };
+// The hologram is discreet: a quiet hum as it forms, a shorter, quieter one as it fades.
+const HUM: SoundEvent = { at: 0, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.2 };
+const HUM_END: SoundEvent = { at: 0, kind: "rumble", duration: 0.3, pitch: 0, gain: 0.15 };
 const BURST_S = 1.4;
 
 // Times in seconds from the cue; every sound ends inside the cue's window.
@@ -36,15 +35,8 @@ export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
   if (cue === "fireballCharge") return [RUMBLE];
   if (cue === "substitution") return [POOF, ...KNOCKS];
   if (cue === "bladeEnd") return [BLADE_END];
-  if (cue === "hologramEnd") return [STATIC_END];
-  if (cue === "hologram") {
-    const events: SoundEvent[] = [HUM];
-    for (let i = 0; i < STATIC_CRACKLES; i++) {
-      const duration = 0.02 + 0.04 * rand();
-      events.push({ at: rand() * (SOUND_WINDOW_S.hologram - duration), kind: "crackle", duration, pitch: 0, gain: 0.15 + 0.15 * rand() });
-    }
-    return events.sort((a, b) => a.at - b.at);
-  }
+  if (cue === "hologram") return [HUM];
+  if (cue === "hologramEnd") return [HUM_END];
   if (cue === "blade" || cue === "fireball") {
     const events: SoundEvent[] = cue === "fireball" ? [...ROARS] : [];
     for (let i = 0; i < (cue === "fireball" ? FIRE_CRACKLES : CRACKLES); i++) {
