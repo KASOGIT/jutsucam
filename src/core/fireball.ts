@@ -58,7 +58,7 @@ export function createFireballController() {
   };
 }
 
-// Self-ending jutsus: the fireball's burst goes straight on to the smoke; the dust cube's void holds 800 ms.
+// Self-ending jutsus: the fireball's burst goes straight on to the smoke.
 export const autoEndMs = (jutsu: JutsuId): number | null => (jutsu === "fireball" ? 0 : null);
 
 export function mouthAnchor(landmarks: Point[] | null, width: number, height: number): Anchor | null {

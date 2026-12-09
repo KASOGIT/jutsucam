@@ -1182,7 +1182,9 @@ function drawDustCube(t: number, step: DustCubeStep, hands: NormalizedLandmark[]
   const clasp = cubeAnchor ?? launchPoint(null, width, height);
   const inHands = { ...clasp, r: clasp.r * CUBE_IN_HANDS };
   const target = cubeTarget(clasp, width, height);
-  if (step.boom > 0 && step.void > 0) drawCubeDust(t, step, target);
+  // Without a fitting room the void stays, so the person never shows through before the shatter.
+  const voidLevel = hasPlate() ? step.void : Math.max(step.void, step.room);
+  if (step.boom > 0 && voidLevel > 0) drawCubeDust(t, { ...step, void: voidLevel }, target);
   // Gone: the empty room, over the void as it fades, until the recast.
   if (step.room > 0 && hasPlate()) {
     ctx.save();
@@ -2071,7 +2073,9 @@ function draw(frame: VideoFrame, t: number) {
   // The dust cube starts only from a recorded gesture, so the gestures already run them while it forms and aims.
   const needHands = recording !== null || (latched === "lightningBlade" && !idle);
   const gesturesOn = Object.keys(templates).length > 0;
-  const runHands = needHands || (gesturesOn && (!idle || t - lastHandRunMs >= IDLE_HAND_MS));
+  // The dust cube's person stays gone until the recast, minutes perhaps: wait for it at the idle rate.
+  const waiting = idle || (lastState === "VANISHED" && latched === "dustCube");
+  const runHands = needHands || (gesturesOn && (!waiting || t - lastHandRunMs >= IDLE_HAND_MS));
   if (runHands) lastHandRunMs = t;
   const hands = runHands ? handPoints(frame, t) : [];
   const distances = runHands ? trackGestures(hands, t) : null;
@@ -2106,6 +2110,9 @@ function draw(frame: VideoFrame, t: number) {
       matchedGain = [0, 0, 0];
     }
     if (state === "IDLE" || state === "CHARGING") eyeFocus = [];
+    // The dust cube never runs the segmenter, so no colour match is measured: show its room uncorrected rather
+    // than with the gain left over from another jutsu in other light.
+    if (state === "CHARGING" && latched === "dustCube") gainTracker.reset();
     if (state === "IDLE") {
       resetClones();
       resetBlade();

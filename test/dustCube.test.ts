@@ -44,6 +44,13 @@ describe("createDustCubeController", () => {
     expect(vanish(800).flash).toBe(0);
   });
 
+  it("never flashes in VANISH once the boom is done, so the throw's flash cannot pass for the shatter's", () => {
+    for (let e = 0; e <= 2500; e += 10) {
+      const step = vanish(e);
+      if (step.flash > 0) expect(step.boom).toBeLessThan(1);
+    }
+  });
+
   it("turns to dust from 900 to 2300 ms while the edges fade", () => {
     expect(vanish(900).dust).toBe(0);
     expect(vanish(1600).dust).toBeCloseTo(0.5, 6);
