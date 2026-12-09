@@ -10,6 +10,8 @@ Chrome extension that turns hand gestures into effects on your Google Meet camer
 | Shadow clones | Recorded gesture | Copies of you appear around you. |
 | Lightning blade | Recorded gesture | Lightning gathers between your hands, then follows your raised hand. |
 
+<img src="docs/media/popup.png" width="320" alt="JutsuCam popup: Jutsus tab with Crow vanish open">
+
 ## Install
 
 Requires Node.js and Chrome.
