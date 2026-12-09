@@ -1,0 +1,55 @@
+# Substitution jutsu
+
+## Question
+Add a fourth jutsu: on its recorded gesture, a puff of smoke covers the user, then a wooden log stands where they were, over the empty-room photo. The same gesture brings them back with another puff. Reuse the existing jutsu architecture (`docs/plans/vanish-jutsu.md`, M1 to M9).
+
+## Constraints
+- A new jutsu adds its id to `JutsuId` (`src/core/settings.ts:5`) and touches every per-jutsu point: `canStart` (`src/core/clones.ts:24`, today a new id falls through to the hand model), `RECORDED` (`src/core/gesture.ts:12`), `SoundCue`, `SOUND_WINDOW_S`, `COUNTS` (`src/core/crowSound.ts`), `FILE_GAIN` (`src/page/micMix.ts:7`), `JUTSUS` (`src/core/popupView.ts:30`), the popup card (`src/popup/popup.html`, `popup.ts`), and in `src/engine/worker.ts`: `CUES`, `JUTSU_SHORT`, the jutsu check in `onGestureRequest`, the draw dispatch, the sound file list, the debug label.
+- Shared state machine and timings stay (vanish-jutsu.md: arm 150 ms, charge 1000 ms, VANISH 2500 ms, end hold 1000 ms, REAPPEAR 2000 ms). A per-jutsu controller sits beside the effect controller, like `createCloneController`.
+- A jutsu fires only from its recorded gesture; any gesture ends the effect. A new pose must stay above 0.25 pose distance from the other recordings.
+- No copyrighted art or audio: sprites are procedural, sounds generated, `sounds/<cue>.mp3` overrides them.
+- No new dependency. The popup follows the design lock (tokens only).
+- Logs go through `log()` and `logError()`. `src/core/` stays pure and Node-tested.
+- Budget 33 ms a frame. The hand model already runs outside IDLE (about 16 ms).
+
+## Options
+- **A. Procedural log in the worker (canvas 2D)**: bark and end-grain rings drawn once into a cached OffscreenCanvas, rebuilt on size change. New `src/engine/logSprite.ts`. One `drawImage` a frame. About half a day. Risk: the look needs hand tuning.
+- **B. Committed original SVG rendered to PNG**: same render path as the icons, fetched and decoded in the worker. Adds a binary, a build copy line, an async load and its failure path. About 0.75 day.
+- **C. A new cell in the crow atlas**: smallest diff, but the 64 px cell is blurry at body size (about 280 px). Rejected.
+
+## Recommendation
+Option A. The log is sized and placed from the person box frozen at the end of CHARGING, drawn over the colour-matched plate, under three smoke puffs on the body. Readiness needs the room photo only.
+
+## Decision
+Pending the open questions below.
+
+## Spec
+- `JutsuId` gains `substitution`. Popup label "Substitution", ids `record-substitution`, `substitution-status`. No `jutsus.substitution` settings block (nothing to tune yet).
+- `canStart("substitution", ready)` is `ready.plate`.
+- New `src/core/substitution.ts`:
+  - `createSubstitutionController().update(state, tMs)` returns `{ segmenter, hidden, puffMs }`:
+    - IDLE: `false, false, null`. CHARGING: `true, false, null` (segmenter on to freeze the box).
+    - VANISH: `segmenter false`; `hidden` from 150 ms; `puffMs` = elapsed while under 700, else null.
+    - VANISHED: `false, true, null`.
+    - REAPPEAR: `hidden` before 150 ms; `puffMs` as in VANISH.
+  - `logLayout(box | null, width, height)` returns `{ x, y, w, h }` in pixels: `h = 0.7 × box height`, `w = 0.45 × h`, centred on the box, base on the box bottom. Null box: centred, base at the frame bottom, `h = 0.5 × height`. On 1000 × 500:
+    - box x 0.3 to 0.7, y 0.2 to 1: `{ 437.5, 220, 126, 280 }` (x = 500 − 63).
+    - box x 0.6 to 0.9, y 0.4 to 0.9: `{ 710.625, 275, 78.75, 175 }`.
+    - null: `{ 443.75, 250, 112.5, 250 }`.
+- Draw while hidden: matched plate, log, puffs. Puffs: 3 of 24 particles at 25, 50 and 75 % of box height, radius 0.6 × box width.
+- Plate colour: sample every 100 ms during CHARGING (today only inside the crow path, every 250 ms), snap at the swap.
+- Sound: cues `substitution` and `substitutionEnd`, both the clones' POOF, window 0.5 s. Files `sounds/substitution.mp3`, `sounds/substitutionEnd.mp3`.
+- Failures: no plate means cannot arm, status "not recorded, needs room photo" or "needs room photo". Plate stops fitting mid-effect: live frame, no log. Log sprite throws: plate only, `logError`.
+
+## Test plan
+- Controller at 0, 149, 150, 699 and 700 ms in VANISH and REAPPEAR, plus IDLE, CHARGING and VANISHED.
+- `logLayout`: the three cases above.
+- `canStart("substitution")`: plate only gives true; segmenter and hands without plate give false.
+- `crowSoundPlan("substitution")` and `("substitutionEnd")`: one POOF burst each, window 0.5 s (`test/crowSound.test.ts` pins the window map).
+- `readRecordings` keeps a `substitution` recording; `jutsuStatus` shows "not recorded, needs room photo".
+- Hand checks in a call: the cut at 150 ms hides behind the smoke, the log sits on the floor line, plate colour matches.
+
+## Open questions
+1. Log motion: upright and still, or dropping in with a tilt and a bounce?
+2. Sound: POOF only, or POOF plus a wooden knock (a new synth kind in `micMix.ts`)?
+3. Charge (1000 ms before the puff): nothing on screen, or a hint (a few leaves or a faint smoke wisp)?
