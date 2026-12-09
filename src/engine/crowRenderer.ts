@@ -1,9 +1,9 @@
 // Instanced crow sprites on a WebGL2 OffscreenCanvas, composited by the caller onto the 2D canvas.
 // Per instance: x, y (px, y down), size (px), heading (rad, 0 = facing right), alpha, atlas cell
-// (0-3 crow flap frames, 4-5 feathers).
+// (0-3 crow flap frames, 4-5 feathers, 6 smoke).
 export const CROW_FLOATS = 6;
 const CROW_FRAMES = 4;
-const FRAMES = CROW_FRAMES + 2;
+const FRAMES = CROW_FRAMES + 3;
 const CELL = 64;
 
 const VERTEX = `#version 300 es
@@ -93,6 +93,14 @@ function drawAtlas(): OffscreenCanvas {
     g.stroke();
     g.restore();
   });
+  // A soft grey-white smoke ball, denser in the middle.
+  const cx = (CROW_FRAMES + 2) * CELL + CELL / 2;
+  const smoke = g.createRadialGradient(cx, CELL / 2, 0, cx, CELL / 2, CELL / 2);
+  smoke.addColorStop(0, "rgba(235, 235, 235, 0.9)");
+  smoke.addColorStop(0.5, "rgba(210, 210, 210, 0.5)");
+  smoke.addColorStop(1, "rgba(200, 200, 200, 0)");
+  g.fillStyle = smoke;
+  g.fillRect(cx - CELL / 2, 0, CELL, CELL);
   return atlas;
 }
 
