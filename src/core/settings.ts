@@ -20,7 +20,7 @@ const EYES: EyesStyle[] = ["mangekyo", "sharingan", "none"];
 
 export const DEFAULT_SETTINGS: Settings = {
   debugOverlay: false,
-  sound: { enabled: true, volume: 1, monitor: false },
+  sound: { enabled: true, volume: 1, monitor: true },
   jutsu: "crowVanish",
   jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true }, lightningBlade: { dim: true, faceLight: true, sparks: true } },
 };
@@ -38,7 +38,7 @@ export function readSettings(raw: unknown): Settings {
   const volume = typeof sound.volume === "number" && !Number.isNaN(sound.volume) ? Math.min(1, Math.max(0, sound.volume)) : d.sound.volume;
   return {
     debugOverlay: bool(stored.debugOverlay, d.debugOverlay),
-    sound: { enabled: bool(sound.enabled, d.sound.enabled), volume, monitor: false },
+    sound: { enabled: bool(sound.enabled, d.sound.enabled), volume, monitor: bool(sound.monitor, d.sound.monitor) },
     jutsu: oneOf(stored.jutsu, JUTSUS.map((j) => j.id), d.jutsu),
     jutsus: {
       crowVanish: {

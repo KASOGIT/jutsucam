@@ -64,9 +64,14 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
       soundFiles.set(cue, bytes);
       for (const mix of mixes) mix.load(cue, bytes);
     },
-    onCue(cue, volume) {
-      console.info(`[vanishcam] cue ${cue} at volume ${volume} to ${mixes.size} mic mix(es), file ${soundFiles.has(cue) ? "yes" : "no"}`);
-      for (const mix of mixes) mix.play(cue, volume);
+    onCue(cue, volume, monitor) {
+      console.info(`[vanishcam] cue ${cue} at volume ${volume} to ${mixes.size} mic mix(es), file ${soundFiles.has(cue) ? "yes" : "no"}, local ${monitor ? "on" : "off"}`);
+      // Meet holds two mixes: only the first plays on the speakers too, so the user hears it once.
+      let local = monitor;
+      for (const mix of mixes) {
+        mix.play(cue, volume, local);
+        local = false;
+      }
     },
     onFail(err) {
       console.error("[vanishcam] engine failed, falling back to the raw camera", err);

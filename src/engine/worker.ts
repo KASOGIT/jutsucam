@@ -1033,7 +1033,7 @@ function draw(frame: VideoFrame, t: number) {
       const appear = state === "VANISH";
       const cue = CUES[latched][appear ? 0 : 1];
       log(`cue ${cue} (${latched}, ${state})`);
-      send({ type: "cue", cue, volume });
+      send({ type: "cue", cue, volume, monitor: settings.sound.monitor });
     }
   }
   lastState = state;
