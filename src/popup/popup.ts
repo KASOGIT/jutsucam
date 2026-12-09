@@ -2,6 +2,7 @@ import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "..
 import { DEFAULT_SETTINGS, readSettings, SETTINGS_KEY, type EyesStyle, type Settings } from "../core/settings";
 import { GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
 import type { RecordedJutsu } from "../core/gesture";
+import { jutsuStatus, nextTab } from "../core/popupView";
 
 const REPLY_TIMEOUT_MS = 2000;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -58,10 +59,31 @@ function render() {
   button.disabled = state.phase !== "idle";
   if (wasDisabled && !button.disabled) button.focus();
   button.textContent = state.hasPlate ? "Recapture empty room" : "Capture empty room";
+  showGestureStatus(gestureReply);
 }
 
+// Tabs (ARIA tabs pattern): only the selected tab is in the tab order; the arrows, Home and End move.
+const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+function selectTab(index: number, focus: boolean) {
+  tabs.forEach((tab, i) => {
+    const selected = i === index;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    $(tab.getAttribute("aria-controls")!).hidden = !selected;
+  });
+  if (focus) tabs[index].focus();
+}
+tabs.forEach((tab, i) => {
+  tab.addEventListener("click", () => selectTab(i, false));
+  tab.addEventListener("keydown", (event) => {
+    const next = nextTab(i, event.key, tabs.length);
+    if (next === null) return;
+    event.preventDefault();
+    selectTab(next, true);
+  });
+});
+
 button.addEventListener("click", () => dispatch({ type: "start" }));
-render();
 ask(PLATE_STATUS).then((reply) => dispatch({ type: "status", reply }));
 
 
@@ -140,6 +162,7 @@ volume.addEventListener("change", () => save({ ...settings, sound: { ...settings
 const RECORD_TIMEOUT_MS = 4000;
 const COUNTDOWN_S = 3;
 const gestureMessage = $("gesture-message");
+let gestureReply: GestureReply | null = null;
 const gestureRows: { jutsu: RecordedJutsu; label: string; status: HTMLElement; button: HTMLButtonElement }[] = [
   { jutsu: "crowVanish", label: "Crow vanish", status: $("vanish-status"), button: $<HTMLButtonElement>("record-vanish") },
   { jutsu: "shadowClones", label: "Shadow clones", status: $("clones-status"), button: $<HTMLButtonElement>("record-clones") },
@@ -153,11 +176,10 @@ function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?:
 }
 
 function showGestureStatus(reply: GestureReply | null) {
+  gestureReply = reply;
   for (const row of gestureRows) {
-    const info = reply?.recorded[row.jutsu];
-    row.status.textContent = !reply ? "" : info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}` : row.jutsu === "crowVanish" ? "Tiger seal" : "not recorded";
-    row.button.textContent = info ? "Re-record" : "Record";
-    row.button.setAttribute("aria-label", `${row.button.textContent} ${row.label.toLowerCase()}`);
+    row.status.textContent = jutsuStatus(row.jutsu, reply?.recorded ?? null, state.hasPlate);
+    row.button.textContent = reply?.recorded[row.jutsu] ? "Re-record gesture" : "Record gesture";
   }
 }
 
@@ -190,3 +212,5 @@ async function record(row: (typeof gestureRows)[number]) {
 
 for (const row of gestureRows) row.button.addEventListener("click", () => record(row));
 askGesture(GESTURE_STATUS).then(showGestureStatus);
+// Last: render reads the gesture rows declared above.
+render();
