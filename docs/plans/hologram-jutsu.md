@@ -79,3 +79,7 @@ The first version felt too aggressive ("electricity"). The theme is discretion: 
 - No glitch: the strip jitter, the charging flicker and the per-frame edge reseed are gone (`jitterOffsets` and `rimOffsets` removed). The edge seed is fixed, the edge is softened with a small blur, the split is a fixed shift.
 - Colors run left to right across the person box, merged, drifting once every 8 s (`bandPhase`), and fade in from 0.3 of the box height down. The second outline copy carries the same rainbow instead of purple.
 - Eyes: a violet eye clipped to the eye opening, five dark purple rings around a dark pupil, a pale shine, over a soft violet glow (replaces the white-cyan glow).
+
+## Revision after the second live test (2026-12-09)
+- Colors are darker and steady: a fixed deep rainbow (hue 0 to 300, saturation 90%, lightness 42%) at 0.4 alpha on the body, no drift (`bandPhase` removed). The rainbow follows the person box eased by 0.15 a frame (`smoothBox`), so mask jitter no longer moves it.
+- Two white cloud emblem outlines on the body, clipped to the silhouette, placed from the eased face box (`landmarkBox`, `cloudSpots`): one on the chest at (face center + 0.9 fw, chin + 1.1 fw), size 0.9 fw; one at (face center - 1.1 fw, chin + 2.4 fw), size 0.8 fw, where fw is the face width in pixels. The outline is a generic union of circles drawn once to a sprite.

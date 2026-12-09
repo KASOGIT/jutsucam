@@ -30,16 +30,35 @@ export function createHologramController() {
   };
 }
 
+// Eases a box toward the new one by a share k per frame, so what is pinned to it holds still.
 export function smoothBox(prev: Box | null, next: Box, k: number): Box {
-  return next;
+  if (!prev) return next;
+  const ease = (a: number, b: number) => a * (1 - k) + b * k;
+  return { x0: ease(prev.x0, next.x0), y0: ease(prev.y0, next.y0), x1: ease(prev.x1, next.x1), y1: ease(prev.y1, next.y1) };
 }
 
 export function landmarkBox(points: Point[]): Box | null {
-  return null;
+  if (!points.length) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of points) {
+    x0 = Math.min(x0, p.x);
+    y0 = Math.min(y0, p.y);
+    x1 = Math.max(x1, p.x);
+    y1 = Math.max(y1, p.y);
+  }
+  return { x0, y0, x1, y1 };
 }
 
+// Two cloud emblems in pixels, below the chin and sized to the face width: one on the chest to one side,
+// one lower on the other.
 export function cloudSpots(face: Box, width: number, height: number): Spot[] {
-  return [{ x: 0, y: 0, size: 0 }, { x: 0, y: 0, size: 0 }];
+  const fw = (face.x1 - face.x0) * width;
+  const cx = ((face.x0 + face.x1) / 2) * width;
+  const chin = face.y1 * height;
+  return [
+    { x: cx + 0.9 * fw, y: chin + 1.1 * fw, size: 0.9 * fw },
+    { x: cx - 1.1 * fw, y: chin + 2.4 * fw, size: 0.8 * fw },
+  ];
 }
 
 function hash(x: number, y: number, seed: number): number {

@@ -22,7 +22,7 @@ import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
-import { bandPhase, createHologramController, edgeBand, type HologramStep } from "../core/hologram";
+import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
@@ -215,6 +215,10 @@ const holoLayer = new OffscreenCanvas(1, 1);
 const holoLayerCtx = holoLayer.getContext("2d")!;
 let holoMs: number[] = [];
 let holoLite = false;
+// Eased person and face boxes, so the colors and the clouds hold still while the mask jitters.
+let holoBox: Box | null = null;
+let holoFace: Box | null = null;
+let cloudSprite: OffscreenCanvas | undefined;
 
 let lastState = "IDLE";
 let tomoeSpin = createTomoeSpin();
@@ -909,7 +913,8 @@ const HOLO_GREEN = "rgb(60, 255, 140)";
 const HOLO_EDGE_SEED = 1;
 // The rainbow fades in from this share of the person box down to its bottom.
 const HOLO_COLOR_FROM = 0.3;
-const HOLO_COLOR_ALPHA = 0.6;
+const HOLO_COLOR_ALPHA = 0.4;
+const HOLO_EASE = 0.15;
 const RING_EYE_FILL = "#e08cf0";
 const RING_EYE_LINE = "#6a1e86";
 const RING_EYE_PUPIL = "#2a0838";
@@ -948,8 +953,12 @@ function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
     segmenter = null;
   }
   if (!masked) return;
+  const landmarks = step.face ? faceLandmarks(frame, t) : null;
   const start = performance.now();
   const { width, height } = canvas;
+  if (personAt) holoBox = smoothBox(holoBox, personAt, HOLO_EASE);
+  const face = landmarks && landmarkBox(landmarks);
+  if (face) holoFace = smoothBox(holoFace, face, HOLO_EASE);
   const shift = width / 320;
   const g = holoLayerCtx;
   sizeTo(holoLayer, width, height);
@@ -962,52 +971,88 @@ function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
   g.globalAlpha = 0.12;
   g.fillStyle = HOLO_GREEN;
   g.fillRect(0, 0, width, height);
-  const colors = !holoLite && personAt;
+  const colors = !holoLite && holoBox;
   if (colors) {
-    drawHoloTint(personAt!, bandPhase(t));
+    drawHoloTint(holoBox!);
     g.globalAlpha = HOLO_COLOR_ALPHA;
     g.drawImage(holoTint, 0, 0, width, height);
+  }
+  g.globalAlpha = 0.9;
+  if (holoFace) {
+    const sprite = (cloudSprite ??= makeCloudSprite());
+    const aspect = sprite.height / sprite.width;
+    for (const { x, y, size } of cloudSpots(holoFace, width, height)) {
+      g.drawImage(sprite, x - size / 2, y - (size * aspect) / 2, size, size * aspect);
+    }
   }
   g.globalAlpha = 1;
   g.globalCompositeOperation = "lighter";
   tintEdge(holoGreen, holoGreenCtx, HOLO_GREEN);
   if (colors) {
-    tintEdge(holoRainbow, holoRainbowCtx, rainbow(holoRainbowCtx, personAt!, holoEdge.width, bandPhase(t)));
+    tintEdge(holoRainbow, holoRainbowCtx, rainbow(holoRainbowCtx, holoBox!, holoEdge.width));
     g.drawImage(holoGreen, shift, 0, width, height);
     g.drawImage(holoRainbow, -shift, 0, width, height);
   } else g.drawImage(holoGreen, 0, 0, width, height);
   g.globalCompositeOperation = "source-over";
   ctx.save();
   ctx.globalAlpha = step.level;
-  ctx.fillStyle = "rgba(20, 28, 52, 0.55)";
+  ctx.fillStyle = "rgba(14, 18, 50, 0.6)";
   ctx.fillRect(0, 0, width, height);
   ctx.drawImage(holoLayer, 0, 0);
-  drawMs += performance.now() - start;
-  if (step.face) {
-    const landmarks = faceLandmarks(frame, t);
-    if (landmarks) {
-      drawIrisGlow(landmarks, 1, HOLO_EYE);
-      for (const eye of sharinganEyes(landmarks, width, height, 1)) drawRingEye(eye);
-    }
+  if (landmarks) {
+    drawIrisGlow(landmarks, 1, HOLO_EYE);
+    for (const eye of sharinganEyes(landmarks, width, height, 1)) drawRingEye(eye);
   }
+  drawMs += performance.now() - start;
   ctx.restore();
   holoMs.push(drawMs);
 }
 
-// A left-to-right rainbow across the person box at mask size; the hues drift sideways with the phase.
-function rainbow(g: OffscreenCanvasRenderingContext2D, box: Box, w: number, phase: number): CanvasGradient {
+// A deep left-to-right rainbow across the person box at mask size.
+function rainbow(g: OffscreenCanvasRenderingContext2D, box: Box, w: number): CanvasGradient {
   const gradient = g.createLinearGradient(box.x0 * w, 0, box.x1 * w, 0);
-  for (let k = 0; k <= 6; k++) gradient.addColorStop(k / 6, `hsl(${Math.round((k / 6 + phase) * 360)}, 100%, 55%)`);
+  for (let k = 0; k <= 6; k++) gradient.addColorStop(k / 6, `hsl(${k * 50}, 90%, 42%)`);
   return gradient;
 }
 
+// A cloud emblem outline in pale white with one curl inside, drawn once; lobes are circles in cloud units.
+const CLOUD_LOBES: [number, number, number][] = [[-0.6, 0.15, 0.36], [-0.2, -0.2, 0.42], [0.3, -0.12, 0.4], [0.68, 0.18, 0.3], [0.05, 0.22, 0.38]];
+function makeCloudSprite(): OffscreenCanvas {
+  const unit = 110;
+  const line = 0.07;
+  const sprite = new OffscreenCanvas(240, 150);
+  const g = sprite.getContext("2d")!;
+  g.translate(120, 75);
+  g.scale(unit, unit);
+  const lobes = (grow: number) => {
+    g.beginPath();
+    for (const [x, y, r] of CLOUD_LOBES) {
+      g.moveTo(x + r + grow, y);
+      g.arc(x, y, r + grow, 0, Math.PI * 2);
+    }
+    g.fill();
+  };
+  g.fillStyle = "rgb(240, 240, 255)";
+  lobes(line);
+  g.globalCompositeOperation = "destination-out";
+  lobes(0);
+  g.globalCompositeOperation = "source-over";
+  g.strokeStyle = "rgb(240, 240, 255)";
+  g.lineWidth = line * 0.85;
+  g.lineCap = "round";
+  g.beginPath();
+  g.arc(-0.2, -0.15, 0.2, Math.PI * 0.6, Math.PI * 2.1);
+  g.stroke();
+  return sprite;
+}
+
 // The body colors at mask size: the rainbow, faded out toward the top of the person.
-function drawHoloTint(box: Box, phase: number) {
+function drawHoloTint(box: Box) {
   const { width: w, height: h } = cutMask;
   sizeTo(holoTint, w, h);
   const g = holoTintCtx;
   g.globalCompositeOperation = "copy";
-  g.fillStyle = rainbow(g, box, w, phase);
+  g.fillStyle = rainbow(g, box, w);
   g.fillRect(0, 0, w, h);
   const fade = g.createLinearGradient(0, (box.y0 + (box.y1 - box.y0) * HOLO_COLOR_FROM) * h, 0, box.y1 * h);
   fade.addColorStop(0, "rgba(0, 0, 0, 0)");
@@ -1789,6 +1834,8 @@ function draw(frame: VideoFrame, t: number) {
       resetFireball();
       // The full-size hologram layer is a few MB: give it back between casts.
       sizeTo(holoLayer, 1, 1);
+      holoBox = null;
+      holoFace = null;
     }
     const volume = cueVolume(settings.sound);
     const chargeCue = state === "CHARGING" ? CHARGE_CUES[latched] : undefined;
