@@ -142,7 +142,7 @@ export function createBladeAnchor() {
   let clasped = true;
   let aloneSinceMs: number | null = null;
   return {
-    update(hands: Point[][], width: number, height: number, tMs: number): Anchor | null {
+    update(hands: Point[][], width: number, height: number, tMs: number, _gesture: boolean): Anchor | null {
       if (hands.length === 0) return null;
       if (hands.length === 1) {
         if (!clasped) return bladeAnchor(hands, width, height);
