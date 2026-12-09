@@ -1,6 +1,7 @@
 import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "../core/capturePanel";
 import { DEFAULT_SETTINGS, JUTSUS, readSettings, SETTINGS_KEY, type EyesStyle, type JutsuId, type Settings } from "../core/settings";
-import { PLATE_CAPTURE, PLATE_STATUS, type PlateCommand } from "../engine/protocol";
+import { GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
+import type { RecordedJutsu } from "../core/gesture";
 
 const REPLY_TIMEOUT_MS = 2000;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -139,3 +140,50 @@ sound.addEventListener("change", () => save({ ...settings, sound: { ...settings.
 monitor.addEventListener("change", () => save({ ...settings, sound: { ...settings.sound, monitor: monitor.checked } }));
 volume.addEventListener("input", showVolume);
 volume.addEventListener("change", () => save({ ...settings, sound: { ...settings.sound, volume: Number(volume.value) / 100 } }));
+
+// Recorded gestures: a 3 s countdown in the popup, then the engine records 2 s and replies.
+const RECORD_TIMEOUT_MS = 4000;
+const COUNTDOWN_S = 3;
+const gestureMessage = $("gesture-message");
+const gestureRows: { jutsu: RecordedJutsu; label: string; status: HTMLElement; button: HTMLButtonElement }[] = [
+  { jutsu: "shadowClones", label: "Shadow clones", status: $("clones-status"), button: $<HTMLButtonElement>("record-clones") },
+  { jutsu: "lightningBlade", label: "Lightning blade", status: $("blade-status"), button: $<HTMLButtonElement>("record-blade") },
+];
+
+function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?: RecordedJutsu): Promise<GestureReply | null> {
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), type === GESTURE_RECORD ? RECORD_TIMEOUT_MS : REPLY_TIMEOUT_MS));
+  const reply = chrome.runtime.sendMessage({ type, jutsu }).then((r: GestureReply | undefined) => r ?? null, () => null);
+  return Promise.race([reply, timeout]);
+}
+
+function showGestureStatus(reply: GestureReply | null) {
+  for (const row of gestureRows) {
+    const info = reply?.recorded[row.jutsu];
+    row.status.textContent = !reply ? "" : info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}` : "not recorded";
+    row.button.textContent = info ? "Re-record" : "Record";
+  }
+}
+
+function showGestureMessage(text: string, kind: "warn" | "error" | "success" | "info") {
+  gestureMessage.textContent = text;
+  gestureMessage.dataset.kind = kind;
+}
+
+async function record(row: (typeof gestureRows)[number]) {
+  for (const r of gestureRows) r.button.disabled = true;
+  for (let s = COUNTDOWN_S; s > 0; s--) {
+    showGestureMessage(`${row.label}: get in pose, ${s}`, "info");
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  showGestureMessage(`${row.label}: hold it...`, "info");
+  const reply = await askGesture(GESTURE_RECORD, row.jutsu);
+  if (!reply) showGestureMessage("Open a Meet call with your camera on.", "warn");
+  else if (reply.error) showGestureMessage(`${row.label}: ${reply.error}.`, "error");
+  else showGestureMessage(`${row.label} recorded.`, "success");
+  if (reply) showGestureStatus(reply);
+  for (const r of gestureRows) r.button.disabled = false;
+  row.button.focus();
+}
+
+for (const row of gestureRows) row.button.addEventListener("click", () => record(row));
+askGesture(GESTURE_STATUS).then(showGestureStatus);

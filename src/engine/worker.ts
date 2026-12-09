@@ -18,8 +18,9 @@ import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
-import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply } from "./protocol";
-import { idbPlateBackend } from "./idbPlateBackend";
+import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply } from "./protocol";
+import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
+import { createCountHistory, createRecorder, normalizePose, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
 import { CROW_FLOATS, createCrowRenderer } from "./crowRenderer";
 
 const canvas = new OffscreenCanvas(1, 1);
@@ -40,6 +41,16 @@ let signMs: number[] = [];
 const signCanvas = new OffscreenCanvas(YOLOX_SIZE, YOLOX_SIZE);
 const signCtx = signCanvas.getContext("2d", { willReadFrequently: true })!;
 const plates = createPlateStore(idbPlateBackend());
+const gestureStore = idbGestureStore();
+const RECORD_MS = 2000;
+const RECORD_MIN_SAMPLES = 5;
+const GAP_WINDOW_MS = 5000;
+let recordings: Recordings = {};
+let templates: Partial<Record<RecordedJutsu, Float32Array[]>> = {};
+let recording: { id: number; jutsu: RecordedJutsu; rec: ReturnType<typeof createRecorder> } | null = null;
+const handCounts = createCountHistory(GAP_WINDOW_MS);
+let shownGesture: { hands: number; rows: { jutsu: RecordedJutsu; hands: number; distance: number; gap: number }[] } | null = null;
+const gesturesLoading = gestureStore.load().then(setRecordings, (err) => log(`gestures not loaded: ${err}`));
 let plate: Plate | null = null;
 let plateCanvas: OffscreenCanvas | null = null;
 const plateLoading = plates.load().then(setPlate);
@@ -340,7 +351,7 @@ function resetBlade() {
 const ARC_RESEED_MS = 50;
 const SPARK_EVERY_MS = 40;
 
-function drawBlade(frame: VideoFrame, t: number, step: BladeStep) {
+function drawBlade(t: number, step: BladeStep, hands: NormalizedLandmark[][]) {
   const cfg = settings.jutsus.lightningBlade;
   const { width, height } = canvas;
   if (cfg.dim && step.dim > 0) {
@@ -349,7 +360,7 @@ function drawBlade(frame: VideoFrame, t: number, step: BladeStep) {
   }
   shownBlade = { step, hand: false };
   if (!step.hands) return;
-  const anchor = bladeAnchorSmooth.update(bladeAnchor(handPoints(frame, t), width, height), t);
+  const anchor = bladeAnchorSmooth.update(bladeAnchor(hands, width, height), t);
   shownBlade = { step, hand: anchor !== null };
   if (anchor && step.power > 0) {
     ctx.save();
@@ -906,6 +917,72 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
   ctx.drawImage(revealCanvas, 0, 0);
 }
 
+const replyGesture = (id: number, reply: GestureReply | null) => self.postMessage({ type: "gesture", id, reply } satisfies GestureWorkerReply);
+
+function setRecordings(next: Recordings) {
+  recordings = next;
+  templates = {};
+  for (const [jutsu, samples] of Object.entries(next) as [RecordedJutsu, NonNullable<Recordings[RecordedJutsu]>][]) {
+    templates[jutsu] = samples.map((x) => normalizePose(x.hands, x.aspect)!);
+  }
+}
+
+function gestureInfo(): GestureReply["recorded"] {
+  const out: GestureReply["recorded"] = {};
+  for (const [jutsu, samples] of Object.entries(recordings) as [RecordedJutsu, NonNullable<Recordings[RecordedJutsu]>][]) {
+    out[jutsu] = { samples: samples.length, hands: samples[0].hands.length } satisfies GestureInfo;
+  }
+  return out;
+}
+
+async function onGestureRequest({ type, id, jutsu }: GestureRequest) {
+  await gesturesLoading;
+  if (type === GESTURE_STATUS) return replyGesture(id, { recorded: gestureInfo() });
+  // Only the tab with a live camera answers a recording.
+  if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
+  if (jutsu !== "shadowClones" && jutsu !== "lightningBlade") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
+  if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
+  recording = { id, jutsu, rec: createRecorder(RECORD_MS, RECORD_MIN_SAMPLES) };
+}
+
+async function finishRecording(id: number, jutsu: RecordedJutsu, step: Exclude<RecordStep, { done: false }>) {
+  if ("error" in step) return replyGesture(id, { recorded: gestureInfo(), error: step.error });
+  const next = { ...recordings, [jutsu]: step.samples };
+  try {
+    await gestureStore.save(next);
+  } catch (err) {
+    return replyGesture(id, { recorded: gestureInfo(), error: `gesture not saved: ${err}` });
+  }
+  setRecordings(next);
+  log(`gesture ${jutsu} recorded: ${step.samples.length} frames, ${step.samples[0].hands.length} hand(s)`);
+  replyGesture(id, { recorded: gestureInfo() });
+}
+
+// Feeds the recorder, and for the debug overlay measures how far the live hands are from each recording.
+function trackGestures(hands: NormalizedLandmark[][], t: number) {
+  const aspect = canvas.width / canvas.height;
+  const points = hands.map((hand) => hand.map(({ x, y }) => ({ x, y })));
+  if (recording) {
+    const { id, jutsu } = recording;
+    const step = recording.rec.push({ hands: points, aspect }, t);
+    if (step.done) {
+      recording = null;
+      finishRecording(id, jutsu, step).catch((err) => replyGesture(id, { recorded: gestureInfo(), error: String(err) }));
+    }
+  }
+  handCounts.push(hands.length, t);
+  const live = normalizePose(points, aspect);
+  shownGesture = {
+    hands: hands.length,
+    rows: (Object.entries(templates) as [RecordedJutsu, Float32Array[]][]).map(([jutsu, list]) => {
+      const recordedHands = recordings[jutsu]![0].hands.length;
+      const distance = live ? Math.min(...list.map((tpl) => poseDistance(live, tpl))) : Infinity;
+      return { jutsu, hands: recordedHands, distance, gap: handCounts.longestOff(recordedHands, t) };
+    }),
+  };
+}
+
 const replyPlate = (id: number, reply: PlateReply | null) => self.postMessage({ type: "plate", id, reply } satisfies PlateWorkerReply);
 
 async function preview(full: OffscreenCanvas): Promise<string> {
@@ -1007,13 +1084,18 @@ function draw(frame: VideoFrame, t: number) {
     pendingCaptures = [];
   }
   runSigner(frame);
-  const sealed = seal.update(freshSign, t);
+  // The seal is ignored while a gesture is recorded, so the pose cannot start crow vanish.
+  const sealed = seal.update(freshSign, t) && recording === null;
   freshSign = null;
   const state = machine.update(sealed, t);
   latched = activeJutsu(latched, lastState as VanishState, settings.jutsu);
   const effect = applyJutsu(effects.update(state, t), settings.jutsus.crowVanish);
   const step = clones.update(state, t);
   const bladeStep = blade.update(state, t);
+  // One hand model run per frame, shared by the blade, the recorder and the gesture readout.
+  const wantHands = recording !== null || Object.keys(templates).length > 0 || (latched === "lightningBlade" && bladeStep.hands);
+  const hands = wantHands ? handPoints(frame, t) : [];
+  if (wantHands) trackGestures(hands, t);
   if (state !== lastState) {
     dissolveLock.reset();
     smoothBuf = undefined;
@@ -1041,7 +1123,7 @@ function draw(frame: VideoFrame, t: number) {
     drawClones(frame, t, step);
     drawPuffs(step);
   } else if (latched === "lightningBlade") {
-    drawBlade(frame, t, bladeStep);
+    drawBlade(t, bladeStep, hands);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }
@@ -1065,6 +1147,22 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { shadowClones: "clones", lightningBlade: "blade" };
+
+// Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
+// distance to the live pose and the longest stretch in the last 5 s where the live count differed.
+function drawGestureDebug() {
+  if (recording) {
+    ctx.fillText(`RECORDING ${JUTSU_SHORT[recording.jutsu]}`, 40, 250);
+    return;
+  }
+  if (!shownGesture || shownGesture.rows.length === 0) return;
+  shownGesture.rows.forEach((row, i) => {
+    const distance = Number.isFinite(row.distance) ? row.distance.toFixed(2) : "inf";
+    ctx.fillText(`${i === 0 ? `hands ${shownGesture!.hands}  ` : "         "}${JUTSU_SHORT[row.jutsu]} ${row.hands}h d ${distance} gap ${Math.round(row.gap)}ms`, 40, 250 + i * 50);
+  });
+}
+
 // Meet mirrors the self view, so the debug text is drawn mirrored to read correctly for the developer
 // (the other participants see it reversed; it is a developer tool).
 function drawDebug(state: VanishState, sealed: boolean, effect: Effect) {
@@ -1086,6 +1184,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
+  drawGestureDebug();
   if (latched === "lightningBlade") {
     const b = shownBlade;
     ctx.fillText(`power ${(b?.step.power ?? 0).toFixed(2)}  dim ${(b?.step.dim ?? 0).toFixed(2)}  hand ${b?.hand ? "Y" : "N"}  model ${handLandmarker ? "on" : "off"}`, 40, 200);
@@ -1177,6 +1276,10 @@ function sendSoundFiles(to: MessagePort) {
 self.onmessage = (event: MessageEvent) => {
   if (event.data?.type === SETTINGS) {
     settings = event.data.settings;
+    return;
+  }
+  if (event.data?.type === GESTURE_STATUS || event.data?.type === GESTURE_RECORD) {
+    onGestureRequest(event.data).catch((err) => replyGesture(event.data.id, { recorded: gestureInfo(), error: String(err) }));
     return;
   }
   if (event.data?.type === PLATE_STATUS || event.data?.type === PLATE_CAPTURE) {
