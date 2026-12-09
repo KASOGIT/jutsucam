@@ -24,7 +24,14 @@ Run JutsuCam on Discord's web app (discord.com in Chrome) as well as Google Meet
 Option B, after a spike. M1, spike (hand check, no commit): add `https://discord.com/*` to the three `matches` and the origin check locally, join a Discord video call, and check that the engine iframe loads (`[jutsucam] transport:` prints with Console logs on) and the other side sees an effect. If the iframe is blocked, stop and re-plan. M2: option B with texts. M3: storage per the decision below.
 
 ## Decision
-Pending the open questions.
+2026-12-09, developer:
+- Option B, after the M1 spike.
+- Recordings and room photo are **shared** across sites: record once on Meet, it works on Discord.
+- `discord.com` only; `ptb.discord.com` and `canary.discord.com` are out.
+
+How "shared" is met depends on what the spike shows. Chrome partitions a third-party iframe's IndexedDB by top-level site, but extension iframes may be exempt when the extension has access to the embedding site. M1 checks it: record a gesture on Meet, open a Discord call, and see whether the popup shows it as recorded and the gesture fires.
+- Already shared: nothing to do.
+- Partitioned: first try adding both origins to `host_permissions` (Chrome already counts the content-script matches as site access, so users see no new permission). If that does not unpartition it, stop and re-plan before moving storage. Moving the plate into `chrome.storage.local` hits its 10 MB quota and would need `unlimitedStorage`.
 
 ## Spec
 - `src/core/callSites.ts`:
@@ -45,9 +52,8 @@ Pending the open questions.
   1. Spike (M1): iframe loads, transport line prints.
   2. Camera: the other side sees the effects; camera off and on, device switch.
   3. Sound: heard remotely with Discord's noise suppression and input sensitivity on; "Hear it myself" plays once on the picked speaker.
-  4. Gesture recording and room photo from the popup on Discord; then whether the Meet ones show up.
+  4. Shared storage: a gesture and the room photo recorded on Meet show as recorded and work on Discord, and the other way round.
   5. An idle Discord tab loads no models before the camera starts.
 
 ## Open questions
-1. Recordings and room photo: shared across sites (record once, works on Meet and Discord; moves them from the iframe's IndexedDB to extension-wide storage) or per site (record again on Discord; the popup status must be keyed by site)?
-2. Discord's test builds (`ptb.discord.com`, `canary.discord.com`): include or not?
+None. M1 may reopen the plan (iframe blocked, or storage still partitioned with `host_permissions`).
