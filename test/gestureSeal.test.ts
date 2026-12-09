@@ -11,6 +11,10 @@ describe("createGestureDetector", () => {
     expect(detector().update({}, 0)).toBeNull();
   });
 
+  it("detects a recorded crow vanish gesture", () => {
+    expect(detector().update({ crowVanish: 0.1, shadowClones: 0.2 }, 0)).toBe("crowVanish");
+  });
+
   it("enters the closest of two gestures under the threshold", () => {
     expect(detector().update({ shadowClones: 0.2, lightningBlade: 0.1 }, 0)).toBe("lightningBlade");
   });
