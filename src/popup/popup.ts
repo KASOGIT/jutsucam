@@ -15,6 +15,7 @@ const eyes = $<HTMLSelectElement>("eyes");
 const crows = $<HTMLInputElement>("crows");
 const genjutsu = $<HTMLInputElement>("genjutsu");
 const chakra = $<HTMLInputElement>("chakra");
+const monitor = $<HTMLInputElement>("monitor");
 const bladeDim = $<HTMLInputElement>("blade-dim");
 const bladeLight = $<HTMLInputElement>("blade-light");
 const bladeSparks = $<HTMLInputElement>("blade-sparks");
@@ -22,7 +23,7 @@ const sound = $<HTMLInputElement>("sound");
 const volume = $<HTMLInputElement>("volume");
 const volumeValue = $<HTMLOutputElement>("volume-value");
 const settingsError = $("settings-error");
-const controls = [debug, jutsu, eyes, crows, genjutsu, chakra, bladeDim, bladeLight, bladeSparks, sound, volume];
+const controls = [debug, jutsu, eyes, crows, genjutsu, chakra, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
 
 let state = initialPanel;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -82,6 +83,8 @@ function showSettings() {
   bladeSparks.checked = blade.sparks;
   sound.checked = settings.sound.enabled;
   volume.value = String(Math.round(settings.sound.volume * 100));
+  monitor.checked = settings.sound.monitor;
+  monitor.disabled = !settings.sound.enabled;
   volume.disabled = !settings.sound.enabled;
   showVolume();
 }
@@ -133,5 +136,6 @@ bladeDim.addEventListener("change", () => save(bladeWith({ dim: bladeDim.checked
 bladeLight.addEventListener("change", () => save(bladeWith({ faceLight: bladeLight.checked })));
 bladeSparks.addEventListener("change", () => save(bladeWith({ sparks: bladeSparks.checked })));
 sound.addEventListener("change", () => save({ ...settings, sound: { ...settings.sound, enabled: sound.checked } }));
+monitor.addEventListener("change", () => save({ ...settings, sound: { ...settings.sound, monitor: monitor.checked } }));
 volume.addEventListener("input", showVolume);
 volume.addEventListener("change", () => save({ ...settings, sound: { ...settings.sound, volume: Number(volume.value) / 100 } }));

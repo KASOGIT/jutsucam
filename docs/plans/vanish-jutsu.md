@@ -275,3 +275,12 @@ Developer picks: the hand is tracked (MediaPipe hand landmarker, a new model fil
 - Sound: cue `blade` on entering VANISH (1.5 s of crackle: 30 short high noise bursts, kind `crackle`), cue `bladeEnd` on entering REAPPEAR (one 0.4 s crackle). Files `sounds/blade.mp3`, `sounds/bladeEnd.mp3` replace them.
 - Drawing order: the frame dimmed (navy at 0.45 x dim), the face light (blue radial light from the hand, screen, 0.35 x power, radius 6 r), the arcs (white core lines with a blue glow), the core (white to blue radial, radius 1.2 r x power), then the sparks.
 - Review notes (accepted): REAPPEAR keeps its 2 s for every jutsu, so after the blade fades (400 ms) the seal is ignored for about 1.6 s. A hand landmarker that throws is closed for the worker's life (like the face landmarker); the debug overlay shows `model off` then.
+
+## Local sound (2026-12-09)
+
+The jutsu sounds go into the mic only, so the user never heard them. Developer pick: a "Hear it myself" toggle in the popup's Sound section, on by default, at the call volume.
+
+- `sound.monitor: boolean`, default true; a stored value of the wrong type takes the default.
+- The cue message carries `monitor`. The page plays the cue on its speakers through the first mic mix only (Meet holds two mixes; playing locally in both would double it), at the same volume as the call.
+- Off, or sound off: nothing plays locally.
+- Local playback follows the speaker picked in Meet (the `sinkId` of Meet's audio elements, set on the mix's AudioContext). With the mic off in Meet there is no mix, so nothing plays locally; the popup hint says so.

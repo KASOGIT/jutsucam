@@ -5,7 +5,7 @@ const RESUME_TIMEOUT_MS = 300;
 // Playback level of the user's sound files, tuned by ear in a call.
 const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1 };
 
-export type MicMix = Pipeline & { play(cue: SoundCue, volume: number): void; load(cue: SoundCue, bytes: ArrayBuffer): void };
+export type MicMix = Pipeline & { play(cue: SoundCue, volume: number, localSink: string | null): void; load(cue: SoundCue, bytes: ArrayBuffer): void };
 
 // Mic -> destination, plus the crow sounds -> destination. A context that is not running would
 // send silence, so the caller gets null and keeps the raw mic.
@@ -52,11 +52,17 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
         (err) => ctx.state !== "closed" && console.warn(`[vanishcam] sounds/${cue}.mp3 could not be decoded`, err),
       );
     },
-    play(cue, volume) {
+    play(cue, volume, localSink) {
       const start = ctx.currentTime + 0.02;
       const out = ctx.createGain();
       out.gain.value = volume;
       out.connect(fx);
+      if (localSink !== null) {
+        // Follows the speaker picked in Meet, so a headset gets the sound rather than the laptop speakers.
+        const sinkCtx = ctx as AudioContext & { sinkId?: string; setSinkId?(id: string): Promise<void> };
+        if (sinkCtx.setSinkId && sinkCtx.sinkId !== localSink) sinkCtx.setSinkId(localSink).catch((err) => console.warn("[vanishcam] local sound output not switched", err));
+        out.connect(ctx.destination);
+      }
       const file = files[cue];
       if (file) {
         const src = ctx.createBufferSource();
