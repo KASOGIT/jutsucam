@@ -1,0 +1,54 @@
+# Fireball jutsu
+
+## Question
+A new recorded-gesture jutsu: fire gathers at the mouth (charge), a fireball is blown out of the mouth (cast), it burns, then fades into smoke. User-facing name "Fireball" (generic, like the other jutsus; no franchise names or art). What does it touch, where does the mouth come from, how is the fire drawn within the frame budget?
+
+## Constraints
+- Touch points, as for substitution (`substitution-jutsu.md:7`): `JutsuId` (`src/core/settings.ts:5`), `canStart` (`src/core/clones.ts:24`), `RECORDED` (`src/core/gesture.ts:12`), `JUTSUS` (`src/core/popupView.ts:31`; no plate needed), `SoundCue` / `SOUND_WINDOW_S` / `COUNTS` (`src/core/crowSound.ts:1-5`), `FILE_GAIN` (`src/page/micMix.ts:7`), popup card (`src/popup/popup.html`) and row (`src/popup/popup.ts:180`), worker `CUES` (:1190), `JUTSU_SHORT` (:1296), gesture guard (:1052), draw dispatch (:1266), sound files (:1401), debug label (:1329), controller instance (:175), IDLE reset (:1250). README table, GIF table, sounds; CLAUDE.md sounds list.
+- Mouth: `face_landmarker.task` is already loaded (`worker.ts:312-328`, numFaces 1, 478 points). Lips: 13 (upper inner), 14 (lower inner), 61 / 291 (corners), checked against the installed bundle. No new model, no escalation. The face model runs only when a controller asks for it (`effectController.ts:27`).
+- Shared state machine (`src/core/vanishStateMachine.ts`): arm 150 ms, charge 1000 ms, VANISH 2500 ms, end by a gesture held 1000 ms after release, REAPPEAR 2000 ms. **No timeout in VANISHED**: an effect stays until the user ends it.
+- Budget 33 ms a frame (about 30 fps at 1280x720). Hands take about 16 ms. The face model's cost was never measured (`faceMs` timer exists).
+- Reusable: additive radial glow (`glow.ts`, drawn with `lighter`), the blade controller and `createAnchorSmoother` (`src/core/blade.ts:22-61`), sparks (`blade.ts:113`), smoke puffs (`smoke.ts`), cached procedural sprite (`src/engine/logSprite.ts`).
+- Procedural art only; `sounds/fireball.mp3` and `sounds/fireballEnd.mp3` may override. Logs through `log()` / `logError()`. `src/core` stays pure.
+
+## Options
+- Mouth: **A1** existing face landmarks (no download, about 2 h; risk: a gesture in front of the mouth hides the lips) vs A2 a new model (escalation, no gain).
+- Fire: **B1** one soft blob cached in an OffscreenCanvas, many drawn under `lighter` plus 3 gradient layers (about 1 day; risk: fill rate) vs B2 gradient layers only (half a day, reads as a glowing ball; kept as the fallback) vs B3 sprite sheet (art rights; rejected).
+- Shape: **C1** the ball grows toward the camera and drifts to the frame centre, filling the frame (no mirror or head-yaw handling; the user is hidden for a few seconds) vs C2 the ball travels sideways off frame (needs head yaw and mirror handling, +half a day).
+- End: **M1** add an optional `autoEndMs` to the shared machine so the fireball ends by itself vs M2 no change (the fire burns until the user makes a gesture).
+
+## Recommendation
+A1, B1 with B2 as fallback, C1, M1. About 2 days.
+
+## Decision
+Pending the open questions.
+
+## Spec
+- `JutsuId` gains `"fireball"`, label "Fireball". `canStart("fireball")` returns `ready.face`.
+- Timings: arm 150, charge 1000, VANISH (cast) 2500, VANISHED (burn) ends by itself at 3000 (M1) or by a gesture after release and 1000 ms hold, REAPPEAR (fade) 2000.
+- Shared machine (M1): optional dep `autoEndMs: () => number | null`; VANISHED enters REAPPEAR when `elapsed >= autoEndMs()`. `null` keeps today's behaviour for every other jutsu.
+- `src/core/fireball.ts`:
+  - `createFireballController().update(state, tMs)` returns `{ face, charge, flight, burn, smoke, puffMs }`:
+    - CHARGING: `face` true, `charge = elapsed/1000`.
+    - VANISH: `flight = min(1, elapsed/1500)`; `burn` 0 before 1500, 1 from 1500.
+    - VANISHED: `flight` 1, `burn` 1.
+    - REAPPEAR: `burn = max(0, 1 - elapsed/600)`, `smoke = 1 - elapsed/2000`, `puffMs = elapsed` while under 700.
+  - `mouthAnchor(landmarks, width, height): Anchor | null`: null under 478 points; centre is the midpoint of 13 and 14, `r` the distance from 61 to 291, in pixels. Smoothed by `createAnchorSmoother`. Launch point: the last non-null anchor of the charge, else `{ x: width/2, y: 0.6·height, r: 0.08·width }`.
+  - `fireballBall(origin, width, height, u): Anchor`: `r1 = 0.75·hypot(width, height)`, `r = origin.r·(r1/origin.r)^u`, `k = (r - origin.r)/(r1 - origin.r)`, centre moves from the origin to the frame centre by `k`.
+  - `emberFrame(ember, ageMs)`: life 500 ms, position `start + (mouth - start)·u²`, alpha `u`; null at 500 or later.
+- Draw: 3 gradient layers plus at most 150 blobs of radius at most 0.15·height; if `fire avg` exceeds 8 ms, gradients only. End smoke reuses `spawnPuff`.
+- Budget: segmenter off; face model in CHARGING only; hands as today.
+- Sound: cue `fireball` on VANISH, window 2.5 s: noise roar bursts at 0, 0.6 and 1.2 s (0.9 s each, gains 0.4, 0.6, 0.5) plus 20 crackles. Cue `fireballEnd`: POOF, window 0.5 s. Nothing during the charge.
+
+## Test plan
+- Controller: VANISH at 750 gives flight 0.5; 1499 burn 0; 1500 burn 1. REAPPEAR 300 burn 0.5; 600 burn 0; 1000 smoke 0.5; puffMs at 699, none at 700.
+- `mouthAnchor` on 1000x500 with 13 at (0.5, 0.58), 14 at (0.5, 0.62), 61 at (0.45, 0.6), 291 at (0.55, 0.6): `{ x: 500, y: 300, r: 100 }`. 477 points: null.
+- `fireballBall` on 800x600, origin `{ 100, 150, 187.5 }`: u 0 gives the origin; u 0.5 gives `{ 200, 200, 375 }`; u 1 gives `{ 400, 300, 750 }`.
+- `emberFrame`, mouth (500, 300), start (800, 300): age 250 gives (725, 300), alpha 0.5; age 500 null.
+- Machine with `autoEndMs` 3000, VANISHED entered at 3650: 6649 still VANISHED, 6650 REAPPEAR. Release at 3700 and a gesture from 4000: 4999 VANISHED, 5000 REAPPEAR. `autoEndMs` null: no change (existing tests stay green).
+- `canStart` (face only), `crowSound` window map, `gesture` RECORDED, `popupView` JUTSUS.
+- Hand checks in a call: `face avg` and `fire avg` in the debug overlay, 30 fps during the burn; glow on the lips with the hands near the mouth; the ball fills the frame only near the end of the flight; what the other side sees (video encoder blockiness on big fire).
+
+## Open questions
+1. End: burns 3 s then ends by itself (M1, touches the shared state machine), or burns until you make the gesture again (M2, no change)?
+2. Shape: fireball comes at the camera and fills the frame (C1), or flies sideways off screen (C2, +half a day)?
