@@ -283,3 +283,4 @@ The jutsu sounds go into the mic only, so the user never heard them. Developer p
 - `sound.monitor: boolean`, default true; a stored value of the wrong type takes the default.
 - The cue message carries `monitor`. The page plays the cue on its speakers through the first mic mix only (Meet holds two mixes; playing locally in both would double it), at the same volume as the call.
 - Off, or sound off: nothing plays locally.
+- Local playback follows the speaker picked in Meet (the `sinkId` of Meet's audio elements, set on the mix's AudioContext). With the mic off in Meet there is no mix, so nothing plays locally; the popup hint says so.

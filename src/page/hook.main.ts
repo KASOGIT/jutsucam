@@ -2,6 +2,7 @@ import { createFrameRelay } from "../core/frameRelay";
 import { connectEngine } from "./engineClient";
 import { installHook, type Pipeline } from "./hook";
 import { createMicMix, type MicMix } from "./micMix";
+import { localPlays } from "../core/localSound";
 import type { SoundCue } from "../core/crowSound";
 
 declare const MediaStreamTrackProcessor: {
@@ -16,6 +17,9 @@ const STATS_EVERY_MS = 5000;
 
 const mixes = new Set<MicMix>();
 const soundFiles = new Map<SoundCue, ArrayBuffer>();
+
+// The speaker picked in Meet's settings: Meet sets it on its own audio elements. "" is the system default.
+const meetSink = () => [...document.querySelectorAll("audio")].find((a) => a.sinkId)?.sinkId ?? "";
 
 async function createAudioPipeline(raw: MediaStreamTrack): Promise<Pipeline | null> {
   const mix = await createMicMix(raw);
@@ -66,12 +70,8 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
     },
     onCue(cue, volume, monitor) {
       console.info(`[vanishcam] cue ${cue} at volume ${volume} to ${mixes.size} mic mix(es), file ${soundFiles.has(cue) ? "yes" : "no"}, local ${monitor ? "on" : "off"}`);
-      // Meet holds two mixes: only the first plays on the speakers too, so the user hears it once.
-      let local = monitor;
-      for (const mix of mixes) {
-        mix.play(cue, volume, local);
-        local = false;
-      }
+      const local = localPlays(mixes.size, monitor);
+      [...mixes].forEach((mix, i) => mix.play(cue, volume, local[i] ? meetSink() : null));
     },
     onFail(err) {
       console.error("[vanishcam] engine failed, falling back to the raw camera", err);
