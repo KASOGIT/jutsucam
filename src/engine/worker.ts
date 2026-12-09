@@ -905,8 +905,9 @@ function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
       cloneCtx.drawImage(ring[slot], 0, 0);
     });
     cloneCtx.setTransform(1, 0, 0, 1, 0, 0);
-    const charm = settings.jutsus.shadowClones.charm && personAt;
-    const rects = charm ? layout.map((c) => cloneRect(personAt!, c, width, height)) : [];
+    const charm = settings.jutsus.shadowClones.charm;
+    // Clouds and hearts follow the person; with nobody seen, the clones keep their tint and lose those.
+    const rects = charm && personAt ? layout.map((c) => cloneRect(personAt!, c, width, height)) : [];
     if (charm) {
       // Pink over the clones only (source-atop keeps it inside them), then clouds across them; the live
       // person is drawn after, so neither touches them.
@@ -953,7 +954,8 @@ function drawClouds(rect: Rect, t: number) {
 // New hearts every 250 ms on a random clone; each pops, rises and fades.
 function drawHearts(rects: Rect[], t: number, alpha: number) {
   if (rects.length && t - lastHeartMs >= HEART_EVERY_MS) {
-    lastHeartMs = t;
+    // Keeps the 250 ms rhythm whatever the frame rate; restarts from now after a gap.
+    lastHeartMs = t - lastHeartMs > 2 * HEART_EVERY_MS ? t : lastHeartMs + HEART_EVERY_MS;
     hearts.push(spawnHeart(rects[Math.floor(Math.random() * rects.length)], t, Math.random));
   }
   const alive: Heart[] = [];
