@@ -28,7 +28,7 @@ export function jutsuStatus(jutsu: RecordedJutsu, recorded: Partial<Record<Recor
 
 export type EngineStatus = { gestures: Partial<Record<RecordedJutsu, { hands: number }>> | null; plate: boolean | null };
 
-const JUTSUS: RecordedJutsu[] = ["crowVanish", "shadowClones", "lightningBlade", "substitution", "fireball"];
+const JUTSUS: RecordedJutsu[] = ["crowVanish", "shadowClones", "lightningBlade", "substitution", "fireball", "hologram"];
 
 // What the engine last stored in chrome.storage.local, so the popup shows it with no Meet tab open.
 // Each part is null when nothing usable is stored for it.

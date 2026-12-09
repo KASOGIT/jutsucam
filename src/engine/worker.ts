@@ -22,6 +22,7 @@ import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
+import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
@@ -197,6 +198,27 @@ let firePuffs: PuffParticle[][] | null = null;
 let fireBlob: OffscreenCanvas | null = null;
 let fireMs: number[] = [];
 let fireLite = false;
+// Hologram: the jagged edge at mask size (band, pixels, canvas), its green and rainbow copies, the body
+// colors at mask size, the full-size layer the projection is built on, and a lighter mode when it costs too much.
+const hologram = createHologramController();
+let holoBand: Float32Array | undefined;
+let holoPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
+const holoEdge = new OffscreenCanvas(1, 1);
+const holoEdgeCtx = holoEdge.getContext("2d")!;
+const holoGreen = new OffscreenCanvas(1, 1);
+const holoGreenCtx = holoGreen.getContext("2d")!;
+const holoRainbow = new OffscreenCanvas(1, 1);
+const holoRainbowCtx = holoRainbow.getContext("2d")!;
+const holoTint = new OffscreenCanvas(1, 1);
+const holoTintCtx = holoTint.getContext("2d")!;
+const holoLayer = new OffscreenCanvas(1, 1);
+const holoLayerCtx = holoLayer.getContext("2d")!;
+let holoMs: number[] = [];
+let holoLite = false;
+// Eased person and face boxes, so the colors and the clouds hold still while the mask jitters.
+let holoBox: Box | null = null;
+let holoFace: Box | null = null;
+let cloudSprite: OffscreenCanvas | undefined;
 
 let lastState = "IDLE";
 let tomoeSpin = createTomoeSpin();
@@ -223,6 +245,7 @@ function resetSession() {
   resetFireball();
   // A slow machine stays on gradients for the whole camera session, not just the fireball that tripped it.
   fireLite = false;
+  holoLite = false;
   latched = "crowVanish";
   resetClones();
   fps = createFpsCounter();
@@ -234,6 +257,7 @@ function resetSession() {
   atmosphereMs = [];
   cloneMs = [];
   fireMs = [];
+  holoMs = [];
   boltOrigins = null;
   crows = null;
   feathers = null;
@@ -598,6 +622,23 @@ function drawSprites(effect: Effect, reverse: boolean) {
 
 // Red light on both irises, brighter as the charge builds. The eyes are tracked even before they glow
 // (first frame of REAPPEAR), so the dissolve starts from where they are now.
+// Radial glow stops over each iris: offset, rgb, and alpha as a share of the spot's own.
+type GlowStops = [number, string, number][];
+const RED_EYE: GlowStops = [[0, "255, 60, 40", 0.6], [0.35, "220, 0, 0", 0.5], [1, "120, 0, 0", 0]];
+const HOLO_EYE: GlowStops = [[0, "230, 140, 255", 0.6], [0.3, "180, 80, 230", 0.35], [1, "90, 20, 140", 0]];
+
+function drawIrisGlow(landmarks: NormalizedLandmark[], glow: number, stops: GlowStops) {
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  for (const spot of irisGlow(landmarks, canvas.width, canvas.height, glow)) {
+    const gradient = ctx.createRadialGradient(spot.x, spot.y, 0, spot.x, spot.y, spot.radius);
+    for (const [offset, rgb, alpha] of stops) gradient.addColorStop(offset, `rgba(${rgb}, ${spot.alpha * alpha})`);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(spot.x - spot.radius, spot.y - spot.radius, spot.radius * 2, spot.radius * 2);
+  }
+  ctx.restore();
+}
+
 function eyeGlow(frame: VideoFrame, t: number, effect: Effect) {
   const { glow, morph, flare } = effect;
   const landmarks = faceLandmarks(frame, t);
@@ -605,17 +646,7 @@ function eyeGlow(frame: VideoFrame, t: number, effect: Effect) {
   eyeFocus = sharinganEyes(landmarks, canvas.width, canvas.height, 1).map((eye) => ({ x: eye.x / canvas.width, y: eye.y / canvas.height }));
   if (glow <= 0) return;
   const angle = tomoeSpin.update(t, spinRate(glow, morph));
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-  for (const spot of irisGlow(landmarks, canvas.width, canvas.height, glow)) {
-    const gradient = ctx.createRadialGradient(spot.x, spot.y, 0, spot.x, spot.y, spot.radius);
-    gradient.addColorStop(0, `rgba(255, 60, 40, ${spot.alpha * 0.6})`);
-    gradient.addColorStop(0.35, `rgba(220, 0, 0, ${spot.alpha * 0.5})`);
-    gradient.addColorStop(1, "rgba(120, 0, 0, 0)");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(spot.x - spot.radius, spot.y - spot.radius, spot.radius * 2, spot.radius * 2);
-  }
-  ctx.restore();
+  drawIrisGlow(landmarks, glow, RED_EYE);
   const eyes = sharinganEyes(landmarks, canvas.width, canvas.height, glow);
   for (const eye of eyes) drawSharingan(eye, angle, morph);
   if (flare > 0) for (const eye of eyes) drawFlare(eye, flare);
@@ -874,6 +905,204 @@ function drawChakra(level: number, t: number) {
   ctx.drawImage(chakraGlow, 0, 0, width, height);
   ctx.restore();
   ctx.drawImage(liveCutout(), 0, 0);
+}
+
+const HOLO_LITE_MS = 8;
+const HOLO_GREEN = "rgb(60, 255, 140)";
+// The edge pattern stays still: a reseeded edge twitches like static.
+const HOLO_EDGE_SEED = 1;
+// The rainbow fades in from this share of the person box down to its bottom.
+const HOLO_COLOR_FROM = 0.3;
+const HOLO_COLOR_ALPHA = 0.4;
+const HOLO_EASE = 0.15;
+const RING_EYE_FILL = "#e08cf0";
+const RING_EYE_LINE = "#6a1e86";
+const RING_EYE_PUPIL = "#2a0838";
+const RING_EYE_SHINE = "rgba(200, 225, 255, 0.9)";
+
+// The person as a quiet hologram: the room dimmed, a hollow near-black silhouette with a faint trace of the
+// person, soft rainbow colors running left to right and fading in toward the bottom, an outline split into
+// green and rainbow, and pale ringed eyes.
+function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
+  if (step.level <= 0 || !segmenter) return;
+  // Timed without the two models, so the lite switch weighs only the drawing.
+  let drawMs = 0;
+  let masked = false;
+  try {
+    segmentMask(frame, t, (confidence, mask) => {
+      const start = performance.now();
+      const { width: w, height: h } = mask;
+      sizeTo(cutMask, w, h);
+      cutPixels = cutoutAlpha(confidence, cutPixels);
+      cutMaskCtx.putImageData(new ImageData(cutPixels, w, h), 0, 0);
+      holoBand = edgeBand(confidence, w, h, HOLO_EDGE_SEED, holoBand);
+      holoPixels = holoPixels && holoPixels.length === holoBand.length * 4 ? holoPixels : new Uint8ClampedArray(holoBand.length * 4);
+      for (let i = 0; i < holoBand.length; i++) {
+        holoPixels[i * 4] = holoPixels[i * 4 + 1] = holoPixels[i * 4 + 2] = 255;
+        holoPixels[i * 4 + 3] = holoBand[i] * 255;
+      }
+      sizeTo(holoEdge, w, h);
+      holoEdgeCtx.putImageData(new ImageData(holoPixels, w, h), 0, 0);
+      personAt = personBox(confidence, w, h);
+      masked = true;
+      drawMs = performance.now() - start;
+    });
+  } catch (err) {
+    logError(`segmenter failed, hologram off: ${err}`);
+    dispose(segmenter);
+    segmenter = null;
+  }
+  if (!masked) return;
+  const landmarks = step.face ? faceLandmarks(frame, t) : null;
+  const start = performance.now();
+  const { width, height } = canvas;
+  if (personAt) holoBox = smoothBox(holoBox, personAt, HOLO_EASE);
+  const face = landmarks && landmarkBox(landmarks);
+  if (face) holoFace = smoothBox(holoFace, face, HOLO_EASE);
+  const shift = width / 320;
+  const g = holoLayerCtx;
+  sizeTo(holoLayer, width, height);
+  g.clearRect(0, 0, width, height);
+  g.drawImage(cutMask, 0, 0, width, height);
+  // A faint green trace of the person inside the silhouette, so the face and hands still read.
+  g.globalCompositeOperation = "source-atop";
+  g.globalAlpha = 0.15;
+  g.drawImage(frame, 0, 0, width, height);
+  g.globalAlpha = 0.12;
+  g.fillStyle = HOLO_GREEN;
+  g.fillRect(0, 0, width, height);
+  const colors = !holoLite && holoBox;
+  if (colors) {
+    drawHoloTint(holoBox!);
+    g.globalAlpha = HOLO_COLOR_ALPHA;
+    g.drawImage(holoTint, 0, 0, width, height);
+  }
+  g.globalAlpha = 0.9;
+  if (holoFace) {
+    const sprite = (cloudSprite ??= makeCloudSprite());
+    const aspect = sprite.height / sprite.width;
+    for (const { x, y, size } of cloudSpots(holoFace, width, height)) {
+      g.drawImage(sprite, x - size / 2, y - (size * aspect) / 2, size, size * aspect);
+    }
+  }
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = "lighter";
+  tintEdge(holoGreen, holoGreenCtx, HOLO_GREEN);
+  if (colors) {
+    tintEdge(holoRainbow, holoRainbowCtx, rainbow(holoRainbowCtx, holoBox!, holoEdge.width));
+    g.drawImage(holoGreen, shift, 0, width, height);
+    g.drawImage(holoRainbow, -shift, 0, width, height);
+  } else g.drawImage(holoGreen, 0, 0, width, height);
+  g.globalCompositeOperation = "source-over";
+  ctx.save();
+  ctx.globalAlpha = step.level;
+  ctx.fillStyle = "rgba(14, 18, 50, 0.6)";
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(holoLayer, 0, 0);
+  if (landmarks) {
+    drawIrisGlow(landmarks, 1, HOLO_EYE);
+    for (const eye of sharinganEyes(landmarks, width, height, 1)) drawRingEye(eye);
+  }
+  drawMs += performance.now() - start;
+  ctx.restore();
+  holoMs.push(drawMs);
+}
+
+// A deep left-to-right rainbow across the person box at mask size.
+function rainbow(g: OffscreenCanvasRenderingContext2D, box: Box, w: number): CanvasGradient {
+  const gradient = g.createLinearGradient(box.x0 * w, 0, box.x1 * w, 0);
+  for (let k = 0; k <= 6; k++) gradient.addColorStop(k / 6, `hsl(${k * 50}, 90%, 42%)`);
+  return gradient;
+}
+
+// A cloud emblem outline in pale white with one curl inside, drawn once; lobes are circles in cloud units.
+const CLOUD_LOBES: [number, number, number][] = [[-0.6, 0.15, 0.36], [-0.2, -0.2, 0.42], [0.3, -0.12, 0.4], [0.68, 0.18, 0.3], [0.05, 0.22, 0.38]];
+function makeCloudSprite(): OffscreenCanvas {
+  const unit = 110;
+  const line = 0.07;
+  const sprite = new OffscreenCanvas(240, 150);
+  const g = sprite.getContext("2d")!;
+  g.translate(120, 75);
+  g.scale(unit, unit);
+  const lobes = (grow: number) => {
+    g.beginPath();
+    for (const [x, y, r] of CLOUD_LOBES) {
+      g.moveTo(x + r + grow, y);
+      g.arc(x, y, r + grow, 0, Math.PI * 2);
+    }
+    g.fill();
+  };
+  g.fillStyle = "rgb(240, 240, 255)";
+  lobes(line);
+  g.globalCompositeOperation = "destination-out";
+  lobes(0);
+  g.globalCompositeOperation = "source-over";
+  g.strokeStyle = "rgb(240, 240, 255)";
+  g.lineWidth = line * 0.85;
+  g.lineCap = "round";
+  g.beginPath();
+  g.arc(-0.2, -0.15, 0.2, Math.PI * 0.6, Math.PI * 2.1);
+  g.stroke();
+  return sprite;
+}
+
+// The body colors at mask size: the rainbow, faded out toward the top of the person.
+function drawHoloTint(box: Box) {
+  const { width: w, height: h } = cutMask;
+  sizeTo(holoTint, w, h);
+  const g = holoTintCtx;
+  g.globalCompositeOperation = "copy";
+  g.fillStyle = rainbow(g, box, w);
+  g.fillRect(0, 0, w, h);
+  const fade = g.createLinearGradient(0, (box.y0 + (box.y1 - box.y0) * HOLO_COLOR_FROM) * h, 0, box.y1 * h);
+  fade.addColorStop(0, "rgba(0, 0, 0, 0)");
+  fade.addColorStop(1, "rgba(0, 0, 0, 1)");
+  g.globalCompositeOperation = "destination-in";
+  g.fillStyle = fade;
+  g.fillRect(0, 0, w, h);
+  g.globalCompositeOperation = "source-over";
+}
+
+// The edge, softened and filled with one color or gradient at mask size.
+function tintEdge(target: OffscreenCanvas, g: OffscreenCanvasRenderingContext2D, fill: string | CanvasGradient) {
+  sizeTo(target, holoEdge.width, holoEdge.height);
+  g.globalCompositeOperation = "copy";
+  g.filter = "blur(0.6px)";
+  g.drawImage(holoEdge, 0, 0);
+  g.filter = "none";
+  g.globalCompositeOperation = "source-in";
+  g.fillStyle = fill;
+  g.fillRect(0, 0, target.width, target.height);
+  g.globalCompositeOperation = "source-over";
+}
+
+// A violet eye with dark purple rings around the pupil and a pale shine, clipped to the eye opening.
+function drawRingEye(eye: SharinganEye) {
+  const { x, y, radius: r } = eye;
+  if (r < 1) return;
+  ctx.save();
+  ctx.beginPath();
+  eye.contour.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.clip();
+  ctx.fillStyle = RING_EYE_FILL;
+  ctx.fillRect(x - r * 4, y - r * 4, r * 8, r * 8);
+  ctx.strokeStyle = RING_EYE_LINE;
+  ctx.lineWidth = Math.max(1, r * 0.16);
+  for (const ring of [0.45, 0.9, 1.4, 1.9, 2.4]) {
+    ctx.beginPath();
+    ctx.arc(x, y, r * ring, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = RING_EYE_PUPIL;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = RING_EYE_SHINE;
+  ctx.beginPath();
+  ctx.ellipse(x + r * 0.35, y - r * 0.6, r * 0.32, r * 0.13, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
@@ -1391,7 +1620,7 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
   }
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
-  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
   const now = performance.now();
@@ -1531,6 +1760,7 @@ const CUES: Record<JutsuId, [SoundCue, SoundCue]> = {
   lightningBlade: ["blade", "bladeEnd"],
   substitution: ["substitution", "substitutionEnd"],
   fireball: ["fireball", "fireballEnd"],
+  hologram: ["hologram", "hologramEnd"],
 };
 // Played as the charge starts, for the jutsus that have one.
 const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge" };
@@ -1582,6 +1812,7 @@ function draw(frame: VideoFrame, t: number) {
   const bladeStep = blade.update(state, t);
   const subStep = substitution.update(state, t);
   const fireStep = fireball.update(state, t);
+  const holoStep = hologram.update(state, t);
   if (state !== lastState) {
     stateSinceMs = t;
     dissolveLock.reset();
@@ -1601,6 +1832,10 @@ function draw(frame: VideoFrame, t: number) {
       subPuffs = null;
       logFailed = false;
       resetFireball();
+      // The full-size hologram layer is a few MB: give it back between casts.
+      sizeTo(holoLayer, 1, 1);
+      holoBox = null;
+      holoFace = null;
     }
     const volume = cueVolume(settings.sound);
     const chargeCue = state === "CHARGING" ? CHARGE_CUES[latched] : undefined;
@@ -1625,6 +1860,8 @@ function draw(frame: VideoFrame, t: number) {
     drawSubstitution(frame, t, state, subStep);
   } else if (latched === "fireball") {
     drawFireball(frame, t, fireStep);
+  } else if (latched === "hologram") {
+    drawHologram(frame, t, holoStep);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }
@@ -1648,7 +1885,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
-const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire" };
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire", hologram: "holo" };
 
 // Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
 // distance to the live pose and the longest stretch in the last 5 s where the live count differed.
@@ -1681,7 +1918,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`JUTSUCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(templates.crowVanish ? "sign replaced by gesture" : shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
@@ -1701,10 +1938,14 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
 function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, ${shownFps} fps`);
     if (!fireLite && fireMs.length && Number(avg(fireMs)) > FIRE_LITE_MS) {
       fireLite = true;
       log(`fire over ${FIRE_LITE_MS} ms a frame: flames off, gradients only`);
+    }
+    if (!holoLite && holoMs.length && Number(avg(holoMs)) > HOLO_LITE_MS) {
+      holoLite = true;
+      log(`hologram over ${HOLO_LITE_MS} ms a frame: rainbow off, green outline only`);
     }
     signMs = [];
     segMs = [];
@@ -1714,6 +1955,7 @@ function report(t: number) {
     atmosphereMs = [];
     cloneMs = [];
     fireMs = [];
+    holoMs = [];
     lastReportMs = t;
   }
 }
@@ -1758,7 +2000,7 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 let soundFiles: Promise<[SoundCue, ArrayBuffer][]> | null = null;
 const loadSoundFiles = () =>
   Promise.all(
-    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd"] as const).map((cue) =>
+    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd", "hologram", "hologramEnd"] as const).map((cue) =>
       fetch(`sounds/${cue}.mp3`)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null)

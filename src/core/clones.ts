@@ -44,6 +44,8 @@ export function canStart(jutsu: JutsuId, ready: Ready): boolean {
       return ready.hands;
     case "fireball":
       return ready.face;
+    case "hologram":
+      return ready.segmenter && ready.face;
   }
 }
 

@@ -30,6 +30,12 @@ describe("canStart", () => {
     expect(canStart("fireball", { ...none, face: true })).toBe(true);
     expect(canStart("fireball", { plate: true, segmenter: true, hands: true, face: false })).toBe(false);
   });
+
+  it("needs both the segmenter and the face model for the hologram", () => {
+    expect(canStart("hologram", { ...none, segmenter: true, face: true })).toBe(true);
+    expect(canStart("hologram", { plate: true, segmenter: false, hands: true, face: true })).toBe(false);
+    expect(canStart("hologram", { plate: true, segmenter: true, hands: true, face: false })).toBe(false);
+  });
 });
 
 describe("createCloneController", () => {

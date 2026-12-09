@@ -49,6 +49,12 @@ describe("jutsuStatus", () => {
     expect(jutsuStatus("substitution", {}, true)).toBe("not recorded");
   });
 
+  it("does not ask the hologram for the room photo", () => {
+    expect(jutsuStatus("hologram", {}, false)).toBe("not recorded");
+    expect(jutsuStatus("hologram", { hologram: { hands: 1 } }, false)).toBe("recorded, 1 hand");
+    expect(readEngineStatus({ hologram: { samples: 30, hands: 1 } }, true)).toEqual({ gestures: { hologram: { hands: 1 } }, plate: true });
+  });
+
   it("does not ask the fireball for the room photo", () => {
     expect(jutsuStatus("fireball", {}, false)).toBe("not recorded");
     expect(jutsuStatus("fireball", { fireball: { hands: 2 } }, false)).toBe("recorded, 2 hands");
