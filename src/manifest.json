@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "VanishCam",
-  "version": "0.0.22",
+  "name": "JutsuCam",
+  "version": "0.0.23",
   "description": "Hand seal, crows, empty room: vanish from your Google Meet camera.",
   "permissions": ["storage"],
   "content_scripts": [
@@ -39,7 +39,7 @@
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   },
   "action": {
-    "default_title": "VanishCam",
+    "default_title": "JutsuCam",
     "default_popup": "popup.html"
   }
 }

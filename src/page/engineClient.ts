@@ -33,7 +33,7 @@ export function connectEngine({ onFrame, onFail, onCue, onSound }: Handlers) {
     mode = next;
     port!.postMessage({ type: "mode", mode } satisfies EngineMessage);
     state = "ready";
-    console.info(`[vanishcam] transport: ${mode}`);
+    console.info(`[jutsucam] transport: ${mode}`);
   };
 
   const onMessage = (event: MessageEvent<EngineMessage>) => {
@@ -41,7 +41,7 @@ export function connectEngine({ onFrame, onFail, onCue, onSound }: Handlers) {
     if (msg.type === "probe") setMode(msg.ok ? "frame" : "buffer");
     else if (msg.type === "cue") onCue?.(msg.cue, msg.volume ?? 1, msg.monitor ?? true);
     else if (msg.type === "sound") onSound?.(msg.cue, msg.bytes);
-    else if (msg.type === "log") console.info(`[vanishcam engine] ${msg.message}`);
+    else if (msg.type === "log") console.info(`[jutsucam engine] ${msg.message}`);
     else if (msg.type === "error") fail(new Error(msg.message));
     else if (msg.type === "frame") {
       try {

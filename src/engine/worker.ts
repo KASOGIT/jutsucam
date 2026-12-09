@@ -1230,7 +1230,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   const { height } = canvas;
   ctx.font = "bold 48px sans-serif";
   ctx.fillStyle = "white";
-  ctx.fillText(`VANISHCAM (${mode})  ${shownFps} fps`, 40, height - 40);
+  ctx.fillText(`JUTSUCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
   ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : ""}${state}${sealed ? "  SEAL" : ""}${latched !== "crowVanish" || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
