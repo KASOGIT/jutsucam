@@ -20,6 +20,8 @@ Chrome extension that turns hand gestures into effects on your camera in Google 
 | <img src="docs/media/lightning-blade.gif" alt="Lightning blade: lightning between the hands, then in the raised hand"> | <img src="docs/media/substitution.gif" alt="Substitution: a puff of smoke, then a log where the user sat"> |
 | **Fireball** | **Shadow clones, charm mode** |
 | <img src="docs/media/fireball.gif" alt="Fireball: fire gathers at the mouth, then a fireball bursts on the screen"> | <img src="docs/media/charm-clones.gif" alt="Charm mode: pink clones in cloud wisps with hearts popping around them"> |
+| **Hologram** | |
+| <img src="docs/media/hologram.gif" alt="Hologram: a dark silhouette with a glowing rainbow outline, violet ringed eyes and a cloud emblem"> | |
 
 <img src="docs/media/popup.png" width="320" alt="JutsuCam popup: Jutsus tab with Crow vanish open">
 
