@@ -93,3 +93,7 @@ export function readRecordings(raw: unknown): Recordings {
   }
   return out;
 }
+
+export function createCountHistory(_windowMs: number) {
+  return { push(_count: number, _tMs: number) {}, longestOff: (_count: number, _tMs: number) => -1 };
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRecorder, normalizePose, poseDistance, readRecordings, type Sample } from "../src/core/gesture";
+import { createCountHistory, createRecorder, normalizePose, poseDistance, readRecordings, type Sample } from "../src/core/gesture";
 import type { Point } from "../src/core/blade";
 
 // A 21-point hand in pixels: wrist at the origin, landmark 9 at (0, -100), the others spread out.
@@ -94,5 +94,32 @@ describe("readRecordings", () => {
     const bad = [{ hands: [hand.slice(0, 20)], aspect: 1 }, { hands: [], aspect: 1 }, { hands: [hand], aspect: 0 }, { hands: [hand, hand, hand], aspect: 1 }, 3];
     expect(readRecordings({ shadowClones: [...bad, good] })).toEqual({ shadowClones: [good] });
     expect(readRecordings({ shadowClones: bad })).toEqual({});
+  });
+});
+
+describe("createCountHistory", () => {
+  it("measures the longest stretch where the hand count differed", () => {
+    const h = createCountHistory(5000);
+    [2, 2, 1, 0, 2].forEach((n, i) => h.push(n, i * 100));
+    expect(h.longestOff(2, 400)).toBe(200);
+    expect(h.longestOff(1, 400)).toBe(400);
+  });
+
+  it("counts a stretch still running up to now", () => {
+    const h = createCountHistory(5000);
+    [2, 1, 1].forEach((n, i) => h.push(n, i * 100));
+    expect(h.longestOff(2, 300)).toBe(200);
+  });
+
+  it("is 0 when the count always matched, and forgets stretches older than the window", () => {
+    const h = createCountHistory(5000);
+    h.push(2, 0);
+    h.push(2, 100);
+    expect(h.longestOff(2, 200)).toBe(0);
+    const old = createCountHistory(5000);
+    old.push(1, 0);
+    old.push(2, 500);
+    old.push(2, 5900);
+    expect(old.longestOff(2, 6000)).toBe(0);
   });
 });
