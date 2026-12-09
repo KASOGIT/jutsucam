@@ -104,35 +104,39 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
 
 type Voice = (ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) => void;
 
-// Energy gathering: a sine and a slightly detuned sawtooth sweeping from pitch to 3 x pitch through an opening
-// low-pass, louder as they rise, with a short release.
-function charge(ctx: AudioContext, out: AudioNode, _noise: AudioBuffer, e: SoundEvent, at: number) {
+// Something charging and growing: a rush of band-passed noise whose band climbs from 2 x to 8 x pitch, over a
+// soft sine climbing from pitch to 2 x pitch, both swelling to the end with a short release.
+function charge(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
   const end = at + e.duration;
   const env = ctx.createGain();
   env.gain.setValueAtTime(0.0001, at);
   env.gain.exponentialRampToValueAtTime(e.gain, end - 0.04);
   env.gain.linearRampToValueAtTime(0.0001, end);
   env.connect(out);
-  const low = ctx.createBiquadFilter();
-  low.type = "lowpass";
-  low.frequency.setValueAtTime(e.pitch * 2, at);
-  low.frequency.exponentialRampToValueAtTime(e.pitch * 12, end);
-  low.connect(env);
-  for (const [type, detune, level] of [["sine", 1, 0.7], ["sawtooth", 1.006, 0.3]] as const) {
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(e.pitch * detune, at);
-    osc.frequency.exponentialRampToValueAtTime(e.pitch * 3 * detune, end);
-    const g = ctx.createGain();
-    g.gain.value = level;
-    osc.connect(g).connect(low);
-    osc.start(at);
-    osc.stop(end);
-  }
+  const band = ctx.createBiquadFilter();
+  band.type = "bandpass";
+  band.Q.value = 3;
+  band.frequency.setValueAtTime(e.pitch * 2, at);
+  band.frequency.exponentialRampToValueAtTime(e.pitch * 8, end);
+  band.connect(env);
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.loop = true;
+  src.connect(band);
+  src.start(at);
+  src.stop(end);
+  const tone = ctx.createOscillator();
+  tone.frequency.setValueAtTime(e.pitch, at);
+  tone.frequency.exponentialRampToValueAtTime(e.pitch * 2, end);
+  const toneLevel = ctx.createGain();
+  toneLevel.gain.value = 0.25;
+  tone.connect(toneLevel).connect(env);
+  tone.start(at);
+  tone.stop(end);
 }
 
-// A flash bang: broadband noise with an instant attack whose low-pass closes from bright to dull, over a
-// thump falling from 120 to 40 Hz.
+// A flash bang: a bright high-passed flash for the first 120 ms, over broadband noise whose low-pass closes from
+// bright to dull and a thump falling from 120 to 40 Hz.
 function bang(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
   const end = at + e.duration;
   const env = envelope(ctx, out, at, e, 0.003);
@@ -152,9 +156,19 @@ function bang(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEve
   thump.connect(env);
   thump.start(at);
   thump.stop(end);
+  const flash = envelope(ctx, out, at, { ...e, duration: 0.12, gain: e.gain * 0.6 }, 0.002);
+  const high = ctx.createBiquadFilter();
+  high.type = "highpass";
+  high.frequency.value = 4000;
+  high.connect(flash);
+  const spark = ctx.createBufferSource();
+  spark.buffer = noise;
+  spark.connect(high);
+  spark.start(at, Math.random() * 0.8);
+  spark.stop(at + 0.12);
 }
 
-// A glass piece: a bright ping at pitch with an inharmonic partial at 2.76 x, gone fast.
+// A glass piece: a ringing ping at pitch with an inharmonic partial at 2.76 x.
 function glass(ctx: AudioContext, out: AudioNode, _noise: AudioBuffer, e: SoundEvent, at: number) {
   const env = envelope(ctx, out, at, e, 0.002);
   for (const [ratio, level] of [[1, 1], [2.76, 0.4]]) {

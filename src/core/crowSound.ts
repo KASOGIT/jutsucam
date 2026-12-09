@@ -28,25 +28,19 @@ const FIRE_CRACKLES = 20;
 const HUM: SoundEvent = { at: 0, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.2 };
 const HUM_END: SoundEvent = { at: 0, kind: "rumble", duration: 0.3, pitch: 0, gain: 0.15 };
 const BURST_S = 1.4;
-// The dust cube: energy rising while the cube grows (the charge sweeps 110 to 330 Hz, the throw goes on from
-// 330), a flash bang at the burst, then a dust hiss and crumbling; on the return, a rise as the cube reforms,
-// then it breaks into glass pings with dust.
+// The dust cube: a swelling rush while the cube grows (charge, then throw), a flash bang at the burst, then a
+// dust hiss; on the return, a swell as the cube reforms, then a puff and ringing glass with dust. No crackle.
 const CUBE_CHARGE: SoundEvent = { at: 0, kind: "charge", duration: 1, pitch: 110, gain: 0.35 };
-const CUBE_RISE: SoundEvent = { at: 0, kind: "charge", duration: 0.6, pitch: 330, gain: 0.45 };
-const CUBE_BANG: SoundEvent = { at: 0.6, kind: "bang", duration: 0.6, pitch: 0, gain: 1 };
+const CUBE_RISE: SoundEvent = { at: 0, kind: "charge", duration: 0.6, pitch: 220, gain: 0.45 };
+const CUBE_BANG: SoundEvent = { at: 0.6, kind: "bang", duration: 0.7, pitch: 0, gain: 1 };
 const CUBE_DUST: SoundEvent = { at: 0.9, kind: "flap", duration: 1.4, pitch: 0, gain: 0.25 };
-const CRUMBLES = 30;
-const CRUMBLE_FROM_S = 0.9;
-// The dust is done by 2.3 s, before the cue window ends.
-const CRUMBLE_TO_S = 2.3;
-const CUBE_REFORM: SoundEvent = { at: 0, kind: "charge", duration: 0.6, pitch: 220, gain: 0.3 };
-const SHATTER_DUST: SoundEvent = { at: 0.6, kind: "flap", duration: 0.9, pitch: 0, gain: 0.3 };
+const CUBE_REFORM: SoundEvent = { at: 0, kind: "charge", duration: 0.6, pitch: 165, gain: 0.3 };
+const SHATTER_PUFF: SoundEvent = { at: 0.6, kind: "flap", duration: 0.35, pitch: 0, gain: 0.6 };
+const SHATTER_DUST: SoundEvent = { at: 0.75, kind: "flap", duration: 0.8, pitch: 0, gain: 0.25 };
 const PINGS = 16;
-const PINGS_TO_S = 1.3;
-const PING_HZ: [number, number] = [1800, 5400];
-const SHARDS = 24;
-const SHARDS_FROM_S = 0.6;
-const SHARDS_TO_S = 1.4;
+const PINGS_FROM_S = 0.6;
+const PINGS_TO_S = 1.5;
+const PING_HZ: [number, number] = [1800, 4800];
 
 // Times in seconds from the cue; every sound ends inside the cue's window.
 export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
@@ -55,24 +49,13 @@ export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
   if (cue === "substitution") return [POOF, ...KNOCKS];
   if (cue === "bladeEnd") return [BLADE_END];
   if (cue === "dustCubeCharge") return [CUBE_CHARGE];
+  if (cue === "dustCube") return [CUBE_RISE, CUBE_BANG, CUBE_DUST];
   if (cue === "dustCubeEnd") {
-    const events: SoundEvent[] = [CUBE_REFORM, SHATTER_DUST];
+    const events: SoundEvent[] = [CUBE_REFORM, SHATTER_PUFF, SHATTER_DUST];
     for (let i = 0; i < PINGS; i++) {
-      const duration = 0.15 + 0.3 * rand();
+      const duration = 0.3 + 0.3 * rand();
       const pitch = PING_HZ[0] + (PING_HZ[1] - PING_HZ[0]) * rand();
-      events.push({ at: SHARDS_FROM_S + rand() * (PINGS_TO_S - SHARDS_FROM_S - duration), kind: "glass", duration, pitch, gain: 0.08 + 0.12 * rand() });
-    }
-    for (let i = 0; i < SHARDS; i++) {
-      const duration = 0.02 + 0.04 * rand();
-      events.push({ at: SHARDS_FROM_S + rand() * (SHARDS_TO_S - SHARDS_FROM_S - duration), kind: "crackle", duration, pitch: 0, gain: 0.15 + 0.25 * rand() });
-    }
-    return events.sort((a, b) => a.at - b.at);
-  }
-  if (cue === "dustCube") {
-    const events: SoundEvent[] = [CUBE_RISE, CUBE_BANG, CUBE_DUST];
-    for (let i = 0; i < CRUMBLES; i++) {
-      const duration = 0.02 + 0.05 * rand();
-      events.push({ at: CRUMBLE_FROM_S + rand() * (CRUMBLE_TO_S - CRUMBLE_FROM_S - duration), kind: "crackle", duration, pitch: 0, gain: 0.1 + 0.15 * rand() });
+      events.push({ at: PINGS_FROM_S + rand() * (PINGS_TO_S - PINGS_FROM_S - duration), kind: "glass", duration, pitch, gain: 0.06 + 0.1 * rand() });
     }
     return events.sort((a, b) => a.at - b.at);
   }
