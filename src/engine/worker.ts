@@ -223,7 +223,7 @@ const fail = (err: unknown) => send({ type: "error", message: String(err) });
 
 function setPlate(next: Plate | null) {
   plate = next;
-  publishStatus();
+  self.postMessage({ type: "status", plate: next !== null } satisfies StatusWorkerMessage);
   plateCanvas = null;
   plateBase = null;
   resetPlateMatch();
@@ -946,11 +946,7 @@ function setRecordings(next: Recordings) {
   for (const [jutsu, samples] of Object.entries(next) as [RecordedJutsu, NonNullable<Recordings[RecordedJutsu]>][]) {
     templates[jutsu] = samples.map((x) => normalizePose(x.hands, x.aspect)!);
   }
-  publishStatus();
-}
-
-function publishStatus() {
-  self.postMessage({ type: "status", status: { gestures: gestureInfo(), plate: plate !== null } } satisfies StatusWorkerMessage);
+  self.postMessage({ type: "status", gestures: gestureInfo() } satisfies StatusWorkerMessage);
 }
 
 function gestureInfo(): GestureReply["recorded"] {

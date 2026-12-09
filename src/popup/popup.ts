@@ -1,6 +1,6 @@
 import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "../core/capturePanel";
 import { DEFAULT_SETTINGS, readSettings, SETTINGS_KEY, type EyesStyle, type Settings } from "../core/settings";
-import { ENGINE_STATUS_KEY, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
+import { ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
 import type { RecordedJutsu } from "../core/gesture";
 import { jutsuStatus, nextTab, readEngineStatus, type EngineStatus } from "../core/popupView";
 
@@ -218,8 +218,8 @@ async function record(row: (typeof gestureRows)[number]) {
 }
 
 for (const row of gestureRows) row.button.addEventListener("click", () => record(row));
-chrome.storage.local.get(ENGINE_STATUS_KEY).then((got) => {
-  stored = readEngineStatus(got[ENGINE_STATUS_KEY]);
+chrome.storage.local.get([ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY]).then((got) => {
+  stored = readEngineStatus(got[ENGINE_GESTURES_KEY], got[ENGINE_PLATE_KEY]);
   showGestureStatus(gestureReply);
 });
 askGesture(GESTURE_STATUS).then(showGestureStatus);

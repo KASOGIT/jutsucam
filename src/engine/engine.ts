@@ -1,5 +1,5 @@
 import { readSettings, SETTINGS_KEY } from "../core/settings";
-import { CONNECT, ENGINE_STATUS_KEY, GESTURE_RECORD, GESTURE_STATUS, MEET_ORIGIN, PLATE_CAPTURE, PLATE_STATUS, SETTINGS, type GestureWorkerReply, type PlateWorkerReply, type StatusWorkerMessage } from "./protocol";
+import { CONNECT, ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, GESTURE_RECORD, GESTURE_STATUS, MEET_ORIGIN, PLATE_CAPTURE, PLATE_STATUS, SETTINGS, type GestureWorkerReply, type PlateWorkerReply, type StatusWorkerMessage } from "./protocol";
 
 // Extension-origin page inside Meet: hands the page's port to a worker that runs the engine, and
 // relays the popup's plate and gesture commands to it.
@@ -15,7 +15,9 @@ window.addEventListener("message", (event) => {
 
 worker.onmessage = (event: MessageEvent<PlateWorkerReply | GestureWorkerReply | StatusWorkerMessage>) => {
   if (event.data.type === "status") {
-    chrome.storage.local.set({ [ENGINE_STATUS_KEY]: event.data.status });
+    const { gestures, plate } = event.data;
+    const update = { ...(gestures && { [ENGINE_GESTURES_KEY]: gestures }), ...(plate !== undefined && { [ENGINE_PLATE_KEY]: plate }) };
+    chrome.storage.local.set(update).catch(() => {});
     return;
   }
   const respond = pending.get(event.data.id);

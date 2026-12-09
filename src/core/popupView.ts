@@ -29,6 +29,16 @@ export type EngineStatus = { gestures: Partial<Record<RecordedJutsu, { hands: nu
 
 const JUTSUS: RecordedJutsu[] = ["crowVanish", "shadowClones", "lightningBlade"];
 
-export function readEngineStatus(_gestures: unknown, _plate: unknown): EngineStatus {
-  return { gestures: null, plate: null };
+// What the engine last stored in chrome.storage.local, so the popup shows it with no Meet tab open.
+// Each part is null when nothing usable is stored for it.
+export function readEngineStatus(gestures: unknown, plate: unknown): EngineStatus {
+  let out: EngineStatus["gestures"] = null;
+  if (typeof gestures === "object" && gestures !== null) {
+    out = {};
+    for (const jutsu of JUTSUS) {
+      const hands = (gestures as Record<string, { hands?: unknown } | undefined>)[jutsu]?.hands;
+      if (hands === 1 || hands === 2) out[jutsu] = { hands };
+    }
+  }
+  return { gestures: out, plate: typeof plate === "boolean" ? plate : null };
 }
