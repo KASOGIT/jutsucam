@@ -24,7 +24,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
-import { createVortexController, maskOutline, pickPivot, type Pivot, ribbonAlpha, spiralPoints, twirl, type VortexStep } from "../core/vortex";
+import { createVortexController, maskOutline, pickPivot, type Pivot, ribbonAlpha, spiralPoints, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
@@ -248,6 +248,13 @@ const vortex = createVortexController();
 let vortexPivot: Pivot | null = null;
 let vortexOutline: Point[] | null = null;
 let vortexCheek: Point | null = null;
+// Whether cutMask holds a mask from this cast, and when the last one was taken.
+let vortexMasked = false;
+let vortexSampleMs = -Infinity;
+// The plate at grid size, with the canvas and colour rebuild it came from.
+let vortexRoomPixels: Uint8ClampedArray | null = null;
+let vortexRoomSource: OffscreenCanvas | null = null;
+let vortexRoomAtMs = -Infinity;
 const vortexRoom = new OffscreenCanvas(1, 1);
 const vortexRoomCtx = vortexRoom.getContext("2d", { willReadFrequently: true })!;
 const vortexPerson = new OffscreenCanvas(1, 1);
@@ -1198,11 +1205,17 @@ const MASK_REACH = 0.9;
 const MASK_STROKE = 0.015;
 const MASK_CHEEK = 50;
 const PIVOT_FALLBACK = 0.02;
+const PIVOT_HEAD = 0.35;
+const MASK_HOLE_FILL = "rgb(14, 12, 18)";
 
 function resetVortex() {
   vortexPivot = null;
   vortexOutline = null;
   vortexCheek = null;
+  vortexMasked = false;
+  vortexSampleMs = -Infinity;
+  vortexRoomPixels = null;
+  vortexRoomSource = null;
 }
 
 // The face oval, the eye and the right cheek in canvas pixels, kept for the frames that run no face model.
@@ -1232,6 +1245,10 @@ function drawSpiralMask(g: OffscreenCanvasRenderingContext2D, scale: number, alp
   g.globalAlpha = alpha;
   g.fillStyle = MASK_FILL;
   g.fill(shell, "evenodd");
+  g.fillStyle = MASK_HOLE_FILL;
+  g.beginPath();
+  g.ellipse(eye.x, eye.y, hole, hole * 0.8, 0, 0, Math.PI * 2);
+  g.fill();
   g.clip(shell, "evenodd");
   g.strokeStyle = MASK_INK;
   g.lineCap = "round";
@@ -1253,22 +1270,30 @@ function drawSpiralMask(g: OffscreenCanvasRenderingContext2D, scale: number, alp
 }
 
 // Twirls the room and the person on a small grid: the room winds about the eye, the person twists into ribbons
-// that are pulled into it and darken.
+// that are pulled into it and darken. Same maths as twirl() and ribbonAlpha(), inlined for the per-pixel loop.
 function vortexGrid(frame: VideoFrame, step: VortexStep, pivot: Pivot, withPerson: boolean) {
   const { width, height } = canvas;
   const gw = vortexLite ? VORTEX_GRID_LITE : VORTEX_GRID;
   const gh = Math.round((gw * height) / width);
   const scale = gw / width;
-  const c = { x: pivot.x * scale, y: pivot.y * scale };
+  const cx = pivot.x * scale;
+  const cy = pivot.y * scale;
   const diag = Math.hypot(gw, gh);
-  sizeTo(vortexRoom, gw, gh);
   sizeTo(vortexPerson, gw, gh);
   sizeTo(vortexOut, gw, gh);
   let room: Uint8ClampedArray | null = null;
   if (step.swirl > 0) {
-    if (hasPlate()) vortexRoomCtx.drawImage(matchedPlate(), 0, 0, gw, gh);
-    else vortexRoomCtx.fillRect(0, 0, gw, gh);
-    room = vortexRoomCtx.getImageData(0, 0, gw, gh).data;
+    // The plate is still: rebuild its small copy only when its colour or the grid changes.
+    const source = hasPlate() ? matchedPlate() : null;
+    if (!vortexRoomPixels || vortexRoom.width !== gw || vortexRoom.height !== gh || vortexRoomSource !== source || vortexRoomAtMs !== matchedAtMs) {
+      sizeTo(vortexRoom, gw, gh);
+      if (source) vortexRoomCtx.drawImage(source, 0, 0, gw, gh);
+      else vortexRoomCtx.fillRect(0, 0, gw, gh);
+      vortexRoomPixels = vortexRoomCtx.getImageData(0, 0, gw, gh).data;
+      vortexRoomSource = source;
+      vortexRoomAtMs = matchedAtMs;
+    }
+    room = vortexRoomPixels;
   }
   let person: Uint8ClampedArray | null = null;
   if (withPerson) {
@@ -1283,49 +1308,63 @@ function vortexGrid(frame: VideoFrame, step: VortexStep, pivot: Pivot, withPerso
   if (vortexPixels?.length !== gw * gh * 4) vortexPixels = new Uint8ClampedArray(gw * gh * 4);
   const out = vortexPixels;
   const roomR = ROOM_SWIRL_R * diag;
+  const roomTurn = ROOM_SWIRL_TURN * step.swirl;
+  // Fading the swirled copy in with the swirl, so it does not pop off over the sharp plate when the swirl ends.
+  const roomAlpha = Math.min(1, 4 * step.swirl);
   const personR = PERSON_SWIRL_R * diag;
+  const personTurn = 4 * Math.PI * step.twist;
+  const pinch = PERSON_PINCH * step.twist;
+  const ribbons = step.ribbons;
   const shade = 1 - PERSON_DARK * step.dark;
   for (let y = 0; y < gh; y++) {
     for (let x = 0; x < gw; x++) {
       const o = (y * gw + x) * 4;
-      let r = 0, g = 0, b = 0, a = 0;
-      const p = { x, y };
-      if (room) {
-        const fade = 1 - Math.hypot(x - c.x, y - c.y) / roomR;
-        if (fade > 0) {
-          const s = twirl(p, c, roomR, ROOM_SWIRL_TURN * step.swirl, 0);
-          const sx = Math.round(s.x), sy = Math.round(s.y);
-          if (sx >= 0 && sy >= 0 && sx < gw && sy < gh) {
-            const i = (sy * gw + sx) * 4;
-            r = room[i];
-            g = room[i + 1];
-            b = room[i + 2];
-            a = fade;
-          }
+      const dx = x - cx;
+      const dy = y - cy;
+      const r = Math.sqrt(dx * dx + dy * dy);
+      let red = 0, green = 0, blue = 0, a = 0;
+      if (room && r < roomR) {
+        let sx = x, sy = y;
+        if (r > 0) {
+          const f = (1 - r / roomR) ** 2;
+          const cos = Math.cos(roomTurn * f), sin = Math.sin(roomTurn * f);
+          sx = Math.round(cx + dx * cos - dy * sin);
+          sy = Math.round(cy + dx * sin + dy * cos);
+        }
+        if (sx >= 0 && sy >= 0 && sx < gw && sy < gh) {
+          const i = (sy * gw + sx) * 4;
+          red = room[i];
+          green = room[i + 1];
+          blue = room[i + 2];
+          a = (1 - r / roomR) * roomAlpha;
         }
       }
       if (person) {
-        const keep = ribbonAlpha(x - c.x, y - c.y, step.ribbons);
-        if (keep > 0) {
-          const s = twirl(p, c, personR, 4 * Math.PI * step.twist, PERSON_PINCH * step.twist);
-          const sx = Math.round(s.x), sy = Math.round(s.y);
-          if (sx >= 0 && sy >= 0 && sx < gw && sy < gh) {
-            const i = (sy * gw + sx) * 4;
-            const pa = (person[i + 3] / 255) * keep;
-            if (pa > 0) {
-              // Person over room, both straight alpha.
-              const total = pa + a * (1 - pa);
-              r = (person[i] * shade * pa + r * a * (1 - pa)) / total;
-              g = (person[i + 1] * shade * pa + g * a * (1 - pa)) / total;
-              b = (person[i + 2] * shade * pa + b * a * (1 - pa)) / total;
-              a = total;
-            }
+        let sx = x, sy = y;
+        if (personTurn > 0 && r > 0 && r < personR) {
+          const f = (1 - r / personR) ** 2;
+          const k = 1 + (pinch * f) / (1 - pinch);
+          const cos = Math.cos(personTurn * f), sin = Math.sin(personTurn * f);
+          sx = Math.round(cx + (dx * cos - dy * sin) * k);
+          sy = Math.round(cy + (dx * sin + dy * cos) * k);
+        }
+        if (sx >= 0 && sy >= 0 && sx < gw && sy < gh) {
+          const i = (sy * gw + sx) * 4;
+          let pa = person[i + 3] / 255;
+          if (pa > 0 && ribbons > 0) pa *= ribbonAlpha(dx, dy, ribbons);
+          if (pa > 0) {
+            // Person over room, both straight alpha.
+            const total = pa + a * (1 - pa);
+            red = (person[i] * shade * pa + red * a * (1 - pa)) / total;
+            green = (person[i + 1] * shade * pa + green * a * (1 - pa)) / total;
+            blue = (person[i + 2] * shade * pa + blue * a * (1 - pa)) / total;
+            a = total;
           }
         }
       }
-      out[o] = r;
-      out[o + 1] = g;
-      out[o + 2] = b;
+      out[o] = red;
+      out[o + 1] = green;
+      out[o + 2] = blue;
       out[o + 3] = a * 255;
     }
   }
@@ -1338,8 +1377,10 @@ function vortexGrid(frame: VideoFrame, step: VortexStep, pivot: Pivot, withPerso
 function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
   if (step.mask <= 0 && step.plate <= 0) return;
   const withPerson = step.plate > 0 && step.ribbons < 1;
-  let masked = false;
-  if (segmenter && (step.face || withPerson)) {
+  // The cut-out feeds the warp; while the face shows it only places a pivot (when no face is found) and samples
+  // the room's light for the plate, which needs no more than one mask per colour rebuild.
+  const sample = step.face && (!vortexPivot || t - vortexSampleMs >= GAIN_REBUILD_MS);
+  if (segmenter && (withPerson || sample)) {
     try {
       segmentMask(frame, t, (confidence, mask) => {
         sizeTo(cutMask, mask.width, mask.height);
@@ -1347,7 +1388,8 @@ function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
         cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
         personAt = personBox(confidence, mask.width, mask.height);
         if (hasPlate()) readGain(confidence, mask, GAIN_REBUILD_MS);
-        masked = true;
+        vortexMasked = true;
+        vortexSampleMs = t;
       });
     } catch (err) {
       logError(`segmenter failed, vortex off: ${err}`);
@@ -1363,59 +1405,63 @@ function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
     const s = width / cutMask.width;
     vortexPivot = { x: ((personAt.x0 + personAt.x1) / 2) * s, y: personAt.y0 * s, radius: PIVOT_FALLBACK * height };
   }
-  const pivot = vortexPivot;
+  // Neither a face nor a person seen in the charge: turn about where a head usually is.
+  const pivot = vortexPivot ?? { x: width / 2, y: PIVOT_HEAD * height, radius: PIVOT_FALLBACK * height };
   // The mask sits on the live face while the live frame shows; under the room it rides the twisted person.
   if (step.plate < 1) drawSpiralMask(ctx, 1, step.mask);
+  let warped = false;
   if (step.plate > 0) {
     ctx.save();
     ctx.globalAlpha = step.plate;
     ctx.fillStyle = "#000";
     if (hasPlate()) ctx.drawImage(matchedPlate(), 0, 0, width, height);
     else ctx.fillRect(0, 0, width, height);
-    if (pivot && (step.swirl > 0 || (withPerson && masked))) {
+    // A frame the segmenter returned no mask for reuses the last one, so the person does not flicker out.
+    const person = withPerson && vortexMasked;
+    if (step.swirl > 0 || person) {
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(vortexGrid(frame, step, pivot, withPerson && masked), 0, 0, width, height);
+      ctx.drawImage(vortexGrid(frame, step, pivot, person), 0, 0, width, height);
+      warped = true;
     }
     ctx.restore();
   }
-  if (pivot) {
-    const diag = Math.hypot(width, height);
-    const dotR = DOT_SIZE * pivot.radius;
-    ctx.save();
-    if (step.lines > 0) {
-      ctx.globalAlpha = step.lines;
-      ctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
-      ctx.lineCap = "round";
-      ctx.lineWidth = Math.max(2, 0.006 * height);
-      for (let k = 0; k < INK_ARMS; k++) {
-        ctx.beginPath();
-        spiralPoints(pivot, dotR, INK_REACH * diag, INK_TURNS, 60, (k * 2 * Math.PI) / INK_ARMS + t * INK_SPIN).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-        ctx.stroke();
-      }
-    }
-    if (step.blades > 0) {
-      ctx.globalAlpha = step.blades * 0.55;
-      ctx.fillStyle = "rgb(240, 236, 228)";
-      for (const blade of pinwheelBlades(pivot.x, pivot.y, BLADE_SIZE * height, t * BLADE_SPIN)) {
-        ctx.beginPath();
-        blade.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
-    if (step.dot > 0) {
-      ctx.globalAlpha = step.dot;
+  const diag = Math.hypot(width, height);
+  const dotR = DOT_SIZE * pivot.radius;
+  ctx.save();
+  if (step.lines > 0) {
+    ctx.globalAlpha = step.lines;
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
+    ctx.lineCap = "round";
+    ctx.lineWidth = Math.max(2, 0.006 * height);
+    for (let k = 0; k < INK_ARMS; k++) {
       ctx.beginPath();
-      ctx.arc(pivot.x, pivot.y, dotR, 0, Math.PI * 2);
-      ctx.fillStyle = "rgb(8, 6, 12)";
-      ctx.fill();
-      ctx.lineWidth = Math.max(1, 0.2 * dotR);
-      ctx.strokeStyle = "rgba(235, 230, 220, 0.8)";
+      spiralPoints(pivot, dotR, INK_REACH * diag, INK_TURNS, 60, (k * 2 * Math.PI) / INK_ARMS + t * INK_SPIN).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
       ctx.stroke();
     }
-    ctx.restore();
   }
-  vortexMs.push(performance.now() - start);
+  if (step.blades > 0) {
+    ctx.globalAlpha = step.blades * 0.55;
+    ctx.fillStyle = "rgb(240, 236, 228)";
+    for (const blade of pinwheelBlades(pivot.x, pivot.y, BLADE_SIZE * height, t * BLADE_SPIN)) {
+      ctx.beginPath();
+      blade.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  if (step.dot > 0) {
+    ctx.globalAlpha = step.dot;
+    ctx.beginPath();
+    ctx.arc(pivot.x, pivot.y, dotR, 0, Math.PI * 2);
+    ctx.fillStyle = "rgb(8, 6, 12)";
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, 0.2 * dotR);
+    ctx.strokeStyle = "rgba(235, 230, 220, 0.8)";
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Only the warp frames count toward the lite switch: the mask-only and room-only frames cost next to nothing.
+  if (warped) vortexMs.push(performance.now() - start);
 }
 
 function resetDustCube() {

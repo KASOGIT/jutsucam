@@ -119,18 +119,18 @@ describe("dust cube", () => {
 
 describe("vortex vanish", () => {
   it("swells low through the charge", () => {
-    expect(crowSoundPlan("vortexCharge" as never, Math.random)).toEqual([{ at: 0, kind: "charge", duration: 1, pitch: 80, gain: 0.3 }]);
+    expect(crowSoundPlan("vortexCharge", Math.random)).toEqual([{ at: 0, kind: "charge", duration: 1, pitch: 80, gain: 0.3 }]);
   });
 
   it("swells as the person is sucked in, then a soft whoosh as the dot closes at 1.2 s", () => {
-    expect(crowSoundPlan("vortex" as never, Math.random)).toEqual([
+    expect(crowSoundPlan("vortex", Math.random)).toEqual([
       { at: 0, kind: "charge", duration: 1.2, pitch: 160, gain: 0.45 },
       { at: 1.2, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 },
     ]);
   });
 
   it("whooshes as the dot opens, then swells as the person unfolds", () => {
-    expect(crowSoundPlan("vortexEnd" as never, Math.random)).toEqual([
+    expect(crowSoundPlan("vortexEnd", Math.random)).toEqual([
       { at: 0, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 },
       { at: 0.3, kind: "charge", duration: 1, pitch: 160, gain: 0.4 },
     ]);

@@ -38,10 +38,10 @@ describe("canStart", () => {
   });
 
   it("needs the segmenter, the face and the empty room for the vortex vanish", () => {
-    expect(canStart("vortexVanish" as never, { plate: true, segmenter: true, hands: false, face: true })).toBe(true);
-    expect(canStart("vortexVanish" as never, { plate: false, segmenter: true, hands: true, face: true })).toBe(false);
-    expect(canStart("vortexVanish" as never, { plate: true, segmenter: false, hands: true, face: true })).toBe(false);
-    expect(canStart("vortexVanish" as never, { plate: true, segmenter: true, hands: true, face: false })).toBe(false);
+    expect(canStart("vortexVanish", { plate: true, segmenter: true, hands: false, face: true })).toBe(true);
+    expect(canStart("vortexVanish", { plate: false, segmenter: true, hands: true, face: true })).toBe(false);
+    expect(canStart("vortexVanish", { plate: true, segmenter: false, hands: true, face: true })).toBe(false);
+    expect(canStart("vortexVanish", { plate: true, segmenter: true, hands: true, face: false })).toBe(false);
   });
 
   it("needs both the segmenter and the face model for the hologram", () => {
