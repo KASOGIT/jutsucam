@@ -7,13 +7,13 @@
       <feComposite in2="blur" operator="in"/>
       <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
     </filter>
-    <clipPath id="eye"><path d="M3 64 Q64 2 125 64 Q64 126 3 64 Z"/></clipPath>
+    <clipPath id="eye"><path d="M4 64 Q64 -24 124 64 Q64 152 4 64 Z"/></clipPath>
   </defs>
-  <path d="M3 64 Q64 2 125 64 Q64 126 3 64 Z" fill="#18181C"/>
+  <path d="M4 64 Q64 -24 124 64 Q64 152 4 64 Z" fill="#18181C"/>
   <!-- Red iris with a lightning-bolt pupil: the red eye and the jutsu in one mark. -->
   <g clip-path="url(#eye)">
-    <circle cx="64" cy="64" r="31" fill="#E5322D" filter="url(#glow)"/>
-    <path d="M69 38 L53 67 L63 67 L57 90 L75 59 L65 59 L72 38 Z" fill="#0E0E10"/>
+    <circle cx="64" cy="64" r="40" fill="#E5322D" filter="url(#glow)"/>
+    <path d="M71 30 L50 68 L63 68 L55 98 L79 57 L66 57 L76 30 Z" fill="#0E0E10"/>
   </g>
-  <path d="M3 64 Q64 2 125 64 Q64 126 3 64 Z" fill="none" stroke="#ECE8E4" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M4 64 Q64 -24 124 64 Q64 152 4 64 Z" fill="none" stroke="#ECE8E4" stroke-width="7" stroke-linejoin="round"/>
 </svg>
