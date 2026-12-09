@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoEndMs, breathFire, castMode, createFireballController, emberFrame, fireballBall, headAim, launchPoint, mouthAnchor } from "../src/core/fireball";
+import { autoEndMs, breathFire, burstFrame, castMode, createFireballController, detachedBall, edgePoint, emberFrame, fireballBall, headAim, launchPoint, mouthAnchor } from "../src/core/fireball";
 import type { VanishState } from "../src/core/vanishStateMachine";
 
 // Enter `state` at 1000, then read the step `elapsed` ms later.
@@ -10,43 +10,52 @@ const stepAt = (state: VanishState, elapsed: number) => {
 };
 
 describe("createFireballController", () => {
+  const off = { face: false, charge: 0, jet: 0, flight: 0, burst: 0, smoke: 0, puffMs: null };
+
   it("is off in IDLE", () => {
-    expect(stepAt("IDLE", 500)).toEqual({ face: false, charge: 0, flight: 0, burn: 0, smoke: 0, puffMs: null });
+    expect(stepAt("IDLE", 500)).toEqual(off);
   });
 
   it("runs the face model and builds the charge over 1 s", () => {
-    expect(stepAt("CHARGING", 0)).toEqual({ face: true, charge: 0, flight: 0, burn: 0, smoke: 0, puffMs: null });
+    expect(stepAt("CHARGING", 0)).toEqual({ ...off, face: true });
     expect(stepAt("CHARGING", 500).charge).toBe(0.5);
     expect(stepAt("CHARGING", 1000).charge).toBe(1);
     expect(stepAt("CHARGING", 1400).charge).toBe(1);
   });
 
-  it("flies the ball for 1.5 s, the face model following the head, then burns", () => {
-    expect(stepAt("VANISH", 0)).toEqual({ face: true, charge: 0, flight: 0, burn: 0, smoke: 0, puffMs: null });
-    expect(stepAt("VANISH", 750).flight).toBe(0.5);
-    expect(stepAt("VANISH", 1499).burn).toBe(0);
-    expect(stepAt("VANISH", 1500)).toEqual({ face: true, charge: 0, flight: 1, burn: 1, smoke: 0, puffMs: null });
-    expect(stepAt("VANISH", 2400).flight).toBe(1);
+  it("grows the jet for 0.8 s, following the head", () => {
+    expect(stepAt("VANISH", 0)).toEqual({ ...off, face: true });
+    expect(stepAt("VANISH", 400)).toEqual({ ...off, face: true, jet: 0.5 });
+    expect(stepAt("VANISH", 800)).toEqual({ ...off, face: true, jet: 1 });
   });
 
-  it("keeps the frame burning in VANISHED", () => {
-    expect(stepAt("VANISHED", 2000)).toEqual({ face: true, charge: 0, flight: 1, burn: 1, smoke: 0, puffMs: null });
+  it("then flies the ball off for 0.6 s", () => {
+    expect(stepAt("VANISH", 1100)).toEqual({ ...off, face: true, jet: 1, flight: 0.5 });
+    expect(stepAt("VANISH", 1399).face).toBe(true);
   });
 
-  it("fades the fire in 600 ms and the smoke in 2 s, with puffs for the first 700 ms", () => {
-    expect(stepAt("REAPPEAR", 0)).toEqual({ face: false, charge: 0, flight: 1, burn: 1, smoke: 1, puffMs: 0 });
-    expect(stepAt("REAPPEAR", 300).burn).toBe(0.5);
-    expect(stepAt("REAPPEAR", 600).burn).toBe(0);
-    expect(stepAt("REAPPEAR", 900).burn).toBe(0);
-    expect(stepAt("REAPPEAR", 1000).smoke).toBe(0.5);
+  it("then bursts for 1.1 s, the face model off", () => {
+    expect(stepAt("VANISH", 1400)).toEqual({ ...off, jet: 1, flight: 1 });
+    expect(stepAt("VANISH", 1950).burst).toBeCloseTo(0.5, 9);
+    expect(stepAt("VANISH", 2500)).toEqual({ ...off, jet: 1, flight: 1, burst: 1 });
+  });
+
+  it("draws nothing more in VANISHED", () => {
+    expect(stepAt("VANISHED", 100)).toEqual({ ...off, jet: 1, flight: 1, burst: 1 });
+  });
+
+  it("clears the smoke in 1.5 s, with puffs for the first 700 ms", () => {
+    expect(stepAt("REAPPEAR", 0)).toEqual({ ...off, jet: 1, flight: 1, burst: 1, smoke: 1, puffMs: 0 });
+    expect(stepAt("REAPPEAR", 750).smoke).toBe(0.5);
+    expect(stepAt("REAPPEAR", 1500).smoke).toBe(0);
     expect(stepAt("REAPPEAR", 699).puffMs).toBe(699);
     expect(stepAt("REAPPEAR", 700).puffMs).toBeNull();
   });
 });
 
 describe("autoEndMs", () => {
-  it("ends the fireball after 3 s of burning and leaves the other jutsus to the gesture", () => {
-    expect(autoEndMs("fireball")).toBe(3000);
+  it("ends the fireball as soon as it has burst and leaves the other jutsus to the gesture", () => {
+    expect(autoEndMs("fireball")).toBe(0);
     for (const jutsu of ["crowVanish", "shadowClones", "lightningBlade", "substitution"] as const) expect(autoEndMs(jutsu)).toBeNull();
   });
 });
@@ -176,7 +185,7 @@ describe("castMode", () => {
 describe("breathFire", () => {
   const mouth = { x: 500, y: 300, r: 40 };
   const left = { x: -1, y: 0 };
-  const reach = 0.4 * Math.hypot(1000, 600);
+  const reach = 0.2 * Math.hypot(1000, 600);
 
   it("starts at the mouth with a small ball", () => {
     const f = breathFire(mouth, left, 1000, 600, 0);
@@ -188,19 +197,52 @@ describe("breathFire", () => {
     const f = breathFire(mouth, left, 1000, 600, 0.5);
     expect(f.tip.x).toBeCloseTo(500 - 0.75 * reach, 6);
     expect(f.tip.y).toBeCloseTo(300, 6);
-    expect(f.ball.r).toBeCloseTo(67.5, 6);
+    expect(f.ball.r).toBeCloseTo(20 + (72 - 20) * 0.25, 6);
   });
 
-  it("ends 0.4 of the diagonal away, the ball 0.35 of the frame height", () => {
+  it("ends 0.2 of the diagonal away, the ball 0.12 of the frame height", () => {
     const f = breathFire(mouth, left, 1000, 600, 1);
     expect(f.tip.x).toBeCloseTo(500 - reach, 6);
-    expect(f.tip.y).toBeCloseTo(300, 6);
-    expect(f.ball).toEqual({ x: f.tip.x, y: f.tip.y, r: 210 });
+    expect(f.ball.r).toBeCloseTo(72, 6);
   });
 
   it("keeps the tip inside the frame", () => {
-    const f = breathFire(mouth, { x: 0, y: -1 }, 1000, 600, 1);
+    const f = breathFire({ x: 500, y: 100, r: 40 }, { x: 0, y: -1 }, 1000, 600, 1);
     expect(f.tip).toEqual({ x: 500, y: 0 });
-    expect(f.ball).toEqual({ x: 500, y: 0, r: 210 });
+  });
+});
+
+describe("edgePoint", () => {
+  it("follows the ray to the frame edge it reaches first", () => {
+    expect(edgePoint({ x: 300, y: 300 }, { x: -1, y: 0 }, 1000, 600)).toEqual({ x: 0, y: 300 });
+    expect(edgePoint({ x: 300, y: 300 }, { x: 0, y: 1 }, 1000, 600)).toEqual({ x: 300, y: 600 });
+    const p = edgePoint({ x: 500, y: 300 }, { x: Math.SQRT1_2, y: -Math.SQRT1_2 }, 1000, 600);
+    expect(p.x).toBeCloseTo(800, 6);
+    expect(p.y).toBeCloseTo(0, 6);
+  });
+
+  it("stays put with no direction", () => {
+    expect(edgePoint({ x: 300, y: 300 }, { x: 0, y: 0 }, 1000, 600)).toEqual({ x: 300, y: 300 });
+  });
+});
+
+describe("detachedBall", () => {
+  const start = { x: 400, y: 300, r: 60 };
+  const end = { x: 0, y: 300 };
+
+  it("leaves from the jet tip and speeds up to the edge, growing to 0.2 of the height", () => {
+    expect(detachedBall(start, end, 600, 0)).toEqual(start);
+    expect(detachedBall(start, end, 600, 0.5)).toEqual({ x: 300, y: 300, r: 90 });
+    expect(detachedBall(start, end, 600, 1)).toEqual({ x: 0, y: 300, r: 120 });
+  });
+});
+
+describe("burstFrame", () => {
+  const ball = { x: 0, y: 300, r: 120 };
+
+  it("triples in size as it fades out", () => {
+    expect(burstFrame(ball, 0)).toEqual({ x: 0, y: 300, r: 120, alpha: 1 });
+    expect(burstFrame(ball, 0.5)).toEqual({ x: 0, y: 300, r: 240, alpha: 0.5 });
+    expect(burstFrame(ball, 1)).toEqual({ x: 0, y: 300, r: 360, alpha: 0 });
   });
 });

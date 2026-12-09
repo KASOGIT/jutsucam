@@ -3,7 +3,7 @@ import type { JutsuId } from "./settings";
 import { PUFF_MS } from "./smoke";
 import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
 
-export type FireballStep = { face: boolean; charge: number; flight: number; burn: number; smoke: number; puffMs: number | null };
+export type FireballStep = { face: boolean; charge: number; jet: number; flight: number; burn: number; burst: number; smoke: number; puffMs: number | null };
 export type Ember = { start: Point; mouth: Point };
 
 const FLIGHT_MS = 1500;
@@ -33,7 +33,7 @@ export function createFireballController() {
         enteredMs = tMs;
       }
       const elapsed = tMs - enteredMs;
-      const off = { face: false, charge: 0, flight: 0, burn: 0, smoke: 0, puffMs: null };
+      const off = { face: false, charge: 0, jet: 0, flight: 0, burn: 0, burst: 0, smoke: 0, puffMs: null };
       switch (state) {
         case "IDLE":
           return off;
@@ -129,3 +129,7 @@ export function breathFire(mouth: Anchor, aim: Point, width: number, height: num
   const r0 = 0.5 * mouth.r;
   return { tip, ball: { ...tip, r: r0 + (SIDE_BALL * height - r0) * u * u } };
 }
+
+export const edgePoint = (from: Point, _dir: Point, _width: number, _height: number): Point => from;
+export const detachedBall = (start: Anchor, _end: Point, _height: number, _u: number): Anchor => start;
+export const burstFrame = (centre: Anchor, _p: number) => ({ ...centre, alpha: 1 });

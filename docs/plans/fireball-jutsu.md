@@ -25,6 +25,8 @@ A1, B1 with B2 as fallback, C1, M1. About 2 days.
 
 2026-12-09, after the first hand test ("works"), developer: the fire leaves the mouth as a stream in the direction the head points and swells into a ball at its end (reference: a character breathing a stream that ends in a ball). The direction follows the head through the cast and burn. A face turned less than the threshold keeps the C1 effect (at the camera, frame filled). Sideways, the person stays visible beside the ball. See "Sideways cast" in the Spec.
 
+2026-12-09, after the second hand test, developer: the jet grows for under a second, then the ball detaches and explodes; head turned, it bursts at the frame edge it flies to; facing the camera, it bursts on the screen. A quick end (burst, then about 1.5 s of smoke) replaces the 3 s burn. See "Jet and burst" in the Spec, which supersedes the burn and the stream reach above.
+
 ## Spec
 - `JutsuId` gains `"fireball"`, label "Fireball". `canStart("fireball")` returns `ready.face`.
 - Timings: arm 150, charge 1000, VANISH (cast) 2500, VANISHED (burn) ends by itself at 3000 (M1) or by a gesture after release and 1000 ms hold, REAPPEAR (fade) 2000.
@@ -49,6 +51,16 @@ A1, B1 with B2 as fallback, C1, M1. About 2 days.
 - `breathFire(mouth, aim, width, height, u): { tip, ball }`: `reach = 0.4·hypot(width, height)`, `e = 1 - (1 - u)²`, `tip = mouth + aim·reach·e`, clamped inside the frame (the ball may still spill past the edge), `ball = { tip, r: r0 + (0.35·height - r0)·u² }` with `r0 = 0.5·mouth.r`.
 - Controller: `face` is true in CHARGING, VANISH and VANISHED (it was CHARGING only). While `turn < 0.1` the worker keeps the last direction (a near-zero normal has no reliable direction). With the gradients-only fallback the stream draws a quarter of its blobs. In camera mode the worker stops running the face model after the charge; in side mode it keeps the mouth and the aim (smoothed) following the head.
 - Draw, side mode: a tapered flame stream (blobs from 0.3·mouth.r at the mouth to 0.5·ball.r at the tip) and the ball (`drawFire`) at the tip; VANISH uses `u = flight`, VANISHED and REAPPEAR `u = 1`; REAPPEAR fades both with `burn`; the end puffs rise from the ball; no frame haze.
+
+### Jet and burst (supersedes the burn)
+- Step: `{ face, charge, jet, flight, burst, smoke, puffMs }`. CHARGING: face, `charge = ramp(e, 1000)`. VANISH: `jet = ramp(e, 800)`, `flight = clamp((e - 800) / 600)`, `burst = clamp((e - 1400) / 1100)`, face while `e < 1400`. VANISHED: jet, flight, burst 1, face off. REAPPEAR: `smoke = max(0, 1 - e/1500)`, `puffMs = e` under 700, else null. IDLE: all off.
+- `autoEndMs("fireball") = 0`: VANISHED goes straight to REAPPEAR.
+- `breathFire(mouth, aim, w, h, u)`: reach `0.2·hypot(w, h)·(1 - (1-u)²)`, tip clamped in frame, ball `r0 + (0.12·h - r0)·u²`, `r0 = 0.5·mouth.r`.
+- `edgePoint(from, dir, w, h)`: where the ray from `from` along `dir` leaves the frame; `from` for a zero `dir`.
+- `detachedBall(start, end, h, u)`: centre `start + (end - start)·u²`, `r = start.r + (0.2·h - start.r)·u`.
+- `burstFrame(centre, p)`: `{ x, y, r: centre.r·(1 + 2p), alpha: 1 - p }`, alpha 0 from p = 1.
+- Side mode: jet (stream + ball) while `flight = 0`; the ball flies from the jet tip to `edgePoint(tip, aim)` as the jet fades; then it bursts there. Camera mode: the ball swells at the mouth (`r = mouth.r·(0.5 + jet)`), flies at the camera (`fireballBall` from `1.5·mouth.r`), then bursts full screen (flash fading with `1 - burst`). Smoke puffs rise from the burst.
+- Sound (`fireball` cue, 2.5 s): roar `{0, flap, 0.8, gain 0.5}`, whoosh `{0.8, flap, 0.6, gain 0.4}`, boom `{1.4, flap, 1.0, gain 0.9}`, 20 crackles inside 1.4 to 2.5 s.
 
 ## Test plan
 - Controller: VANISH at 750 gives flight 0.5; 1499 burn 0; 1500 burn 1. REAPPEAR 300 burn 0.5; 600 burn 0; 1000 smoke 0.5; puffMs at 699, none at 700.

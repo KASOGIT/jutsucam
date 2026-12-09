@@ -72,23 +72,22 @@ describe("fireball", () => {
     expect(crowSoundPlan("fireballCharge", Math.random)).toEqual([{ at: 0, kind: "rumble", duration: 1, pitch: 0, gain: 0.5 }]);
   });
 
-  it("roars three times over the cast, at 0, 0.6 and 1.2 s", () => {
+  it("roars with the jet, whooshes as the ball leaves, booms as it bursts", () => {
     expect(crowSoundPlan("fireball", at(0.5)).filter((e) => e.kind === "flap")).toEqual([
-      { at: 0, kind: "flap", duration: 0.9, pitch: 0, gain: 0.4 },
-      { at: 0.6, kind: "flap", duration: 0.9, pitch: 0, gain: 0.6 },
-      { at: 1.2, kind: "flap", duration: 0.9, pitch: 0, gain: 0.5 },
+      { at: 0, kind: "flap", duration: 0.8, pitch: 0, gain: 0.5 },
+      { at: 0.8, kind: "flap", duration: 0.6, pitch: 0, gain: 0.4 },
+      { at: 1.4, kind: "flap", duration: 1, pitch: 0, gain: 0.9 },
     ]);
   });
 
-  it("crackles 20 times inside the 2.5 s window, in time order", () => {
+  it("crackles 20 times through the burst, 1.4 to 2.5 s, in time order", () => {
     for (const r of [0, 0.5, 0.999999]) {
       const plan = crowSoundPlan("fireball", at(r));
-      expect(plan.filter((e) => e.kind === "crackle")).toHaveLength(20);
+      const crackles = plan.filter((e) => e.kind === "crackle");
+      expect(crackles).toHaveLength(20);
       expect(plan).toHaveLength(23);
-      for (const e of plan) {
-        expect(e.at).toBeGreaterThanOrEqual(0);
-        expect(e.at + e.duration).toBeLessThanOrEqual(2.5);
-      }
+      for (const e of crackles) expect(e.at).toBeGreaterThanOrEqual(1.4);
+      for (const e of plan) expect(e.at + e.duration).toBeLessThanOrEqual(2.5);
     }
     const plan = crowSoundPlan("fireball", Math.random);
     expect(plan.map((e) => e.at)).toEqual([...plan.map((e) => e.at)].sort((a, b) => a - b));
