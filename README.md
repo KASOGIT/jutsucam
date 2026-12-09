@@ -10,6 +10,7 @@ Chrome extension that turns hand gestures into effects on your camera in Google 
 | Shadow clones | Recorded gesture | Copies of you appear around you. |
 | Lightning blade | Recorded gesture | Lightning gathers between your hands, then follows your raised hand. |
 | Substitution | Recorded gesture | A puff of smoke, and a log drops in where you were sitting. The same gesture brings you back. |
+| Fireball | Recorded gesture | Fire gathers at your mouth, then a fireball flies at the camera, fills the frame and burns out into smoke by itself. |
 
 | Crow vanish | Shadow clones |
 |---|---|
@@ -49,9 +50,9 @@ Keep the same folder and do not remove the extension: your recorded gestures, ro
    - **Room**: take a photo of the empty room. Crow vanish and substitution need it.
    - **Jutsus**: record a gesture for each jutsu. The popup counts down 3 seconds, then records for 2 seconds.
    - **Settings**: sound, volume, debug overlay.
-3. Make the gesture. Make it again to end the effect.
+3. Make the gesture. Make it again to end the effect (the fireball also ends by itself).
 
-Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3` or `substitutionEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
+Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3` or `fireballEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
 
 ## Develop
 

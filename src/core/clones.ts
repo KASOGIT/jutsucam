@@ -19,7 +19,7 @@ export function activeJutsu(latched: JutsuId, state: VanishState, selected: Juts
   return state === "IDLE" ? selected : latched;
 }
 
-export type Ready = { plate: boolean; segmenter: boolean; hands: boolean };
+export type Ready = { plate: boolean; segmenter: boolean; hands: boolean; face: boolean };
 
 export function canStart(jutsu: JutsuId, ready: Ready): boolean {
   switch (jutsu) {
@@ -30,6 +30,8 @@ export function canStart(jutsu: JutsuId, ready: Ready): boolean {
       return ready.segmenter;
     case "lightningBlade":
       return ready.hands;
+    case "fireball":
+      return ready.face;
   }
 }
 
