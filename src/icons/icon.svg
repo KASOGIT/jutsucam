@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <!-- Colors from src/styles/tokens.css: surface, raised, line, text, accent and the accent glow. -->
+  <!-- Colors from src/styles/tokens.css: surface, raised, text, accent and the accent glow. -->
   <defs>
     <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
       <feGaussianBlur stdDeviation="5" result="blur"/>
@@ -7,14 +7,13 @@
       <feComposite in2="blur" operator="in"/>
       <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
     </filter>
-    <clipPath id="eye"><path d="M10 64 Q64 10 118 64 Q64 118 10 64 Z"/></clipPath>
+    <clipPath id="eye"><path d="M3 64 Q64 2 125 64 Q64 126 3 64 Z"/></clipPath>
   </defs>
-  <rect x="4" y="4" width="120" height="120" rx="26" fill="#0E0E10" stroke="#2A2A30" stroke-width="2"/>
-  <path d="M10 64 Q64 10 118 64 Q64 118 10 64 Z" fill="#18181C"/>
+  <path d="M3 64 Q64 2 125 64 Q64 126 3 64 Z" fill="#18181C"/>
   <!-- Red iris with a lightning-bolt pupil: the red eye and the jutsu in one mark. -->
   <g clip-path="url(#eye)">
-    <circle cx="64" cy="64" r="27" fill="#E5322D" filter="url(#glow)"/>
-    <path d="M68 42 L54 67 L63 67 L58 87 L74 60 L65 60 L71 42 Z" fill="#0E0E10"/>
+    <circle cx="64" cy="64" r="31" fill="#E5322D" filter="url(#glow)"/>
+    <path d="M69 38 L53 67 L63 67 L57 90 L75 59 L65 59 L72 38 Z" fill="#0E0E10"/>
   </g>
-  <path d="M10 64 Q64 10 118 64 Q64 118 10 64 Z" fill="none" stroke="#ECE8E4" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M3 64 Q64 2 125 64 Q64 126 3 64 Z" fill="none" stroke="#ECE8E4" stroke-width="7" stroke-linejoin="round"/>
 </svg>
