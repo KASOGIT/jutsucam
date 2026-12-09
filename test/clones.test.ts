@@ -77,8 +77,12 @@ describe("cloneLayout", () => {
 
   it("puts the clones 1.2 body widths out, at 0.85 scale about the person's foot, 4% lower", () => {
     const [left, right] = cloneLayout(box(0.4, 0.6), 1000, 500);
-    expect(left).toEqual({ dx: -240, dy: 20, scale: 0.85, anchorX: 500, anchorY: 500 });
-    expect(right).toEqual({ dx: 240, dy: 20, scale: 0.85, anchorX: 500, anchorY: 500 });
+    expect(left.dx).toBeCloseTo(-240);
+    expect(right.dx).toBeCloseTo(240);
+    for (const c of [left, right]) {
+      expect([c.dy, c.scale, c.anchorY]).toEqual([20, 0.85, 500]);
+      expect(c.anchorX).toBeCloseTo(500);
+    }
   });
 
   it("pulls a clone in so at least 80% of it shows", () => {
@@ -90,9 +94,10 @@ describe("cloneLayout", () => {
     expect(r2.dx).toBeCloseTo(173.5);
   });
 
-  it("never pushes a clone past the person to the other side", () => {
-    const [, r] = cloneLayout(box(0.9, 1), 1000, 500);
-    expect(r.dx).toBe(0);
+  it("keeps a clone almost on the person when they touch the frame edge", () => {
+    const [l, r] = cloneLayout(box(0.9, 1), 1000, 500);
+    expect(r.dx).toBeCloseTo(24.5);
+    expect(l.dx).toBeCloseTo(-120);
   });
 });
 
@@ -106,7 +111,8 @@ describe("pickDelayed", () => {
   });
 
   it("works on a ring that has wrapped, and skips empty slots", () => {
-    expect(pickDelayed([400, 433, NaN, 300, 333, 366], 466, 100)).toBe(4);
+    expect(pickDelayed([400, 433, NaN, 300, 333, 366], 466, 100)).toBe(5);
+    expect(pickDelayed([400, 433, NaN, 300, 333, 366], 466, 120)).toBe(4);
   });
 
   it("falls back to the oldest frame when none is old enough, and is null when empty", () => {

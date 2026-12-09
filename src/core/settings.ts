@@ -10,14 +10,17 @@ export type Settings = { debugOverlay: boolean; sound: SoundSettings; jutsu: Jut
 // chrome.storage.local key, shared by the popup (writes) and the engine (reads).
 export const SETTINGS_KEY = "settings";
 
-export const JUTSUS: { id: JutsuId; label: string }[] = [{ id: "crowVanish", label: "Crow vanish" }];
+export const JUTSUS: { id: JutsuId; label: string }[] = [
+  { id: "crowVanish", label: "Crow vanish" },
+  { id: "shadowClones", label: "Shadow clones" },
+];
 const EYES: EyesStyle[] = ["mangekyo", "sharingan", "none"];
 
 export const DEFAULT_SETTINGS: Settings = {
   debugOverlay: false,
   sound: { enabled: true, volume: 1 },
   jutsu: "crowVanish",
-  jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: false } },
+  jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true } },
 };
 
 const obj = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {});
@@ -40,7 +43,7 @@ export function readSettings(raw: unknown): Settings {
         genjutsu: bool(crow.genjutsu, d.jutsus.crowVanish.genjutsu),
         eyes: oneOf(crow.eyes, EYES, d.jutsus.crowVanish.eyes),
       },
-      shadowClones: { chakra: false },
+      shadowClones: { chakra: bool(obj(obj(stored.jutsus).shadowClones).chakra, d.jutsus.shadowClones.chakra) },
     },
   };
 }
