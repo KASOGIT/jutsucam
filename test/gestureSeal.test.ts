@@ -11,6 +11,10 @@ describe("createGestureDetector", () => {
     expect(detector().update({}, 0)).toBeNull();
   });
 
+  it("detects a recorded crow vanish gesture", () => {
+    expect(detector().update({ crowVanish: 0.1, shadowClones: 0.2 }, 0)).toBe("crowVanish");
+  });
+
   it("enters the closest of two gestures under the threshold", () => {
     expect(detector().update({ shadowClones: 0.2, lightningBlade: 0.1 }, 0)).toBe("lightningBlade");
   });
@@ -40,17 +44,24 @@ describe("createGestureDetector", () => {
 
 describe("pickSeal", () => {
   it("in IDLE picks the recorded gesture, else the seal's crow vanish", () => {
-    expect(pickSeal("IDLE", false, "shadowClones")).toEqual({ candidate: "shadowClones", sealed: true });
-    expect(pickSeal("IDLE", true, null)).toEqual({ candidate: "crowVanish", sealed: true });
-    expect(pickSeal("IDLE", true, "lightningBlade")).toEqual({ candidate: "lightningBlade", sealed: true });
-    expect(pickSeal("IDLE", false, null)).toEqual({ candidate: null, sealed: false });
+    expect(pickSeal("IDLE", false, "shadowClones", false)).toEqual({ candidate: "shadowClones", sealed: true });
+    expect(pickSeal("IDLE", true, null, false)).toEqual({ candidate: "crowVanish", sealed: true });
+    expect(pickSeal("IDLE", true, "lightningBlade", false)).toEqual({ candidate: "lightningBlade", sealed: true });
+    expect(pickSeal("IDLE", false, null, false)).toEqual({ candidate: null, sealed: false });
+  });
+
+  it("ignores the seal once crow vanish has its own gesture, in IDLE and during an effect", () => {
+    expect(pickSeal("IDLE", true, null, true)).toEqual({ candidate: null, sealed: false });
+    expect(pickSeal("IDLE", true, "crowVanish", true)).toEqual({ candidate: "crowVanish", sealed: true });
+    expect(pickSeal("VANISHED", true, null, true)).toEqual({ candidate: null, sealed: false });
+    expect(pickSeal("VANISHED", false, "crowVanish", true)).toEqual({ candidate: null, sealed: true });
   });
 
   it("during an effect any gesture or the seal counts", () => {
     for (const state of ["CHARGING", "VANISH", "VANISHED", "REAPPEAR"] as const) {
-      expect(pickSeal(state, true, null)).toEqual({ candidate: null, sealed: true });
-      expect(pickSeal(state, false, "shadowClones")).toEqual({ candidate: null, sealed: true });
-      expect(pickSeal(state, false, null)).toEqual({ candidate: null, sealed: false });
+      expect(pickSeal(state, true, null, false)).toEqual({ candidate: null, sealed: true });
+      expect(pickSeal(state, false, "shadowClones", false)).toEqual({ candidate: null, sealed: true });
+      expect(pickSeal(state, false, null, false)).toEqual({ candidate: null, sealed: false });
     }
   });
 });

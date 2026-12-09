@@ -24,7 +24,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || ![PLATE_STATUS, PLATE_CAPTURE, GESTURE_STATUS, GESTURE_RECORD].includes(msg?.type)) return;
   const id = nextId++;
   pending.set(id, sendResponse);
-  worker.postMessage({ type: msg.type, id, jutsu: msg.jutsu });
+  worker.postMessage({ type: msg.type, id, jutsu: msg.jutsu, delayMs: msg.delayMs });
   return true;
 });
 

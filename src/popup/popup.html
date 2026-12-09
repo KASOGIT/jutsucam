@@ -29,7 +29,7 @@
         </label>
         <label class="toggle"><input id="crows" type="checkbox" /> Crows and feathers</label>
         <label class="toggle"><input id="genjutsu" type="checkbox" /> Genjutsu (red tint, lightning)</label>
-        <p class="hint">Make the Tiger seal to vanish. Needs the empty-room photo.</p>
+        <p class="hint">Make the Tiger seal, or your recorded vanish gesture, to vanish. Needs the empty-room photo.</p>
       </fieldset>
       <fieldset class="jutsu" data-jutsu="shadowClones">
         <legend class="jutsu-title">Shadow clones</legend>
@@ -47,6 +47,10 @@
     <section class="section" aria-labelledby="gesture-title">
       <h2 id="gesture-title" class="section-title">Gestures</h2>
       <div class="gesture-row">
+        <span>Crow vanish <span id="vanish-status" class="status"></span></span>
+        <button id="record-vanish" class="secondary" type="button" aria-label="Record crow vanish" aria-describedby="gesture-hint">Record</button>
+      </div>
+      <div class="gesture-row">
         <span>Shadow clones <span id="clones-status" class="status"></span></span>
         <button id="record-clones" class="secondary" type="button" aria-label="Record shadow clones" aria-describedby="gesture-hint">Record</button>
       </div>
@@ -55,7 +59,7 @@
         <button id="record-blade" class="secondary" type="button" aria-label="Record lightning blade" aria-describedby="gesture-hint">Record</button>
       </div>
       <p id="gesture-message" class="message" role="status"></p>
-      <p id="gesture-hint" class="hint">In a Meet call with your camera on: a 3 s countdown, then hold the pose for 2 s. Clones and blade need a recording to start. During any jutsu, any gesture ends it.</p>
+      <p id="gesture-hint" class="hint">In a Meet call with your camera on: a 3 s countdown, then hold the pose for 2 s. Clones and blade need a recording to start; crow vanish uses the Tiger seal until you record one. During any jutsu, any gesture ends it.</p>
     </section>
     <section class="section" aria-labelledby="sound-title">
       <h2 id="sound-title" class="section-title">Sound</h2>

@@ -47,7 +47,7 @@ const RECORD_MIN_SAMPLES = 5;
 const GAP_WINDOW_MS = 5000;
 let recordings: Recordings = {};
 let templates: Partial<Record<RecordedJutsu, Float32Array[]>> = {};
-let recording: { id: number; jutsu: RecordedJutsu; rec: ReturnType<typeof createRecorder>; lastMs: number } | null = null;
+let recording: { id: number; jutsu: RecordedJutsu; rec: ReturnType<typeof createRecorder>; lastMs: number; startMs: number } | null = null;
 const handCounts = createCountHistory(GAP_WINDOW_MS);
 const IDLE_HAND_MS = 100;
 let lastHandRunMs = -Infinity;
@@ -177,6 +177,8 @@ function resetSession() {
   dropRecording("camera restarted");
   gestures = newGestureDetector();
   candidate = null;
+  // Another Meet tab may have recorded while this camera was off.
+  gestureStore.load().then(setRecordings, (err) => log(`gestures not loaded: ${err}`));
   // A capture asked for in the previous session must not grab the first frame of the next one.
   for (const id of pendingCaptures) replyPlate(id, null);
   pendingCaptures = [];
@@ -947,7 +949,7 @@ function gestureInfo(): GestureReply["recorded"] {
   return out;
 }
 
-async function onGestureRequest({ type, id, jutsu }: GestureRequest) {
+async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest) {
   await gesturesLoading;
   // Re-read: another Meet tab may have recorded since this one loaded.
   if (type === GESTURE_STATUS) {
@@ -956,10 +958,11 @@ async function onGestureRequest({ type, id, jutsu }: GestureRequest) {
   }
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
-  if (jutsu !== "shadowClones" && jutsu !== "lightningBlade") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
-  recording = { id, jutsu, rec: createRecorder(RECORD_MS, RECORD_MIN_SAMPLES), lastMs: performance.now() };
+  const now = performance.now();
+  recording = { id, jutsu, rec: createRecorder(RECORD_MS, RECORD_MIN_SAMPLES), lastMs: now, startMs: now + Math.max(0, delayMs) };
 }
 
 function dropRecording(error: string) {
@@ -988,8 +991,9 @@ function trackGestures(hands: NormalizedLandmark[][], t: number): Partial<Record
   const aspect = canvas.width / canvas.height;
   const points = hands.map((hand) => hand.map(({ x, y }) => ({ x, y })));
   if (recording && performance.now() - recording.lastMs > CAMERA_LIVE_MS) dropRecording("camera stopped");
-  if (recording) {
-    recording.lastMs = performance.now();
+  if (recording) recording.lastMs = performance.now();
+  // During the countdown the recording already blocks firing, but no sample is taken yet.
+  if (recording && recording.lastMs >= recording.startMs) {
     const { id, jutsu } = recording;
     const step = recording.rec.push({ hands: points, aspect }, t);
     if (step.done) {
@@ -1111,7 +1115,8 @@ function draw(frame: VideoFrame, t: number) {
     capturePlate(pendingCaptures);
     pendingCaptures = [];
   }
-  runSigner(frame);
+  // A recorded crow vanish gesture replaces the seal, so the sign model is not run.
+  if (!templates.crowVanish) runSigner(frame);
   // One hand model run per frame, shared by the blade, the recorder and the gestures; in IDLE, with
   // nothing else needing it, the gestures alone run it at most every 100 ms (the grace covers the rest).
   const idle = lastState === "IDLE";
@@ -1123,7 +1128,7 @@ function draw(frame: VideoFrame, t: number) {
   const distances = runHands ? trackGestures(hands, t) : null;
   const gesture = gestures.update(distances, t);
   // The seal and the gestures are ignored while one is recorded, so the pose starts nothing.
-  const pick = pickSeal(lastState as VanishState, seal.update(freshSign, t), gesture);
+  const pick = pickSeal(lastState as VanishState, seal.update(freshSign, t), gesture, templates.crowVanish !== undefined);
   freshSign = null;
   // A candidate that changed this frame restarts the arm hold, so a seal cannot arm another jutsu.
   const stable = !idle || pick.candidate === candidate;
@@ -1187,7 +1192,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
-const JUTSU_SHORT: Record<RecordedJutsu, string> = { shadowClones: "clones", lightningBlade: "blade" };
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade" };
 
 // Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
 // distance to the live pose and the longest stretch in the last 5 s where the live count differed.
@@ -1223,7 +1228,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : ""}${state}${sealed ? "  SEAL" : ""}${latched !== "crowVanish" || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
-  ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
+  ctx.fillText(templates.crowVanish ? "sign replaced by gesture" : shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
   drawGestureDebug();
   if (latched === "lightningBlade") {
     const b = shownBlade;

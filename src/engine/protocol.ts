@@ -72,5 +72,7 @@ export const GESTURE_RECORD = "vanishcam-gesture-record";
 export type GestureCommand = typeof GESTURE_STATUS | typeof GESTURE_RECORD;
 export type GestureInfo = { samples: number; hands: number };
 export type GestureReply = { recorded: Partial<Record<RecordedJutsu, GestureInfo>>; error?: string };
-export type GestureRequest = { type: GestureCommand; id: number; jutsu?: RecordedJutsu };
+// delayMs: the popup countdown; the worker ignores the seal and gestures from the request on, so the pose
+// taken during the countdown fires nothing.
+export type GestureRequest = { type: GestureCommand; id: number; jutsu?: RecordedJutsu; delayMs?: number };
 export type GestureWorkerReply = { type: "gesture"; id: number; reply: GestureReply | null };

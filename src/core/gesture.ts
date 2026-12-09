@@ -2,14 +2,14 @@ import type { Point } from "./blade";
 import type { JutsuId } from "./settings";
 import type { VanishState } from "./vanishStateMachine";
 
-export type RecordedJutsu = "shadowClones" | "lightningBlade";
+export type RecordedJutsu = JutsuId;
 export type Sample = { hands: Point[][]; aspect: number };
 export type Recordings = Partial<Record<RecordedJutsu, Sample[]>>;
 export type RecordStep = { done: false } | { done: true; samples: Sample[] } | { done: true; error: string };
 
 const POINTS = 21;
 const PALM = [0, 5, 9, 13, 17];
-const RECORDED: RecordedJutsu[] = ["shadowClones", "lightningBlade"];
+const RECORDED: RecordedJutsu[] = ["crowVanish", "shadowClones", "lightningBlade"];
 
 // A pose as 42 values per hand: x scaled by the frame aspect (so the shape is the one in pixels),
 // centred on the mean palm centre of the hands and scaled by the mean wrist to landmark 9 distance.
@@ -163,8 +163,10 @@ export function createGestureDetector(cfg: { enter: number; hold: number; graceM
 }
 
 // In IDLE the gesture picks the jutsu (a recorded gesture beats the seal, which starts crow vanish);
-// during an effect any gesture or the seal counts, so any of them ends it.
-export function pickSeal(state: VanishState, tiger: boolean, gesture: RecordedJutsu | null): { candidate: JutsuId | null; sealed: boolean } {
+// during an effect any gesture or the seal counts, so any of them ends it. Once crow vanish has its
+// own recorded gesture the seal is replaced and ignored.
+export function pickSeal(state: VanishState, seal: boolean, gesture: RecordedJutsu | null, sealReplaced: boolean): { candidate: JutsuId | null; sealed: boolean } {
+  const tiger = seal && !sealReplaced;
   if (state !== "IDLE") return { candidate: null, sealed: tiger || gesture !== null };
   const candidate = gesture ?? (tiger ? "crowVanish" : null);
   return { candidate, sealed: candidate !== null };

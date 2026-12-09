@@ -84,13 +84,13 @@ describe("readRecordings", () => {
   const good = { hands: [hand], aspect: 16 / 9 };
 
   it("keeps valid samples of the recorded jutsus", () => {
-    expect(readRecordings({ shadowClones: [good], lightningBlade: [good] })).toEqual({ shadowClones: [good], lightningBlade: [good] });
+    expect(readRecordings({ crowVanish: [good], shadowClones: [good], lightningBlade: [good] })).toEqual({ crowVanish: [good], shadowClones: [good], lightningBlade: [good] });
   });
 
   it("drops anything else", () => {
     expect(readRecordings(null)).toEqual({});
     expect(readRecordings("x")).toEqual({});
-    expect(readRecordings({ crowVanish: [good], other: [good] })).toEqual({});
+    expect(readRecordings({ rasengan: [good], other: [good] })).toEqual({});
     const bad = [{ hands: [hand.slice(0, 20)], aspect: 1 }, { hands: [], aspect: 1 }, { hands: [hand], aspect: 0 }, { hands: [hand, hand, hand], aspect: 1 }, 3];
     expect(readRecordings({ shadowClones: [...bad, good] })).toEqual({ shadowClones: [good] });
     expect(readRecordings({ shadowClones: bad })).toEqual({});

@@ -298,7 +298,7 @@ The developer wants the local copy at the level the call hears ("a little gap is
 ## M9 Recorded gestures (2026-12-09)
 
 Decisions (developer):
-- Crow vanish keeps the seal (Tiger sign). Shadow clones and lightning blade each fire from a gesture the developer records (clones: both hands, index and middle crossed; chidori: hands clasped, fingers interlocked).
+- Crow vanish keeps the seal (Tiger sign) until its own gesture is recorded (v0.0.20, owner decision 2026-12-09): a recording replaces the seal, which then neither starts nor ends anything. Shadow clones and lightning blade each fire from a gesture the developer records (clones: both hands, index and middle crossed; chidori: hands clasped, fingers interlocked).
 - A gesture picks and fires its jutsu. The popup jutsu picker is removed: a jutsu without a recording cannot fire.
 - During an effect, any gesture (a recorded one or the seal) ends it.
 - When a recorded gesture and the seal match at once, the recorded gesture wins.
