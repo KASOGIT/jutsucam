@@ -32,7 +32,11 @@ Option A. The warp is drawn on the mask grid from two sources:
 On top, full size: thin black ink lines spiralling in, pale crescent blades orbiting the pivot, and the dot that shrinks to nothing.
 
 ## Decision
-Pending the developer's answers (Open questions).
+Developer, 2026-12-09:
+- Rendering: option A, the CPU grid warp.
+- An original mask over the face during the jutsu. The developer asked for a copy of the character's mask; declined (character art, public repo). Its look is still open.
+- Stay gone: the empty room holds until the gesture is made again (`autoEndMs` null), then REAPPEAR.
+- Pivot: the person's own left eye (landmark side, so on the right of an unmirrored frame).
 
 ## Spec (draft, literals fixed once the Decision is in)
 - `vortexVanish`, label "Vortex vanish". `canStart` needs segmenter, face and plate.
@@ -61,7 +65,4 @@ Pending the developer's answers (Open questions).
 - `canStart` case; `autoEndMs`; sound plan timings.
 
 ## Open questions
-1. Rendering: option A (recommended) or a WebGL2 shader (sharper, a pattern deviation)?
-2. The mask: none (the vortex alone), or an original mask of our own design drawn over the face during the jutsu?
-3. After the vanish: stay gone until the gesture is made again (like the dust cube), or come back by itself?
-4. Which eye is the pivot: the right eye (as in the references) or the eye nearer the frame centre?
+1. The original mask's look.
