@@ -2,3 +2,9 @@
 export function localPlays(mixes: number, monitor: boolean): boolean[] {
   return Array.from({ length: mixes }, (_, i) => monitor && i === 0);
 }
+
+export type LevelSample = { sent: number; effect: number };
+
+export function matchGain(_samples: LevelSample[], _prev: number): number {
+  return -1;
+}

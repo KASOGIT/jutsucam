@@ -284,3 +284,12 @@ The jutsu sounds go into the mic only, so the user never heard them. Developer p
 - The cue message carries `monitor`. The page plays the cue on its speakers through the first mic mix only (Meet holds two mixes; playing locally in both would double it), at the same volume as the call.
 - Off, or sound off: nothing plays locally.
 - Local playback follows the speaker picked in Meet (the `sinkId` of Meet's audio elements, set on the mix's AudioContext). With the mic off in Meet there is no mix, so nothing plays locally; the popup hint says so.
+
+## Matched local volume (2026-12-09)
+
+The developer wants the local copy at the level the call hears ("a little gap is ok, do at best"). Both copies leave at the same digital level, but Meet processes the mic it sends (its own noise cancellation and level control run on the raw mic stream our mix feeds), so the call can get the effect quieter or louder.
+
+- The page records Meet's RTCPeerConnections (constructor wrapped, behaviour unchanged) and, while a cue plays, samples every 100 ms: `sent` = the outbound audio `media-source` `audioLevel` from `getStats` (0 to 1, the track Meet hands to WebRTC), `effect` = the peak level of the effect itself (analyser on the mix's effect bus).
+- `matchGain(samples, prev)`: keeps samples with effect >= 0.05 and sent >= 0.005 (a muted mic sends silence and must not mute the local copy). Fewer than 3 kept: `prev` unchanged. Otherwise ratio = median of sent / effect, and the new gain = 0.5 prev + 0.5 ratio, clamped to [0.1, 2].
+- The local copy plays at volume x gain; the gain starts at 1 and adapts after each cue (in memory, per page). The console logs it after each cue.
+- Not covered: the listener's own speaker volume, and any processing on Meet's servers.
