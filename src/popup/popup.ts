@@ -146,9 +146,9 @@ const gestureRows: { jutsu: RecordedJutsu; label: string; status: HTMLElement; b
   { jutsu: "lightningBlade", label: "Lightning blade", status: $("blade-status"), button: $<HTMLButtonElement>("record-blade") },
 ];
 
-function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?: RecordedJutsu): Promise<GestureReply | null> {
-  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), type === GESTURE_RECORD ? RECORD_TIMEOUT_MS : REPLY_TIMEOUT_MS));
-  const reply = chrome.runtime.sendMessage({ type, jutsu }).then((r: GestureReply | undefined) => r ?? null, () => null);
+function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?: RecordedJutsu, delayMs = 0): Promise<GestureReply | null> {
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), delayMs + (type === GESTURE_RECORD ? RECORD_TIMEOUT_MS : REPLY_TIMEOUT_MS)));
+  const reply = chrome.runtime.sendMessage({ type, jutsu, delayMs }).then((r: GestureReply | undefined) => r ?? null, () => null);
   return Promise.race([reply, timeout]);
 }
 
@@ -170,12 +170,14 @@ async function record(row: (typeof gestureRows)[number]) {
   for (const r of gestureRows) r.button.disabled = true;
   // The empty-room photo would catch the pose.
   button.disabled = true;
+  // Asked at once with the countdown as a delay, so the engine blocks every jutsu while you get in pose.
+  const pending = askGesture(GESTURE_RECORD, row.jutsu, COUNTDOWN_S * 1000);
   for (let s = COUNTDOWN_S; s > 0; s--) {
     showGestureMessage(`${row.label}: get in pose, ${s}`, "info");
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   showGestureMessage(`${row.label}: hold it...`, "info");
-  const reply = await askGesture(GESTURE_RECORD, row.jutsu);
+  const reply = await pending;
   if (!reply) showGestureMessage("Open a Meet call with your camera on.", "warn");
   else if (reply.error) showGestureMessage(`${row.label}: ${reply.error}.`, "error");
   else showGestureMessage(`${row.label} recorded.`, "success");

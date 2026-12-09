@@ -47,7 +47,7 @@ const RECORD_MIN_SAMPLES = 5;
 const GAP_WINDOW_MS = 5000;
 let recordings: Recordings = {};
 let templates: Partial<Record<RecordedJutsu, Float32Array[]>> = {};
-let recording: { id: number; jutsu: RecordedJutsu; rec: ReturnType<typeof createRecorder>; lastMs: number } | null = null;
+let recording: { id: number; jutsu: RecordedJutsu; rec: ReturnType<typeof createRecorder>; lastMs: number; startMs: number } | null = null;
 const handCounts = createCountHistory(GAP_WINDOW_MS);
 const IDLE_HAND_MS = 100;
 let lastHandRunMs = -Infinity;
@@ -949,7 +949,7 @@ function gestureInfo(): GestureReply["recorded"] {
   return out;
 }
 
-async function onGestureRequest({ type, id, jutsu }: GestureRequest) {
+async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest) {
   await gesturesLoading;
   // Re-read: another Meet tab may have recorded since this one loaded.
   if (type === GESTURE_STATUS) {
@@ -961,7 +961,8 @@ async function onGestureRequest({ type, id, jutsu }: GestureRequest) {
   if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
-  recording = { id, jutsu, rec: createRecorder(RECORD_MS, RECORD_MIN_SAMPLES), lastMs: performance.now() };
+  const now = performance.now();
+  recording = { id, jutsu, rec: createRecorder(RECORD_MS, RECORD_MIN_SAMPLES), lastMs: now, startMs: now + Math.max(0, delayMs) };
 }
 
 function dropRecording(error: string) {
@@ -990,8 +991,9 @@ function trackGestures(hands: NormalizedLandmark[][], t: number): Partial<Record
   const aspect = canvas.width / canvas.height;
   const points = hands.map((hand) => hand.map(({ x, y }) => ({ x, y })));
   if (recording && performance.now() - recording.lastMs > CAMERA_LIVE_MS) dropRecording("camera stopped");
-  if (recording) {
-    recording.lastMs = performance.now();
+  if (recording) recording.lastMs = performance.now();
+  // During the countdown the recording already blocks firing, but no sample is taken yet.
+  if (recording && recording.lastMs >= recording.startMs) {
     const { id, jutsu } = recording;
     const step = recording.rec.push({ hands: points, aspect }, t);
     if (step.done) {
