@@ -22,7 +22,7 @@ import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
-import { convexHull, createDustCubeController, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../core/dustCube";
+import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
 import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
@@ -238,6 +238,8 @@ let cubeMotes: Mote[] = [];
 let cubeDustStartMs: number | null = null;
 let cubeVoidDust = -1;
 let cubePuff: OffscreenCanvas | undefined;
+let cubeShards: Shard[] | null = null;
+let cubeShatterMs: number | null = null;
 let dustMs: number[] = [];
 let dustLite = false;
 
@@ -1142,6 +1144,7 @@ const CUBE_IN_HANDS = 0.9;
 // The cap on a glow's blur, in pixels: its cost grows with it.
 const GLOW_MAX = 24;
 const PUFF_SIZE = 128;
+const SHARDS_PER_EDGE = 3;
 // White glass with a pale pink edge, like the reference frames.
 const GLASS_FACE = "255, 240, 248";
 const GLASS_EDGE = "255, 225, 240";
@@ -1160,12 +1163,14 @@ function resetDustCube() {
   cubeMotes = [];
   cubeDustStartMs = null;
   cubeVoidDust = -1;
+  cubeShards = null;
+  cubeShatterMs = null;
 }
 
 // A glass cube grows between the clasped hands with arcs and sparkles around it, is thrown at the screen and
 // lands around the person, its middle booms white, and everything inside crumbles into motes over a dark void.
 function drawDustCube(t: number, step: DustCubeStep, hands: NormalizedLandmark[][], gesture: boolean) {
-  if (step.cube <= 0 && step.void <= 0) return;
+  if (step.cube <= 0 && step.void <= 0 && step.room <= 0 && step.shatter <= 0 && step.flash <= 0) return;
   const start = performance.now();
   const { width, height } = canvas;
   if (step.hands) {
@@ -1178,13 +1183,26 @@ function drawDustCube(t: number, step: DustCubeStep, hands: NormalizedLandmark[]
   const inHands = { ...clasp, r: clasp.r * CUBE_IN_HANDS };
   const target = cubeTarget(clasp, width, height);
   if (step.boom > 0 && step.void > 0) drawCubeDust(t, step, target);
-  if (step.cube > 0) {
+  // Gone: the empty room, over the void as it fades, until the recast.
+  if (step.room > 0 && hasPlate()) {
+    ctx.save();
+    ctx.globalAlpha = step.room;
+    ctx.drawImage(matchedPlate(), 0, 0, width, height);
+    ctx.restore();
+  }
+  // The recast: the cube reforms where it landed, over the room.
+  if (step.room > 0 && step.cube > 0) {
+    drawGlassCube(target, step.cube, 0.5 * step.cube, false);
+  } else if (step.cube > 0) {
     const thrown = step.throw > 0 || !step.hands;
     const at = thrown ? throwAnchor(inHands, target, step.throw) : { ...inHands, r: inHands.r * step.cube };
     drawGlassCube(at, thrown ? step.cube : 1, thrown ? 1 - step.boom : step.cube, !thrown);
     if (step.hands) drawOrbit(inHands, step.cube, t);
   }
   if (step.boom > 0 && step.dust < 1) drawBoom(target, step.boom, 1 - step.dust);
+  // The shatter's flash, not the throw's: only the recast flashes with the boom already done.
+  if (step.shatter > 0 || (step.flash > 0 && step.boom === 1)) cubeShatterMs ??= t;
+  if (cubeShatterMs !== null) drawShards(target, t - cubeShatterMs);
   if (step.flash > 0) {
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
@@ -1310,6 +1328,28 @@ function drawOrbit(at: Anchor, level: number, t: number) {
     const f = sparkleFrame(i, t);
     ctx.globalAlpha = level * f.alpha;
     ctx.fillRect(at.x + Math.cos(f.angle) * f.radius * r - size / 2, at.y + Math.sin(f.angle) * f.radius * r * 0.7 - size / 2, size, size);
+  }
+  ctx.restore();
+}
+
+// The reformed cube breaking: glass pieces flying out from its middle, spinning and fading.
+function drawShards(target: Anchor, ageMs: number) {
+  cubeShards ??= shatterShards(convexHull(cubeVertices(target, cubeSpin)), target, SHARDS_PER_EDGE, mulberry32(Math.floor(target.x * 31 + target.y)));
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.fillStyle = `rgba(${GLASS_FACE}, 0.2)`;
+  ctx.strokeStyle = `rgba(${GLASS_EDGE}, 0.95)`;
+  ctx.lineWidth = 2;
+  for (const shard of cubeShards) {
+    const f = shardFrame(shard, ageMs);
+    if (!f) continue;
+    ctx.globalAlpha = f.alpha;
+    ctx.setTransform(Math.cos(f.angle), Math.sin(f.angle), -Math.sin(f.angle), Math.cos(f.angle), f.x, f.y);
+    ctx.beginPath();
+    shard.points.forEach((p, j) => (j ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -2162,7 +2202,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`JUTSUCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : latched === "dustCube" ? "CUBE " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : latched === "dustCube" ? "CUBE " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution" && latched !== "dustCube") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(templates.crowVanish ? "sign replaced by gesture" : shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);

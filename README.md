@@ -12,7 +12,7 @@ Chrome extension that turns hand gestures into effects on your camera in Google 
 | Substitution | Recorded gesture | A puff of smoke, and a log drops in where you were sitting. The same gesture brings you back. |
 | Fireball | Recorded gesture | Fire gathers at your mouth, then a jet of flame shoots the way your head points. The fireball at its tip breaks off and bursts at the edge of the frame; face the camera and it bursts on the screen. Ends by itself in smoke. |
 | Hologram | Recorded gesture | You turn into a quiet, hollow projection: a dark silhouette with a jagged outline split into green and rainbow, deep rainbow colors rising from below, white cloud emblems on the body, violet ringed eyes, the room dimmed. Stays until any gesture ends it. |
-| Dust cube | Recorded gesture | A glass cube with a white core forms between your hands, circled by glowing arcs and sparkles. It flies at the screen and lands around you, its core bursts in a white flash, and everything inside, you included, crumbles to dust over a dark void. You come back by yourself. |
+| Dust cube | Recorded gesture (empty room captured) | A glass cube with a white core forms between your hands, circled by glowing arcs and sparkles. It flies at the screen and lands around you, its core bursts in a white flash, and you crumble to dust, leaving the empty room. Recast the gesture: the cube reforms and shatters into glass pieces, and you are back. |
 
 | Crow vanish | Shadow clones |
 |---|---|

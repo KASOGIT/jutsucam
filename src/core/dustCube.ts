@@ -1,7 +1,7 @@
 import type { Anchor, Point } from "./blade";
 import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
 
-export type DustCubeStep = { hands: boolean; cube: number; throw: number; boom: number; flash: number; dust: number; void: number };
+export type DustCubeStep = { hands: boolean; cube: number; throw: number; boom: number; flash: number; dust: number; void: number; room: number; shatter: number };
 // A mote of dust in mask-normalised coordinates (0 to 1); `at` is the dust progress at which it breaks off.
 export type Mote = { x: number; y: number; at: number; vx: number; vy: number };
 export type MoteFrame = { x: number; y: number; alpha: number };
@@ -15,7 +15,14 @@ const BOOM_MS = 300;
 const FLASH_MS = 200;
 export const DUST_MS = 1400;
 const DUST_AT = THROW_MS + BOOM_MS;
-const RETURN_MS = 1200;
+// VANISHED: the void fades into the empty room. REAPPEAR: the cube reforms, then shatters with a flash.
+const ROOM_MS = 800;
+const REFORM_MS = 500;
+const SHATTER_AT = 600;
+const SHATTER_FLASH_MS = 150;
+export const SHATTER_MS = 1000;
+// Shard speed, as shares of the hull's mean radius per second.
+const SHARD_SPEED: [number, number] = [0.6, 1.2];
 export const MOTE_MS = 900;
 // The soft edge of the dust front, as a share of its progress.
 const DUST_SOFT = 0.08;
@@ -42,8 +49,8 @@ export function createDustCubeController() {
         enteredMs = tMs;
       }
       const e = tMs - enteredMs;
-      const off = { hands: false, cube: 0, throw: 0, boom: 0, flash: 0, dust: 0, void: 0 };
-      const held = { ...off, throw: 1, boom: 1, dust: 1, void: 1 };
+      const off = { hands: false, cube: 0, throw: 0, boom: 0, flash: 0, dust: 0, void: 0, room: 0, shatter: 0 };
+      const held = { ...off, throw: 1, boom: 1, dust: 1 };
       switch (state) {
         case "IDLE":
           return off;
@@ -59,12 +66,17 @@ export function createDustCubeController() {
             flash: e < THROW_MS ? 0 : 1 - ramp(e - THROW_MS, FLASH_MS),
             dust,
             void: 1,
+            room: 0,
+            shatter: 0,
           };
         }
-        case "VANISHED":
-          return held;
+        case "VANISHED": {
+          const room = ramp(e, ROOM_MS);
+          return { ...held, room, void: 1 - room };
+        }
         case "REAPPEAR":
-          return { ...held, void: 1 - ramp(e, RETURN_MS) };
+          if (e < SHATTER_AT) return { ...held, cube: ramp(e, REFORM_MS), room: 1 };
+          return { ...held, flash: 1 - ramp(e - SHATTER_AT, SHATTER_FLASH_MS), shatter: ramp(e - SHATTER_AT, SHATTER_MS) };
       }
     },
   };
@@ -226,10 +238,37 @@ export function moteFrame(mote: Mote, ageMs: number): MoteFrame | null {
   return { x: mote.x + mote.vx * s, y: mote.y + mote.vy * s, alpha: 1 - ageMs / MOTE_MS };
 }
 
-export function shatterShards(_hull: Point[], _center: Point, _perEdge: number, _rand: () => number): Shard[] {
-  return [];
+// The cube's outline cut into triangles fanned from its middle, perEdge along each hull edge, each set to fly
+// straight away from the middle.
+export function shatterShards(hull: Point[], center: Point, perEdge: number, rand: () => number): Shard[] {
+  if (hull.length < 3) return [];
+  const radius = hull.reduce((sum, p) => sum + Math.hypot(p.x - center.x, p.y - center.y), 0) / hull.length;
+  const shards: Shard[] = [];
+  hull.forEach((a, i) => {
+    const b = hull[(i + 1) % hull.length];
+    for (let k = 0; k < perEdge; k++) {
+      const p = { x: a.x + ((b.x - a.x) * k) / perEdge, y: a.y + ((b.y - a.y) * k) / perEdge };
+      const q = { x: a.x + ((b.x - a.x) * (k + 1)) / perEdge, y: a.y + ((b.y - a.y) * (k + 1)) / perEdge };
+      const x = (center.x + p.x + q.x) / 3;
+      const y = (center.y + p.y + q.y) / 3;
+      const out = Math.hypot(x - center.x, y - center.y) || 1;
+      const speed = radius * (SHARD_SPEED[0] + (SHARD_SPEED[1] - SHARD_SPEED[0]) * rand());
+      shards.push({
+        x,
+        y,
+        points: [center, p, q].map((v) => ({ x: v.x - x, y: v.y - y })),
+        vx: ((x - center.x) / out) * speed,
+        vy: ((y - center.y) / out) * speed,
+        spin: (rand() - 0.5) * 6,
+      });
+    }
+  });
+  return shards;
 }
 
-export function shardFrame(_shard: Shard, _ageMs: number): ShardFrame | null {
-  return null;
+// Velocities and spin are per second; the piece fades out over the shatter.
+export function shardFrame(shard: Shard, ageMs: number): ShardFrame | null {
+  if (ageMs < 0 || ageMs >= SHATTER_MS) return null;
+  const s = ageMs / 1000;
+  return { x: shard.x + shard.vx * s, y: shard.y + shard.vy * s, angle: shard.spin * s, alpha: 1 - ageMs / SHATTER_MS };
 }
