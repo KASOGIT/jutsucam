@@ -237,6 +237,7 @@ const cubeVoidCtx = cubeVoid.getContext("2d")!;
 let cubeMotes: Mote[] = [];
 let cubeDustStartMs: number | null = null;
 let cubeVoidDust = -1;
+let cubePuff: OffscreenCanvas | undefined;
 let dustMs: number[] = [];
 let dustLite = false;
 
@@ -267,6 +268,7 @@ function resetSession() {
   fireLite = false;
   holoLite = false;
   dustLite = false;
+  resetDustCube();
   latched = "crowVanish";
   resetClones();
   fps = createFpsCounter();
@@ -1137,6 +1139,9 @@ const SPARKLES = 24;
 const SPARKLES_LITE = 8;
 // The cube's half side in the hands, as a share of the hand size.
 const CUBE_IN_HANDS = 0.9;
+// The cap on a glow's blur, in pixels: its cost grows with it.
+const GLOW_MAX = 24;
+const PUFF_SIZE = 128;
 // White glass with a pale pink edge, like the reference frames.
 const GLASS_FACE = "255, 240, 248";
 const GLASS_EDGE = "255, 225, 240";
@@ -1176,7 +1181,7 @@ function drawDustCube(t: number, step: DustCubeStep, hands: NormalizedLandmark[]
   if (step.cube > 0) {
     const thrown = step.throw > 0 || !step.hands;
     const at = thrown ? throwAnchor(inHands, target, step.throw) : { ...inHands, r: inHands.r * step.cube };
-    drawGlassCube(at, thrown ? step.cube : 1, thrown ? 1 - step.boom : step.cube);
+    drawGlassCube(at, thrown ? step.cube : 1, thrown ? 1 - step.boom : step.cube, !thrown);
     if (step.hands) drawOrbit(inHands, step.cube, t);
   }
   if (step.boom > 0 && step.dust < 1) drawBoom(target, step.boom, 1 - step.dust);
@@ -1240,7 +1245,7 @@ function drawMotes(clockMs: number, level: number) {
 }
 
 // The glass: faint pale faces, thin bright pink-white edges, and a white core.
-function drawGlassCube(at: Anchor, alpha: number, core: number) {
+function drawGlassCube(at: Anchor, alpha: number, core: number, glow: boolean) {
   const v = cubeVertices(at, cubeSpin);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
@@ -1254,10 +1259,10 @@ function drawGlassCube(at: Anchor, alpha: number, core: number) {
   });
   ctx.strokeStyle = `rgba(${GLASS_EDGE}, 0.95)`;
   ctx.lineWidth = Math.max(1.5, Math.min(4, at.r * 0.03));
-  // The pink glow only while the cube is small: across the frame it costs too much on the CPU canvas.
-  if (!dustLite && at.r < canvas.height * 0.2) {
+  // The pink glow only in the hands: across the frame it costs too much on the CPU canvas.
+  if (!dustLite && glow) {
     ctx.shadowColor = GLASS_GLOW;
-    ctx.shadowBlur = at.r * 0.3;
+    ctx.shadowBlur = Math.min(GLOW_MAX, at.r * 0.3);
   }
   ctx.beginPath();
   for (const [a, b] of CUBE_EDGES) {
@@ -1289,7 +1294,7 @@ function drawOrbit(at: Anchor, level: number, t: number) {
   ctx.lineCap = "round";
   if (!dustLite) {
     ctx.shadowColor = GLASS_GLOW;
-    ctx.shadowBlur = r * 0.25;
+    ctx.shadowBlur = Math.min(GLOW_MAX, r * 0.25);
   }
   for (const [speed, tilt, phase] of [[1 / 500, 0.5, 0], [-1 / 650, -0.7, 2]]) {
     const a = t * speed + phase;
@@ -1309,21 +1314,30 @@ function drawOrbit(at: Anchor, level: number, t: number) {
   ctx.restore();
 }
 
+// One soft white puff, drawn once and scaled into the boom's cloud.
+function puffSprite(): OffscreenCanvas {
+  if (cubePuff) return cubePuff;
+  cubePuff = new OffscreenCanvas(PUFF_SIZE, PUFF_SIZE);
+  const g = cubePuff.getContext("2d")!;
+  const h = PUFF_SIZE / 2;
+  const puff = g.createRadialGradient(h, h, 0, h, h, h);
+  puff.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+  puff.addColorStop(0.6, "rgba(255, 250, 252, 0.7)");
+  puff.addColorStop(1, "rgba(255, 245, 250, 0)");
+  g.fillStyle = puff;
+  g.fillRect(0, 0, PUFF_SIZE, PUFF_SIZE);
+  return cubePuff;
+}
+
 // The cube's middle booms: a white cloud filling it, fading as the dust takes over.
 function drawBoom(at: Anchor, grow: number, level: number) {
   const ball = at.r * (0.3 + 0.9 * grow);
+  const sprite = puffSprite();
   ctx.save();
   ctx.globalAlpha = level;
-  for (const [dx, dy, k] of BOOM_PUFFS) {
-    const x = at.x + dx * ball;
-    const y = at.y + dy * ball;
+  for (const [dx, dy, k] of dustLite ? BOOM_PUFFS.slice(0, 3) : BOOM_PUFFS) {
     const r = ball * k;
-    const puff = ctx.createRadialGradient(x, y, 0, x, y, r);
-    puff.addColorStop(0, "rgba(255, 255, 255, 0.95)");
-    puff.addColorStop(0.6, "rgba(255, 250, 252, 0.7)");
-    puff.addColorStop(1, "rgba(255, 245, 250, 0)");
-    ctx.fillStyle = puff;
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    ctx.drawImage(sprite, at.x + dx * ball - r, at.y + dy * ball - r, r * 2, r * 2);
   }
   ctx.restore();
 }

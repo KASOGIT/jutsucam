@@ -28,7 +28,7 @@ const FIRE_CRACKLES = 20;
 const HUM: SoundEvent = { at: 0, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.2 };
 const HUM_END: SoundEvent = { at: 0, kind: "rumble", duration: 0.3, pitch: 0, gain: 0.15 };
 const BURST_S = 1.4;
-// The dust cube: a rumble through the charge, a whoosh as the prism extends, a boom with the flash, then
+// The dust cube: a rumble through the charge, a whoosh with the throw, a boom with the flash, then
 // soft crumbling through the dust; a low rumble as the room comes back.
 const CUBE_CHARGE: SoundEvent = { at: 0, kind: "rumble", duration: 1, pitch: 0, gain: 0.4 };
 const CUBE_WHOOSH: SoundEvent = { at: 0, kind: "flap", duration: 0.6, pitch: 0, gain: 0.5 };

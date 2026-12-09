@@ -124,6 +124,16 @@ describe("cubeVertices", () => {
     expect(cubeVertices(c, 0.7)).not.toEqual(cubeVertices(c, 0));
   });
 
+  it("keeps every edge at most a side long, and the body diagonal longer than any edge", () => {
+    for (const spin of [0, 0.7, 2]) {
+      const v = cubeVertices(c, spin);
+      const length = (a: number, b: number) => Math.hypot(v[a].x - v[b].x, v[a].y - v[b].y);
+      const longest = Math.max(...CUBE_EDGES.map(([a, b]) => length(a, b)));
+      expect(longest).toBeLessThanOrEqual(100 + 1e-6);
+      expect(length(0, 6)).toBeGreaterThan(longest);
+    }
+  });
+
   it("is a solid outline: its hull covers the centre", () => {
     const mask = pathMask(convexHull(cubeVertices({ x: 5, y: 5, r: 3 }, 0.4)), 10, 10);
     expect(mask[5 * 10 + 5]).toBe(1);
@@ -135,6 +145,7 @@ describe("sparkleFrame", () => {
   it("is deterministic and stays in range", () => {
     expect(sparkleFrame(3, 1234)).toEqual(sparkleFrame(3, 1234));
     expect(sparkleFrame(3, 1234)).not.toEqual(sparkleFrame(4, 1234));
+    expect(sparkleFrame(3, 0).angle).not.toBe(sparkleFrame(3, 500).angle);
     for (let i = 0; i < 24; i++) for (const t of [0, 250, 999, 5000]) {
       const f = sparkleFrame(i, t);
       expect(f.radius).toBeGreaterThanOrEqual(1.2);
