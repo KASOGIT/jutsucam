@@ -3,7 +3,7 @@ import { initialPanel, panelReducer, type PanelEvent, type PanelState } from "..
 
 const play = (...events: PanelEvent[]): PanelState => events.reduce(panelReducer, initialPanel);
 
-const NO_ENGINE = "Open a Meet or Discord call with the camera on.";
+const NO_ENGINE = "Open a Meet, Discord or Teams call with the camera on.";
 const NO_PLATE = "No empty-room photo yet: crow vanish needs one.";
 
 describe("capturePanel", () => {
