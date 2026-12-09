@@ -41,11 +41,13 @@ The label and art stay generic: no franchise names, and no copy of the ringed ey
 B1: canvas compositing with the noisy edge band in core. Keep C in reserve in case the look falls short.
 
 ## Decision
-Open.
+2026-12-09, by the developer:
+- B1: canvas compositing with the noisy edge band computed in core.
+- It stays on until a gesture ends it. `autoEndMs("hologram")` is null.
+- The eyes glow white-cyan (`rgb(200, 250, 255)`), and `canStart` requires the face model.
 
 ## Spec
-Draft. The values are proposals until the Decision is filled.
-- `JutsuId` gains `"hologram"`. It is recorded in the popup like the others. `canStart` needs the segmenter, plus the face model if the eyes are on.
+- `JutsuId` gains `"hologram"`. It is recorded in the popup like the others. `canStart` needs the segmenter and the face model.
 - `src/core/hologram.ts`:
   - `hologramLevel(state, t)`: CHARGING ramps from 0 to 1 over the charge with a flicker; VANISH reaches 1 by 300 ms; VANISHED is 1; REAPPEAR reaches 0 by 300 ms; IDLE is 0.
   - `jitterOffsets(seed, strips)` and `rimOffsets(seed)`: the same seed gives the same offsets, bounded by a maximum. The seed is `floor(t/50)`.
@@ -57,7 +59,7 @@ Draft. The values are proposals until the Decision is filled.
   - the black silhouette;
   - the RGB-split rim (green and purple, with `lighter`);
   - the bands below the shoulders;
-  - glowing eyes;
+  - white-cyan glowing eyes, from the eye-glow gradient factored out of `eyeGlow` with a color parameter (crow vanish keeps its red);
   - a strip jitter;
   - a `holoMs` timer with a lite mode that drops the bands and the RGB split above 8 ms.
 - Sounds: the `hologram` cue on VANISH and `hologramEnd` on REAPPEAR, generated, overridable by `sounds/hologram.mp3` and `sounds/hologramEnd.mp3`.
@@ -69,6 +71,4 @@ Draft. The values are proposals until the Decision is filled.
 - By hand in a call: the look against the reference, `holoMs` in the debug log, the lite mode, and ending it with a gesture.
 
 ## Open questions
-- Does it stay on until a gesture ends it, or end by itself after a hold?
-- What color are the eyes?
-- B1 (canvas) or C (WebGL)?
+None.
