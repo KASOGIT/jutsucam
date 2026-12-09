@@ -11,7 +11,7 @@ import type { SoundCue } from "../core/crowSound";
 import { activeJutsu, canStart, cloneLayout, createCloneController, cutoutAlpha, personBox, pickDelayed, type Box, type CloneStep, type CloneTransform } from "../core/clones";
 import { puffFrame, spawnPuff, type PuffParticle } from "../core/smoke";
 import { createSubstitutionController, logDrop, logLayout, type SubstitutionStep } from "../core/substitution";
-import { type Aim, autoEndMs, breathFire, type CastMode, castMode, createFireballController, type Ember, emberFrame, fireballBall, type FireballStep, headAim, launchPoint, mouthAnchor } from "../core/fireball";
+import { type Aim, autoEndMs, breathFire, burstFrame, type CastMode, castMode, createFireballController, detachedBall, edgePoint, type Ember, emberFrame, fireballBall, type FireballStep, headAim, launchPoint, mouthAnchor } from "../core/fireball";
 import { drawLog } from "./logSprite";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, pinwheelBlades, type SharinganEye, sharinganEyes, spinRate, TOMOE_RING, tomoePoints } from "../core/sharingan";
@@ -1002,11 +1002,12 @@ const BLOB_MAX = 0.15;
 const FIRE_LITE_MS = 8;
 const FIRE_PUFF_AT = [0.3, 0.5, 0.7];
 
-// Fire gathers at the mouth while charging; the ball leaves it, comes at the camera and fills the frame,
-// burns, then fades under smoke. The face model runs only during the charge.
+// Fire gathers at the mouth while charging. Head turned: a jet grows the way the head points, the ball at its tip
+// detaches, flies to the frame edge and bursts there. Facing the camera: the ball swells at the mouth, flies at the
+// camera and bursts full screen. Smoke follows. The face model runs until the ball is gone.
 function drawFireball(frame: VideoFrame, t: number, step: FireballStep) {
   const { width, height } = canvas;
-  if (step.flight > 0) fireMode ??= castMode(fireAim);
+  if (step.jet > 0) fireMode ??= castMode(fireAim);
   // At the camera the face model stops after the charge; sideways it keeps following the head.
   if (step.face && fireMode !== "camera") {
     const landmarks = faceLandmarks(frame, t);
@@ -1014,37 +1015,76 @@ function drawFireball(frame: VideoFrame, t: number, step: FireballStep) {
     fireAim = smoothAim(fireAim, headAim(landmarks, width, height));
   }
   const origin = launchPoint(fireOrigin, width, height);
+  const active = step.jet > 0 && step.burst < 1;
   const start = performance.now();
   ctx.save();
   if (step.charge > 0) drawFireCharge(origin, t, step.charge);
   drawEmbers(t);
-  if (fireMode === "side" && fireAim) {
-    // flight stays 1 through the fade, where burn takes the alpha down.
-    const alpha = step.flight < 1 ? 1 : step.burn;
-    if (alpha > 0) {
-      const { ball } = breathFire(origin, fireAim, width, height, step.flight);
-      drawStream(origin, ball, t, alpha);
-      drawFire(ball, t, alpha);
-    }
-  } else if (step.burn > 0) drawFire(fireballBall(origin, width, height, 1), t, step.burn);
-  // flight stays 1 through the fade: the ball is drawn only while still flying.
-  else if (step.flight > 0 && step.flight < 1) drawFire(fireballBall(origin, width, height, step.flight), t, 1);
+  if (fireMode === "side" && fireAim) drawSideCast(origin, fireAim, t, step);
+  else if (active) drawCameraCast(origin, t, step);
   if (step.smoke > 0 && fireMode !== "side") {
     ctx.globalCompositeOperation = "source-over";
     ctx.fillStyle = `rgba(60, 56, 52, ${0.35 * step.smoke})`;
     ctx.fillRect(0, 0, width, height);
   }
   ctx.restore();
-  if (step.flight > 0) fireMs.push(performance.now() - start);
+  if (active) fireMs.push(performance.now() - start);
   if (step.puffMs === null) {
     firePuffs = null;
     return;
   }
   if (fireMode === "side" && fireAim) {
-    const { ball } = breathFire(origin, fireAim, width, height, 1);
-    firePuffs ??= [spawnPuff(ball.x, ball.y, 1.2 * ball.r, Math.random)];
+    const end = sideBallAt(origin, fireAim, 1);
+    firePuffs ??= [spawnPuff(end.x, end.y, 1.5 * end.r, Math.random)];
   } else firePuffs ??= FIRE_PUFF_AT.map((f) => spawnPuff(f * width, 0.55 * height, 0.35 * width, Math.random));
   renderPuffs(firePuffs, step.puffMs);
+}
+
+// The detached ball `u` of the way from the jet tip to the frame edge the head points at.
+function sideBallAt(origin: Anchor, aim: Aim, u: number): Anchor {
+  const { width, height } = canvas;
+  const jet = breathFire(origin, aim, width, height, 1);
+  return detachedBall(jet.ball, edgePoint(jet.tip, aim, width, height), height, u);
+}
+
+function drawSideCast(origin: Anchor, aim: Aim, t: number, step: FireballStep) {
+  const { width, height } = canvas;
+  if (step.jet > 0 && step.flight === 0) {
+    const { ball } = breathFire(origin, aim, width, height, step.jet);
+    drawStream(origin, ball, t, 1);
+    drawFire(ball, t, 1);
+  } else if (step.flight > 0 && step.flight < 1) {
+    // The jet dies out behind the ball as it leaves.
+    drawStream(origin, breathFire(origin, aim, width, height, 1).ball, t, 1 - step.flight);
+    drawFire(sideBallAt(origin, aim, step.flight), t, 1);
+  } else if (step.flight === 1 && step.burst < 1) drawBurst(burstFrame(sideBallAt(origin, aim, 1), step.burst), t);
+}
+
+function drawCameraCast(origin: Anchor, t: number, step: FireballStep) {
+  const { width, height } = canvas;
+  const launch = { ...origin, r: 1.5 * origin.r };
+  if (step.flight === 0) drawFire({ ...origin, r: origin.r * (0.5 + step.jet) }, t, 1);
+  else if (step.flight < 1) drawFire(fireballBall(launch, width, height, step.flight), t, 1);
+  else {
+    // Burst on the screen: a flash over the whole frame, the fire fading under it.
+    const alpha = 1 - step.burst;
+    drawFire(fireballBall(launch, width, height, 1), t, alpha * alpha);
+    ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = `rgba(255, 200, 120, ${0.6 * alpha})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+}
+
+// An expanding fireball with a bright flash around it, fading out.
+function drawBurst(burst: { x: number; y: number; r: number; alpha: number }, t: number) {
+  if (burst.alpha <= 0) return;
+  drawFire(burst, t, burst.alpha);
+  ctx.globalCompositeOperation = "lighter";
+  const flash = ctx.createRadialGradient(burst.x, burst.y, 0, burst.x, burst.y, burst.r * 1.4);
+  flash.addColorStop(0, `rgba(255, 230, 170, ${0.7 * burst.alpha})`);
+  flash.addColorStop(1, "rgba(255, 120, 30, 0)");
+  ctx.fillStyle = flash;
+  ctx.fillRect(burst.x - burst.r * 1.4, burst.y - burst.r * 1.4, burst.r * 2.8, burst.r * 2.8);
 }
 
 const AIM_EASE = 0.3;

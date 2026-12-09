@@ -3,13 +3,14 @@ import type { JutsuId } from "./settings";
 import { PUFF_MS } from "./smoke";
 import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
 
-export type FireballStep = { face: boolean; charge: number; jet: number; flight: number; burn: number; burst: number; smoke: number; puffMs: number | null };
+export type FireballStep = { face: boolean; charge: number; jet: number; flight: number; burst: number; smoke: number; puffMs: number | null };
 export type Ember = { start: Point; mouth: Point };
 
-const FLIGHT_MS = 1500;
-const BURN_MS = 3000;
-const FIRE_FADE_MS = 600;
-const SMOKE_MS = 2000;
+// The cast: the jet grows, the ball detaches and flies, then bursts; all inside the 2.5 s VANISH.
+const JET_MS = 800;
+const FLIGHT_MS = 600;
+const BURST_MS = 1100;
+const SMOKE_MS = 1500;
 const EMBER_MS = 500;
 // The ball ends at this share of the frame diagonal, centred: it covers every corner.
 const END_RADIUS = 0.75;
@@ -20,9 +21,9 @@ const LEFT_CORNER = 61;
 const RIGHT_CORNER = 291;
 const MESH_POINTS = 478;
 
-const ramp = (elapsed: number, duration: number) => Math.min(1, elapsed / duration);
+const ramp = (elapsed: number, duration: number) => Math.min(1, Math.max(0, elapsed / duration));
 
-// The face model runs only while charging: the mouth it leaves is where the ball starts.
+// The face model runs through the charge, the jet and the flight: the mouth and the head aim steer the fire.
 export function createFireballController() {
   let state: VanishState = "IDLE";
   let enteredMs = 0;
@@ -33,30 +34,32 @@ export function createFireballController() {
         enteredMs = tMs;
       }
       const elapsed = tMs - enteredMs;
-      const off = { face: false, charge: 0, jet: 0, flight: 0, burn: 0, burst: 0, smoke: 0, puffMs: null };
+      const off = { face: false, charge: 0, jet: 0, flight: 0, burst: 0, smoke: 0, puffMs: null };
+      const done = { ...off, jet: 1, flight: 1, burst: 1 };
       switch (state) {
         case "IDLE":
           return off;
         case "CHARGING":
           return { ...off, face: true, charge: ramp(elapsed, CHARGE_MS) };
         case "VANISH":
-          return { ...off, face: true, flight: ramp(elapsed, FLIGHT_MS), burn: elapsed >= FLIGHT_MS ? 1 : 0 };
-        case "VANISHED":
-          return { ...off, face: true, flight: 1, burn: 1 };
-        case "REAPPEAR":
           return {
             ...off,
-            flight: 1,
-            burn: Math.max(0, 1 - elapsed / FIRE_FADE_MS),
-            smoke: Math.max(0, 1 - elapsed / SMOKE_MS),
-            puffMs: elapsed < PUFF_MS ? elapsed : null,
+            face: elapsed < JET_MS + FLIGHT_MS,
+            jet: ramp(elapsed, JET_MS),
+            flight: ramp(elapsed - JET_MS, FLIGHT_MS),
+            burst: ramp(elapsed - JET_MS - FLIGHT_MS, BURST_MS),
           };
+        case "VANISHED":
+          return done;
+        case "REAPPEAR":
+          return { ...done, smoke: Math.max(0, 1 - elapsed / SMOKE_MS), puffMs: elapsed < PUFF_MS ? elapsed : null };
       }
     },
   };
 }
 
-export const autoEndMs = (jutsu: JutsuId): number | null => (jutsu === "fireball" ? BURN_MS : null);
+// The burst ends the cast: VANISHED goes straight on to the smoke.
+export const autoEndMs = (jutsu: JutsuId): number | null => (jutsu === "fireball" ? 0 : null);
 
 export function mouthAnchor(landmarks: Point[] | null, width: number, height: number): Anchor | null {
   if (!landmarks || landmarks.length < MESH_POINTS) return null;
@@ -98,8 +101,9 @@ export type Aim = { x: number; y: number; turn: number };
 export type CastMode = "camera" | "side";
 
 const SIDE_TURN = 0.35;
-const REACH = 0.4;
-const SIDE_BALL = 0.35;
+const REACH = 0.2;
+const JET_BALL = 0.12;
+const FLY_BALL = 0.2;
 
 // Face normal from the cheeks (234 -> 454) and the forehead-to-chin line (10 -> 152), turned toward the camera.
 // Its image-plane part is where the head points; its length is how far the face is turned off the camera axis.
@@ -121,15 +125,30 @@ export function headAim(landmarks: { x: number; y: number; z: number }[] | null,
 // Yaw only: a laptop camera below the eyes reads as a head tilted up, which must not cast sideways.
 export const castMode = (aim: Aim | null): CastMode => (aim !== null && aim.turn * Math.abs(aim.x) >= SIDE_TURN ? "side" : "camera");
 
-// The stream shoots out fast (ease out) while the ball at its tip swells late (ease in).
+// The jet shoots out fast (ease out) while the ball at its tip swells late (ease in).
 export function breathFire(mouth: Anchor, aim: Point, width: number, height: number, u: number): { tip: Point; ball: Anchor } {
   const reach = REACH * Math.hypot(width, height) * (1 - (1 - u) ** 2);
   const clamp = (v: number, max: number) => Math.min(max, Math.max(0, v));
   const tip = { x: clamp(mouth.x + aim.x * reach, width), y: clamp(mouth.y + aim.y * reach, height) };
   const r0 = 0.5 * mouth.r;
-  return { tip, ball: { ...tip, r: r0 + (SIDE_BALL * height - r0) * u * u } };
+  return { tip, ball: { ...tip, r: r0 + (JET_BALL * height - r0) * u * u } };
 }
 
-export const edgePoint = (from: Point, _dir: Point, _width: number, _height: number): Point => from;
-export const detachedBall = (start: Anchor, _end: Point, _height: number, _u: number): Anchor => start;
-export const burstFrame = (centre: Anchor, _p: number) => ({ ...centre, alpha: 1 });
+// Where a ray from inside the frame leaves it.
+export function edgePoint(from: Point, dir: Point, width: number, height: number): Point {
+  const hits = [
+    dir.x < 0 ? -from.x / dir.x : dir.x > 0 ? (width - from.x) / dir.x : Infinity,
+    dir.y < 0 ? -from.y / dir.y : dir.y > 0 ? (height - from.y) / dir.y : Infinity,
+  ];
+  const t = Math.min(...hits);
+  return Number.isFinite(t) ? { x: from.x + dir.x * t, y: from.y + dir.y * t } : from;
+}
+
+// The detached ball speeds up (ease in) toward the edge while it grows.
+export const detachedBall = (start: Anchor, end: Point, height: number, u: number): Anchor => ({
+  x: start.x + (end.x - start.x) * u * u,
+  y: start.y + (end.y - start.y) * u * u,
+  r: start.r + (FLY_BALL * height - start.r) * u,
+});
+
+export const burstFrame = (centre: Anchor, p: number) => ({ x: centre.x, y: centre.y, r: centre.r * (1 + 2 * p), alpha: Math.max(0, 1 - p) });

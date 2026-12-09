@@ -14,14 +14,16 @@ const KNOCKS: SoundEvent[] = [
   { at: 0.7, kind: "knock", duration: 0.08, pitch: 0, gain: 0.3 },
 ];
 
-// The fireball: a rumble building through the charge, then three roars under the crackling cast.
+// The fireball: a rumble building through the charge, a roar with the jet, a whoosh as the ball leaves,
+// a boom as it bursts, crackling through the burst.
 const RUMBLE: SoundEvent = { at: 0, kind: "rumble", duration: 1, pitch: 0, gain: 0.5 };
 const ROARS: SoundEvent[] = [
-  { at: 0, kind: "flap", duration: 0.9, pitch: 0, gain: 0.4 },
-  { at: 0.6, kind: "flap", duration: 0.9, pitch: 0, gain: 0.6 },
-  { at: 1.2, kind: "flap", duration: 0.9, pitch: 0, gain: 0.5 },
+  { at: 0, kind: "flap", duration: 0.8, pitch: 0, gain: 0.5 },
+  { at: 0.8, kind: "flap", duration: 0.6, pitch: 0, gain: 0.4 },
+  { at: 1.4, kind: "flap", duration: 1, pitch: 0, gain: 0.9 },
 ];
 const FIRE_CRACKLES = 20;
+const BURST_S = 1.4;
 
 // Times in seconds from the cue; every sound ends inside the cue's window.
 export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
@@ -33,7 +35,8 @@ export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
     const events: SoundEvent[] = cue === "fireball" ? [...ROARS] : [];
     for (let i = 0; i < (cue === "fireball" ? FIRE_CRACKLES : CRACKLES); i++) {
       const duration = 0.02 + 0.04 * rand();
-      events.push({ at: rand() * (SOUND_WINDOW_S[cue] - duration), kind: "crackle", duration, pitch: 0, gain: 0.2 + 0.2 * rand() });
+      const from = cue === "fireball" ? BURST_S : 0;
+      events.push({ at: from + rand() * (SOUND_WINDOW_S[cue] - from - duration), kind: "crackle", duration, pitch: 0, gain: 0.2 + 0.2 * rand() });
     }
     return events.sort((a, b) => a.at - b.at);
   }
