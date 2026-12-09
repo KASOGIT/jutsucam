@@ -42,7 +42,7 @@ export function connectEngine({ onFrame, onFail, onCue, onSound }: Handlers) {
     if (msg.type === "probe") setMode(msg.ok ? "frame" : "buffer");
     else if (msg.type === "cue") onCue?.(msg.cue, msg.volume ?? 1, msg.monitor ?? true);
     else if (msg.type === "sound") onSound?.(msg.cue, msg.bytes);
-    else if (msg.type === "log") log.info(`engine: ${msg.message}`);
+    else if (msg.type === "log") (msg.level === "error" ? log.error : log.info)(`engine: ${msg.message}`);
     else if (msg.type === "logs") log.setEnabled(msg.on);
     else if (msg.type === "error") fail(new Error(msg.message));
     else if (msg.type === "frame") {

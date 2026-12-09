@@ -167,5 +167,6 @@ if (typeof MediaStreamTrackProcessor === "function" && typeof MediaStreamTrackGe
     createAudioPipeline,
   });
 } else {
-  log.warn("insertable streams unavailable, camera left untouched");
+  // No engine connects here, so the setting never arrives: print it as an error.
+  log.error("insertable streams unavailable, camera left untouched");
 }
