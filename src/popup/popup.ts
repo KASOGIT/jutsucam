@@ -27,6 +27,7 @@ const settingsError = $("settings-error");
 const controls = [debug, eyes, crows, genjutsu, chakra, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
 
 let state = initialPanel;
+let plateKnown = false;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 // The engine iframe in a Meet tab answers; no Meet tab, or none with a live camera, means null.
@@ -84,7 +85,11 @@ tabs.forEach((tab, i) => {
 });
 
 button.addEventListener("click", () => dispatch({ type: "start" }));
-ask(PLATE_STATUS).then((reply) => dispatch({ type: "status", reply }));
+ask(PLATE_STATUS).then((reply) => {
+  // Without an answer the photo is unknown: crow vanish must not claim it is missing.
+  plateKnown = reply !== null && !reply.error;
+  dispatch({ type: "status", reply });
+});
 
 
 let settings: Settings = DEFAULT_SETTINGS;
@@ -178,7 +183,7 @@ function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?:
 function showGestureStatus(reply: GestureReply | null) {
   gestureReply = reply;
   for (const row of gestureRows) {
-    row.status.textContent = jutsuStatus(row.jutsu, reply?.recorded ?? null, state.hasPlate);
+    row.status.textContent = jutsuStatus(row.jutsu, reply?.recorded ?? null, state.hasPlate || !plateKnown);
     row.button.textContent = reply?.recorded[row.jutsu] ? "Re-record gesture" : "Record gesture";
   }
 }
@@ -211,6 +216,9 @@ async function record(row: (typeof gestureRows)[number]) {
 }
 
 for (const row of gestureRows) row.button.addEventListener("click", () => record(row));
-askGesture(GESTURE_STATUS).then(showGestureStatus);
+askGesture(GESTURE_STATUS).then((reply) => {
+  showGestureStatus(reply);
+  if (!reply) showGestureMessage("Open a Meet call with your camera on to record gestures.", "warn");
+});
 // Last: render reads the gesture rows declared above.
 render();
