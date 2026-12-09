@@ -1,4 +1,6 @@
 import type { Point } from "./blade";
+import type { JutsuId } from "./settings";
+import type { VanishState } from "./vanishStateMachine";
 
 export type RecordedJutsu = "shadowClones" | "lightningBlade";
 export type Sample = { hands: Point[][]; aspect: number };
@@ -134,4 +136,12 @@ export function createCountHistory(windowMs: number) {
       return start === null ? best : Math.max(best, tMs - start);
     },
   };
+}
+
+export function createGestureDetector(_cfg: { enter: number; hold: number; graceMs: number }) {
+  return { update: (_distances: Partial<Record<RecordedJutsu, number>> | null, _tMs: number): RecordedJutsu | null => "shadowClones" };
+}
+
+export function pickSeal(_state: VanishState, _tiger: boolean, _gesture: RecordedJutsu | null): { candidate: JutsuId | null; sealed: boolean } {
+  return { candidate: "crowVanish", sealed: false };
 }
