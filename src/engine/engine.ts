@@ -1,14 +1,15 @@
 import { readSettings, SETTINGS_KEY } from "../core/settings";
-import { CONNECT, ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, GESTURE_RECORD, GESTURE_STATUS, MEET_ORIGIN, PLATE_CAPTURE, PLATE_STATUS, SETTINGS, type GestureWorkerReply, type PlateWorkerReply, type StatusWorkerMessage } from "./protocol";
+import { CONNECT, ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, SETTINGS, type GestureWorkerReply, type PlateWorkerReply, type StatusWorkerMessage } from "./protocol";
+import { isCallSite } from "../core/callSites";
 
-// Extension-origin page inside Meet: hands the page's port to a worker that runs the engine, and
+// Extension-origin page inside a call site: hands the page's port to a worker that runs the engine, and
 // relays the popup's plate and gesture commands to it.
 const worker = new Worker("worker.js");
 const pending = new Map<number, (reply: unknown) => void>();
 let nextId = 0;
 
 window.addEventListener("message", (event) => {
-  if (event.source !== window.parent || event.origin !== MEET_ORIGIN) return;
+  if (event.source !== window.parent || !isCallSite(event.origin)) return;
   if (event.data?.type !== CONNECT || !event.ports[0]) return;
   worker.postMessage({ type: CONNECT }, [event.ports[0]]);
 });

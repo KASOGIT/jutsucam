@@ -27,7 +27,7 @@ Reproduce the Instagram effect (nicosmartworking, "Karasu Bunshin no Meeting"): 
 - **Using vmmendozae/vanishcam or jojin1709/VanishCam as is**: they have no usable license. They stay reference only, and we copy no code.
 
 ## Decision
-2026-12-08, developer: **personal Chrome extension (MV3, loaded unpacked), Google Meet only.** No paid account, no OBS, no macOS signing. Zoom and Teams are out of scope.
+2026-12-08, developer: **personal Chrome extension (MV3, loaded unpacked), Google Meet only.** No paid account, no OBS, no macOS signing. Zoom and Teams are out of scope. (2026-12-09: Discord web added, see `discord-web.md`.)
 
 Follow-up answers, same day:
 - On engine failure, fall back to the raw camera.

@@ -29,6 +29,8 @@ Option B, after a spike. M1, spike (hand check, no commit): add `https://discord
 - Recordings and room photo are **shared** across sites: record once on Meet, it works on Discord.
 - `discord.com` only; `ptb.discord.com` and `canary.discord.com` are out.
 
+2026-12-09, M1 spike passed in a real Discord call: the engine iframe loads and the effects work, recordings made on Meet included.
+
 How "shared" is met depends on what the spike shows. Chrome partitions a third-party iframe's IndexedDB by top-level site, but extension iframes may be exempt when the extension has access to the embedding site. M1 checks it: record a gesture on Meet, open a Discord call, and see whether the popup shows it as recorded and the gesture fires.
 - Already shared: nothing to do.
 - Partitioned: first try adding both origins to `host_permissions` (Chrome already counts the content-script matches as site access, so users see no new permission). If that does not unpartition it, stop and re-plan before moving storage. Moving the plate into `chrome.storage.local` hits its 10 MB quota and would need `unlimitedStorage`.
