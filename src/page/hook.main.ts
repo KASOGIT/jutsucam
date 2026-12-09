@@ -65,6 +65,7 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
       for (const mix of mixes) mix.load(cue, bytes);
     },
     onCue(cue, volume) {
+      console.info(`[vanishcam] cue ${cue} at volume ${volume} to ${mixes.size} mic mix(es), file ${soundFiles.has(cue) ? "yes" : "no"}`);
       for (const mix of mixes) mix.play(cue, volume);
     },
     onFail(err) {

@@ -1032,6 +1032,7 @@ function draw(frame: VideoFrame, t: number) {
     if (volume !== null && (state === "VANISH" || state === "REAPPEAR")) {
       const appear = state === "VANISH";
       const cue = CUES[latched][appear ? 0 : 1];
+      log(`cue ${cue} (${latched}, ${state})`);
       send({ type: "cue", cue, volume });
     }
   }
