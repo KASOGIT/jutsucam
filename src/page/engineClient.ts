@@ -13,6 +13,8 @@ type Handlers = {
 // Page side of the engine link. The first frame sent opens the channel and probes whether a
 // VideoFrame can be transferred to the extension worker; otherwise frames travel as pixel buffers.
 // The worker answers every probe, so a probe timeout means the engine is not there: fail.
+const DRAIN_MS = 1000;
+
 export function connectEngine({ onFrame, onFail, onCue, onSound }: Handlers) {
   let state: "idle" | "connecting" | "ready" | "closed" = "idle";
   let port: MessagePort | null = null;
@@ -84,10 +86,13 @@ export function connectEngine({ onFrame, onFail, onCue, onSound }: Handlers) {
     else iframe.addEventListener("load", start, { once: true });
   };
 
+  // Replies already in flight carry transferred frames: a closed port would drop them unclosed, so
+  // the port stays open a moment and onMessage closes whatever still arrives.
   function close() {
     state = "closed";
     clearTimeout(probeTimer);
-    port?.close();
+    const draining = port;
+    setTimeout(() => draining?.close(), DRAIN_MS);
   }
 
   return {

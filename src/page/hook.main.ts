@@ -39,7 +39,7 @@ async function createAudioPipeline(raw: MediaStreamTrack): Promise<Pipeline | nu
 function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
   const processor = new MediaStreamTrackProcessor({ track: raw });
   const generator = new MediaStreamTrackGenerator({ kind: "video" });
-  const abort = new AbortController();
+  let closed = false;
   const relay = createFrameRelay({ engineTimeoutMs: ENGINE_TIMEOUT_MS, inFlightTimeoutMs: ENGINE_TIMEOUT_MS });
   let latest: VideoFrame | null = null;
   let shown: VideoFrame | null = null;
@@ -81,6 +81,7 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
 
   const transformer = new TransformStream<VideoFrame, VideoFrame>({
     transform(frame, controller) {
+      if (closed) return frame.close();
       const now = performance.now();
       const { send, output } = relay.onRaw(now);
       if (send) engine.send(frame.clone(), now);
@@ -98,15 +99,18 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
     },
   });
 
+  // No abort on close: an aborted pipe drops its queued frames unclosed. The raw track is stopped
+  // right after close, which ends the processor stream, and the frames still queued pass through
+  // the transform, which closes them.
   processor.readable
-    .pipeThrough(transformer, { signal: abort.signal })
-    .pipeTo(generator.writable, { signal: abort.signal })
+    .pipeThrough(transformer)
+    .pipeTo(generator.writable)
     .catch(() => {});
 
   return {
     output: generator,
     close() {
-      abort.abort();
+      closed = true;
       engine.close();
       latest?.close();
       shown?.close();
