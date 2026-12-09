@@ -6,7 +6,7 @@ const defaults = {
   debugOverlay: false,
   sound: { enabled: true, volume: 1 },
   jutsu: "crowVanish",
-  jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" } },
+  jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true } },
 };
 
 describe("readSettings", () => {
@@ -24,8 +24,8 @@ describe("readSettings", () => {
     const stored = {
       debugOverlay: true,
       sound: { enabled: false, volume: 0.4 },
-      jutsu: "crowVanish",
-      jutsus: { crowVanish: { crows: false, genjutsu: false, eyes: "none" } },
+      jutsu: "shadowClones",
+      jutsus: { crowVanish: { crows: false, genjutsu: false, eyes: "none" }, shadowClones: { chakra: false } },
     };
     expect(readSettings(stored)).toEqual(stored);
     expect(readSettings({ jutsus: { crowVanish: { eyes: "sharingan" } } }).jutsus.crowVanish.eyes).toBe("sharingan");
@@ -48,10 +48,14 @@ describe("readSettings", () => {
     expect(readSettings({ sound: "off", jutsus: null })).toEqual(defaults);
     expect(readSettings({ sound: { enabled: "no" }, jutsu: "rasengan" })).toEqual(defaults);
     expect(readSettings({ jutsus: { crowVanish: { crows: 0, genjutsu: "off", eyes: "rinnegan" } } })).toEqual(defaults);
+    expect(readSettings({ jutsus: { shadowClones: { chakra: "yes" } } })).toEqual(defaults);
   });
 
-  it("lists the crow vanish as the one jutsu", () => {
-    expect(JUTSUS).toEqual([{ id: "crowVanish", label: "Crow vanish" }]);
+  it("lists the crow vanish and the shadow clones", () => {
+    expect(JUTSUS).toEqual([
+      { id: "crowVanish", label: "Crow vanish" },
+      { id: "shadowClones", label: "Shadow clones" },
+    ]);
   });
 });
 

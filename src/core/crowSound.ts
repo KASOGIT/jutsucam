@@ -1,12 +1,15 @@
-export type SoundCue = "vanish" | "reappear";
+export type SoundCue = "vanish" | "reappear" | "clones" | "clonesPop";
 export type SoundEvent = { at: number; kind: "caw" | "flap"; duration: number; pitch: number; gain: number };
 
-export const SOUND_WINDOW_S: Record<SoundCue, number> = { vanish: 2.5, reappear: 2 };
-const COUNTS: Record<SoundCue, { caws: number; flaps: number }> = { vanish: { caws: 4, flaps: 14 }, reappear: { caws: 2, flaps: 10 } };
+export const SOUND_WINDOW_S: Record<SoundCue, number> = { vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5 };
+const COUNTS: Record<SoundCue, { caws: number; flaps: number }> = { vanish: { caws: 4, flaps: 14 }, reappear: { caws: 2, flaps: 10 }, clones: { caws: 0, flaps: 0 }, clonesPop: { caws: 0, flaps: 0 } };
 const FLAP_S = 0.12;
+// The clones' smoke: one long low noise burst.
+const POOF: SoundEvent = { at: 0, kind: "flap", duration: 0.35, pitch: 0, gain: 0.6 };
 
 // Times in seconds from the cue; every sound ends inside the cue's window.
 export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
+  if (cue === "clones" || cue === "clonesPop") return [POOF];
   const window = SOUND_WINDOW_S[cue];
   const events: SoundEvent[] = [];
   for (let i = 0; i < COUNTS[cue].caws; i++) {

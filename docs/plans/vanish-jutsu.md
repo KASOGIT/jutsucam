@@ -239,3 +239,24 @@ Stored shape (`chrome.storage.local`, key `settings`):
 - `cueVolume(sound)`: null when sound is off or the volume is 0 (no cue sent), else the volume. The cue message carries it and the page scales the crow sound or the sound file by it.
 - Crows off: the worker draws no crows and no feathers; the vanish itself is unchanged.
 - A new jutsu adds its id to `JUTSUS`, its block under `jutsus`, and its controls section in the popup.
+
+## M7: shadow clones (2026-12-09)
+
+Developer picks: the jutsu picker selects what the seal starts (same seal, same state flow); 2 clones, one each side; they appear in a smoke puff and stay until the seal is made again, then pop into smoke; each clone shows the person delayed; no empty-room photo needed; clones pulled in to fit the frame; a generated smoke poof sound (user files `sounds/clones.mp3`, `sounds/clonesPop.mp3` replace it); a blue chakra glow around the person during the charge.
+
+Design (planner option A): the shared state machine and its timings stay; a clone controller sits beside `effectController`, so `Effect` and the crow vanish do not change. The worker latches the jutsu when an effect starts.
+
+Core (`src/core/clones.ts`):
+- `activeJutsu(latched, state, selected)`: `selected` in IDLE, else `latched` (a switch mid-effect waits for IDLE).
+- `canStart(jutsu, hasPlate, segmenterReady)`: crowVanish needs the plate; shadowClones needs the segmenter. The state machine dep `hasPlate` becomes `canArm`.
+- `createCloneController().update(state, tMs)` gives `{ segmenter, alpha, chakra, puffMs }`. IDLE: false, 0, 0, null. CHARGING: true, 0, elapsed / 1000 (to 1), null. VANISH: true; alpha 0 before 150 ms (SWAP_MS) then 1; chakra 1 - elapsed / 300 (to 0); puffMs elapsed while under 700 (PUFF_MS) else null. VANISHED: true, 1, 0, null. REAPPEAR: alpha 1 before 150 ms then 0; segmenter true while alpha is 1; chakra 0; puffMs as in VANISH.
+- `personBox(mask, w, h)`: normalized box `{ x0, y0, x1, y1 }` of confidence >= 0.5, null when no pixel is.
+- `cloneLayout(box, width, height)`: two transforms `{ dx, dy, scale, anchorX, anchorY }`, left then right. Body width bw = (x1 - x0) * width, centre cx, clone width cw = 0.85 * bw. Each side's offset is 1.2 * bw, cut down so at least 80% of the clone shows (right: width - cx - 0.3 * cw; left: cx - 0.3 * cw); a box inside the frame keeps both positive. x 0.9 to 1 gives -120 and +24.5. Scale 0.85 about (cx, height), dy = 0.04 * height. Box x 0.4 to 0.6 on 1000 x 500 gives dx -240 and +240; x 0.25 to 0.75 gives -372.5 and +372.5; x 0.6 to 0.9 gives -360 and +173.5. The worker freezes the layout on the first box of an effect.
+- `pickDelayed(stamps, nowMs, delayMs)`: index of the newest stamp <= now - delay; the oldest when none is old enough; null when empty (NaN marks an empty slot). Delays 150 ms (left) and 300 ms (right).
+- `cutoutAlpha(mask, out?)`: black RGBA, alpha clamp((m - 0.3) / 0.4): 0.3 gives 0, 0.5 gives 128, 0.7 gives 255. Tighter than the plate's, so clones carry no fringe of room.
+
+Core (`src/core/smoke.ts`): `SMOKE_FRAME = 6` (new atlas cell), `PUFF_MS = 700`, `spawnPuff(cx, cy, radius, rand)` gives 24 particles, `puffFrame(p, ageMs)` gives a `CrowFrame` or null outside 0 <= age < 700: it moves out from the centre, grows, fades in fast and out to under 0.1 by 650 ms.
+
+Sound: cues `clones` and `clonesPop` (sent on entering VANISH and REAPPEAR with the clones latched); `crowSoundPlan` gives one low noise burst of 0.35 s for each.
+
+Settings: `JUTSUS` gains `{ id: "shadowClones", label: "Shadow clones" }`; `jutsus.shadowClones = { chakra: boolean }`, default true. Popup block with a "Chakra glow" toggle.

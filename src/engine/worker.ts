@@ -5,8 +5,10 @@ import { applyGain, backgroundGain, createGainTracker, smoothMask, type Gain } f
 import { lightningBolts, lightningFrame, lightningOrigins, type Bolt } from "../core/lightning";
 import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow, type CrowFrame } from "../core/crows";
 import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
-import { applyJutsu, cueVolume, DEFAULT_SETTINGS, type Settings } from "../core/settings";
+import { applyJutsu, cueVolume, DEFAULT_SETTINGS, type JutsuId, type Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
+import { activeJutsu, canStart, cloneLayout, createCloneController, cutoutAlpha, personBox, pickDelayed, type Box, type CloneStep, type CloneTransform } from "../core/clones";
+import { puffFrame, spawnPuff, type PuffParticle } from "../core/smoke";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, pinwheelBlades, type SharinganEye, sharinganEyes, spinRate, TOMOE_RING, tomoePoints } from "../core/sharingan";
 import { blurAlpha, createDissolveLock, dilateMask, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../core/dissolve";
@@ -14,7 +16,7 @@ import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
-import { createVanishStateMachine } from "../core/vanishStateMachine";
+import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply } from "./protocol";
 import { idbPlateBackend } from "./idbPlateBackend";
 import { CROW_FLOATS, createCrowRenderer } from "./crowRenderer";
@@ -110,8 +112,31 @@ const CAMERA_LIVE_MS = 1000;
 const PREVIEW_WIDTH = 240;
 // The camera may change resolution after the capture: a plate of another aspect counts as missing.
 const hasPlate = () => plate !== null && plateFits(plate, canvas.width, canvas.height);
-let machine = createVanishStateMachine({ hasPlate });
+// The jutsu the seal starts is the one selected in IDLE, kept until the effect ends.
+let latched: JutsuId = "crowVanish";
+const canArm = () => canStart(settings.jutsu, hasPlate(), segmenter !== null);
+let machine = createVanishStateMachine({ canArm });
 let effects = createEffectController();
+let clones = createCloneController();
+// Past cutouts of the person (frame through the mask), newest written over the oldest; NaN marks an empty slot.
+const RING_SIZE = 12;
+const CLONE_DELAYS_MS = [150, 300];
+const ring: OffscreenCanvas[] = [];
+let ringStamps: number[] = new Array(RING_SIZE).fill(NaN);
+let ringNext = 0;
+const cutMask = new OffscreenCanvas(1, 1);
+const cutMaskCtx = cutMask.getContext("2d")!;
+let cutPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
+const cloneCanvas = new OffscreenCanvas(1, 1);
+const cloneCtx = cloneCanvas.getContext("2d")!;
+const chakraTint = new OffscreenCanvas(1, 1);
+const chakraTintCtx = chakraTint.getContext("2d")!;
+const chakraGlow = new OffscreenCanvas(1, 1);
+const chakraGlowCtx = chakraGlow.getContext("2d")!;
+let personAt: Box | null = null;
+let layout: CloneTransform[] | null = null;
+let puffs: PuffParticle[][] | null = null;
+let cloneMs: number[] = [];
 
 let lastState = "IDLE";
 let tomoeSpin = createTomoeSpin();
@@ -125,14 +150,18 @@ function resetSession() {
   seal = createSignSealDetector();
   freshSign = null;
   shownSign = null;
-  machine = createVanishStateMachine({ hasPlate });
+  machine = createVanishStateMachine({ canArm });
   effects = createEffectController();
+  clones = createCloneController();
+  latched = "crowVanish";
+  resetClones();
   fps = createFpsCounter();
   signMs = [];
   segMs = [];
   faceMs = [];
   crowMs = [];
   atmosphereMs = [];
+  cloneMs = [];
   boltOrigins = null;
   crows = null;
   feathers = null;
@@ -503,22 +532,30 @@ function drawSharingan(eye: SharinganEye, angle: number, morph: number) {
   ctx.restore();
 }
 
-// Fills maskCanvas with the part of the person the front has passed at s; false if the segmenter gave none.
-function segment(frame: VideoFrame, t: number, s: number): boolean {
+// Runs the segmenter on a small copy of the frame and hands over the smoothed person mask, valid
+// only inside the callback.
+function segmentMask(frame: VideoFrame, t: number, use: (confidence: Float32Array, mask: { width: number; height: number }) => void) {
   const height = Math.round((SEG_WIDTH * frame.displayHeight) / frame.displayWidth);
   if (segInput.height !== height) segInput.height = height;
   segInputCtx.drawImage(frame, 0, 0, SEG_WIDTH, height);
-  let masked = false;
   segmenter!.segmentForVideo(segInput, t, (result) => {
     const mask = result.confidenceMasks?.[0];
     if (!mask) return;
+    // Half the last mask in each new one steadies the edge.
+    const confidence = smoothMask(smoothBuf, mask.getAsFloat32Array(), MASK_KEEP);
+    smoothBuf = confidence;
+    use(confidence, mask);
+  });
+}
+
+// Fills maskCanvas with the part of the person the front has passed at s; false if the segmenter gave none.
+function segment(frame: VideoFrame, t: number, s: number): boolean {
+  let masked = false;
+  segmentMask(frame, t, (confidence, mask) => {
     if (maskCanvas.width !== mask.width || maskCanvas.height !== mask.height) {
       maskCanvas.width = mask.width;
       maskCanvas.height = mask.height;
     }
-    // Half the last mask in each new one steadies the edge.
-    const confidence = smoothMask(smoothBuf, mask.getAsFloat32Array(), MASK_KEEP);
-    smoothBuf = confidence;
     const now = performance.now();
     if (segInput.width === mask.width && segInput.height === mask.height && now - gainReadMs >= GAIN_REBUILD_MS) {
       gainReadMs = now;
@@ -561,6 +598,154 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
     masked = true;
   });
   return masked;
+}
+
+// Frees the ring too: 12 full-size canvases are tens of MB.
+function resetClones() {
+  ring.length = 0;
+  ringNext = 0;
+  ringStamps = new Array(RING_SIZE).fill(NaN);
+  personAt = null;
+  layout = null;
+  puffs = null;
+}
+
+const sizeTo = (c: OffscreenCanvas, width: number, height: number) => {
+  if (c.width !== width || c.height !== height) {
+    c.width = width;
+    c.height = height;
+  }
+};
+
+// Cuts the person out of the frame into the next ring slot; false if the segmenter gave no mask.
+function cutOut(frame: VideoFrame, t: number): boolean {
+  let masked = false;
+  segmentMask(frame, t, (confidence, mask) => {
+    sizeTo(cutMask, mask.width, mask.height);
+    cutPixels = cutoutAlpha(confidence, cutPixels);
+    cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
+    personAt = personBox(confidence, mask.width, mask.height);
+    masked = true;
+  });
+  if (!masked) return false;
+  const { width, height } = canvas;
+  ring[ringNext] ??= new OffscreenCanvas(width, height);
+  const slot = ring[ringNext];
+  sizeTo(slot, width, height);
+  const g = slot.getContext("2d")!;
+  g.globalCompositeOperation = "copy";
+  g.drawImage(cutMask, 0, 0, width, height);
+  g.globalCompositeOperation = "source-in";
+  g.drawImage(frame, 0, 0, width, height);
+  ringStamps[ringNext] = t;
+  ringNext = (ringNext + 1) % RING_SIZE;
+  return true;
+}
+
+// The live person's cutout is the slot just written.
+const liveCutout = () => ring[(ringNext + RING_SIZE - 1) % RING_SIZE];
+
+// A blue aura around the person: the mask tinted, blurred at mask size and scaled up a little.
+function drawChakra(level: number, t: number) {
+  const w = cutMask.width;
+  const h = cutMask.height;
+  sizeTo(chakraTint, w, h);
+  sizeTo(chakraGlow, w, h);
+  chakraTintCtx.globalCompositeOperation = "copy";
+  chakraTintCtx.drawImage(cutMask, 0, 0);
+  chakraTintCtx.globalCompositeOperation = "source-in";
+  chakraTintCtx.fillStyle = "rgb(70, 170, 255)";
+  chakraTintCtx.fillRect(0, 0, w, h);
+  chakraGlowCtx.clearRect(0, 0, w, h);
+  chakraGlowCtx.filter = "blur(4px)";
+  const grow = 1.08;
+  chakraGlowCtx.drawImage(chakraTint, (w * (1 - grow)) / 2, h * (1 - grow), w * grow, h * grow);
+  chakraGlowCtx.filter = "none";
+  const { width, height } = canvas;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  // A slow flicker, so the aura reads as energy rather than a halo.
+  ctx.globalAlpha = level * (0.75 + 0.25 * Math.sin(t / 60));
+  ctx.drawImage(chakraGlow, 0, 0, width, height);
+  ctx.restore();
+  ctx.drawImage(liveCutout(), 0, 0);
+}
+
+function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
+  if (!step.segmenter || !segmenter) return;
+  const start = performance.now();
+  let cut = false;
+  try {
+    cut = cutOut(frame, t);
+  } catch (err) {
+    log(`segmenter failed, clones off: ${err}`);
+    dispose(segmenter);
+    segmenter = null;
+  }
+  if (!cut) return;
+  // Builds the smoke renderer during the charge, not on the first puff frame.
+  if (step.chakra > 0) ensureCrowRenderer();
+  const { width, height } = canvas;
+  if (!layout && personAt) layout = cloneLayout(personAt, width, height);
+  if (step.chakra > 0 && settings.jutsus.shadowClones.chakra) drawChakra(step.chakra, t);
+  if (step.alpha > 0 && layout) {
+    sizeTo(cloneCanvas, width, height);
+    cloneCtx.clearRect(0, 0, width, height);
+    // Furthest delay first: the clone further back is drawn under the nearer one.
+    [...layout.keys()].reverse().forEach((i) => {
+      const slot = pickDelayed(ringStamps, t, CLONE_DELAYS_MS[i]);
+      if (slot === null) return;
+      const c = layout![i];
+      cloneCtx.setTransform(c.scale, 0, 0, c.scale, c.anchorX + c.dx - c.anchorX * c.scale, c.anchorY + c.dy - c.anchorY * c.scale);
+      cloneCtx.drawImage(ring[slot], 0, 0);
+    });
+    cloneCtx.setTransform(1, 0, 0, 1, 0, 0);
+    cloneCtx.drawImage(liveCutout(), 0, 0);
+    ctx.save();
+    ctx.globalAlpha = step.alpha;
+    ctx.drawImage(cloneCanvas, 0, 0);
+    ctx.restore();
+  }
+  cloneMs.push(performance.now() - start);
+}
+
+// A puff of smoke on each clone, spawned as the puff starts.
+function drawPuffs(step: CloneStep) {
+  if (step.puffMs === null) {
+    puffs = null;
+    return;
+  }
+  if (!puffs && layout && personAt) {
+    const { width, height } = canvas;
+    const box = personAt;
+    puffs = layout.map((c) => {
+      // The layout is frozen but the clones follow the person: place the puff from where they are now.
+      const cx = ((box.x0 + box.x1) / 2) * width;
+      const cy = ((box.y0 + box.y1) / 2) * height;
+      const x = c.anchorX + c.dx - (c.anchorX - cx) * c.scale;
+      const y = c.anchorY + c.dy - (c.anchorY - cy) * c.scale;
+      return spawnPuff(x, y, (box.x1 - box.x0) * width * c.scale * 0.6, Math.random);
+    });
+  }
+  if (!puffs) return;
+  ensureCrowRenderer();
+  if (!crowRenderer) return;
+  let count = 0;
+  for (const puff of puffs) {
+    for (const p of puff) {
+      const f = puffFrame(p, step.puffMs);
+      if (!f) continue;
+      const o = count++ * CROW_FLOATS;
+      crowData.set([f.x, f.y, f.size, f.heading, f.alpha, f.frame], o);
+    }
+  }
+  if (!count) return;
+  try {
+    ctx.drawImage(crowRenderer.render(crowData, count, canvas.width, canvas.height), 0, 0);
+  } catch (err) {
+    log(`crow render failed, smoke off: ${err}`);
+    crowRenderer = null;
+  }
 }
 
 // out = frame + (plate - frame) * alpha, alpha the person mask cut by the dissolve front: the plate
@@ -681,6 +866,7 @@ function draw(frame: VideoFrame, t: number) {
     crows = null;
     feathers = null;
     boltOrigins = null;
+    resetClones();
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -692,7 +878,9 @@ function draw(frame: VideoFrame, t: number) {
   const sealed = seal.update(freshSign, t);
   freshSign = null;
   const state = machine.update(sealed, t);
+  latched = activeJutsu(latched, lastState as VanishState, settings.jutsu);
   const effect = applyJutsu(effects.update(state, t), settings.jutsus.crowVanish);
+  const step = clones.update(state, t);
   if (state !== lastState) {
     dissolveLock.reset();
     smoothBuf = undefined;
@@ -703,10 +891,27 @@ function draw(frame: VideoFrame, t: number) {
       matchedGain = [0, 0, 0];
     }
     if (state === "IDLE" || state === "CHARGING") eyeFocus = [];
+    if (state === "IDLE") resetClones();
     const volume = cueVolume(settings.sound);
-    if (volume !== null && (state === "VANISH" || state === "REAPPEAR")) send({ type: "cue", cue: state === "VANISH" ? "vanish" : "reappear", volume });
+    if (volume !== null && (state === "VANISH" || state === "REAPPEAR")) {
+      const appear = state === "VANISH";
+      const cue: SoundCue = latched === "shadowClones" ? (appear ? "clones" : "clonesPop") : appear ? "vanish" : "reappear";
+      send({ type: "cue", cue, volume });
+    }
   }
   lastState = state;
+  if (latched === "shadowClones") {
+    drawClones(frame, t, step);
+    drawPuffs(step);
+  } else {
+    drawCrowVanish(frame, t, state, effect);
+  }
+  shownFps = fps.tick(t);
+  if (settings.debugOverlay) drawDebug(state, sealed, effect);
+  report(t);
+}
+
+function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect: Effect) {
   const crowsOn = settings.jutsus.crowVanish.crows;
   crowSpawnOpen = crowsOn && effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
   // The eyes go under the reveal, so the plate covers the Sharingan as the face dissolves.
@@ -719,33 +924,36 @@ function draw(frame: VideoFrame, t: number) {
   if (!effect.segmenter) crows = null;
   if (effect.sinceVanishMs === null) feathers = null;
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
-  shownFps = fps.tick(t);
+}
 
-  if (settings.debugOverlay) {
-    ctx.font = "bold 48px sans-serif";
-    ctx.fillStyle = "white";
-    ctx.fillText(`VANISHCAM (${mode})  ${shownFps} fps`, 40, height - 40);
-    ctx.font = "bold 64px sans-serif";
-    ctx.fillStyle = state === "IDLE" ? "white" : "red";
-    ctx.fillText(`${state}${sealed ? "  SEAL" : ""}${hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
-    ctx.font = "bold 40px monospace";
-    ctx.fillStyle = "yellow";
-    ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
-    ctx.fillText(
-      `glow ${effect.glow.toFixed(2)}  vanish ${effect.vanish.toFixed(2)}  face ${effect.face ? "Y" : "N"}  seg ${effect.segmenter ? "Y" : "N"}`,
-      40,
-      200,
-    );
-  }
+function drawDebug(state: VanishState, sealed: boolean, effect: Effect) {
+  const { height } = canvas;
+  ctx.font = "bold 48px sans-serif";
+  ctx.fillStyle = "white";
+  ctx.fillText(`VANISHCAM (${mode})  ${shownFps} fps`, 40, height - 40);
+  ctx.font = "bold 64px sans-serif";
+  ctx.fillStyle = state === "IDLE" ? "white" : "red";
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : ""}${state}${sealed ? "  SEAL" : ""}${hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.font = "bold 40px monospace";
+  ctx.fillStyle = "yellow";
+  ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
+  ctx.fillText(
+    `glow ${effect.glow.toFixed(2)}  vanish ${effect.vanish.toFixed(2)}  face ${effect.face ? "Y" : "N"}  seg ${effect.segmenter ? "Y" : "N"}`,
+    40,
+    200,
+  );
+}
 
+function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, ${shownFps} fps`);
     signMs = [];
     segMs = [];
     faceMs = [];
     crowMs = [];
     atmosphereMs = [];
+    cloneMs = [];
     lastReportMs = t;
   }
 }
@@ -790,7 +998,7 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 let soundFiles: Promise<[SoundCue, ArrayBuffer][]> | null = null;
 const loadSoundFiles = () =>
   Promise.all(
-    (["vanish", "reappear"] as const).map((cue) =>
+    (["vanish", "reappear", "clones", "clonesPop"] as const).map((cue) =>
       fetch(`sounds/${cue}.mp3`)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null)

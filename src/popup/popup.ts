@@ -14,11 +14,12 @@ const jutsu = $<HTMLSelectElement>("jutsu");
 const eyes = $<HTMLSelectElement>("eyes");
 const crows = $<HTMLInputElement>("crows");
 const genjutsu = $<HTMLInputElement>("genjutsu");
+const chakra = $<HTMLInputElement>("chakra");
 const sound = $<HTMLInputElement>("sound");
 const volume = $<HTMLInputElement>("volume");
 const volumeValue = $<HTMLOutputElement>("volume-value");
 const settingsError = $("settings-error");
-const controls = [debug, jutsu, eyes, crows, genjutsu, sound, volume];
+const controls = [debug, jutsu, eyes, crows, genjutsu, chakra, sound, volume];
 
 let state = initialPanel;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -71,6 +72,7 @@ function showSettings() {
   eyes.value = crow.eyes;
   crows.checked = crow.crows;
   genjutsu.checked = crow.genjutsu;
+  chakra.checked = settings.jutsus.shadowClones.chakra;
   sound.checked = settings.sound.enabled;
   volume.value = String(Math.round(settings.sound.volume * 100));
   volume.disabled = !settings.sound.enabled;
@@ -114,6 +116,7 @@ jutsu.addEventListener("change", () => save({ ...settings, jutsu: jutsu.value as
 eyes.addEventListener("change", () => save(crowWith({ eyes: eyes.value as EyesStyle })));
 crows.addEventListener("change", () => save(crowWith({ crows: crows.checked })));
 genjutsu.addEventListener("change", () => save(crowWith({ genjutsu: genjutsu.checked })));
+chakra.addEventListener("change", () => save({ ...settings, jutsus: { ...settings.jutsus, shadowClones: { chakra: chakra.checked } } }));
 sound.addEventListener("change", () => save({ ...settings, sound: { ...settings.sound, enabled: sound.checked } }));
 volume.addEventListener("input", showVolume);
 volume.addEventListener("change", () => save({ ...settings, sound: { ...settings.sound, volume: Number(volume.value) / 100 } }));

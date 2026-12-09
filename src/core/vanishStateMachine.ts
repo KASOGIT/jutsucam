@@ -7,7 +7,7 @@ export const VANISH_MS = 2500;
 const REAPPEAR_HOLD_MS = 1000;
 export const REAPPEAR_MS = 2000;
 
-export function createVanishStateMachine(deps: { hasPlate: () => boolean }) {
+export function createVanishStateMachine(deps: { canArm: () => boolean }) {
   let state: VanishState = "IDLE";
   let enteredMs = 0;
   let sealSinceMs: number | null = null;
@@ -36,7 +36,7 @@ export function createVanishStateMachine(deps: { hasPlate: () => boolean }) {
       if (!seal) released = true;
       switch (state) {
         case "IDLE":
-          if (released && deps.hasPlate() && heldFor(seal, tMs) >= ARM_HOLD_MS) enter("CHARGING", tMs, seal);
+          if (released && deps.canArm() && heldFor(seal, tMs) >= ARM_HOLD_MS) enter("CHARGING", tMs, seal);
           break;
         case "CHARGING":
           if (seal) {
