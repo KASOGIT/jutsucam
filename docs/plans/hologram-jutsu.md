@@ -1,0 +1,74 @@
+# Hologram jutsu
+
+## Question
+A new jutsu, triggered by a recorded gesture, that turns the user into a hologram projection, based on the developer's reference image:
+- a near-black silhouette;
+- jagged chromatic edges along its outline (RGB split, mostly green and purple);
+- glowing eyes;
+- the room dimmed toward blue-grey;
+- rainbow interference bands across the lower body;
+- a light glitch jitter.
+
+The label and art stay generic: no franchise names, and no copy of the ringed eye design from the reference.
+
+## Constraints
+- **Registration.** A jutsu is registered in these places:
+  - `JutsuId` (`settings.ts`), `canStart` (`clones.ts`), `RECORDED` (`gesture.ts`), `JUTSUS` (`popupView.ts`; `needsPlate` stays false);
+  - the sound cues in `crowSound.ts` (`SoundCue`, `SOUND_WINDOW_S`, `COUNTS`, the plan) and `FILE_GAIN` (`micMix.ts`);
+  - a popup `<details>` card plus its row;
+  - in the worker: the controller, `CUES`, the draw dispatch, the gesture guard, `JUTSU_SHORT`, the debug label, and the IDLE and resize resets;
+  - README tables and the CLAUDE.md sounds list.
+- **Gesture.** Every jutsu uses a user-recorded gesture, so there is no default gesture. Any recorded gesture or the seal ends an active jutsu (`gesture.ts:170`).
+- **Lifecycle.** The shared state machine runs arm 150 ms, charge 1000 ms, VANISH 2500 ms and REAPPEAR 2000 ms. VANISHED has no timeout unless `autoEndMs` (`fireball.ts:62`, which returns null for everything except fireball) gives one.
+- **Mask.**
+  - The segmenter gives a 256x144 Float32 confidence mask (`SEG_WIDTH`, `MASK_KEEP` 0.5). It is valid only inside its callback.
+  - `cutoutAlpha` (`clones.ts:119`) already writes RGB 0 with the mask as alpha: upscaled, that is the black silhouette.
+  - `distanceInside` gives a distance-to-edge field. Nothing computes edges yet.
+- **Eyes.** `eyeGlow` (`worker.ts:601`) is tied to the crow-vanish `Effect` and hard-codes red. Reusing it means factoring out the gradient loop and passing a color. The face model then runs alongside the segmenter, a combination no jutsu uses today.
+- **Performance.**
+  - The budget is 33 ms a frame. Hands plus the segmenter take about 16 ms; the face model's cost is unmeasured.
+  - The main `ctx` is `willReadFrequently` (CPU raster), so filters run only on 256x144 side canvases; reading full-resolution pixels costs 10 ms or more at 720p.
+  - Fireball's precedent is a timer that switches the session to a cheaper mode (`fireLite`, 8 ms).
+- **Random numbers.** `mulberry32` exists as a private copy in both `blade.ts` and `lightning.ts`.
+- **Popup.** The design lock applies (tokens only). Engine drawing may use literal colors.
+
+## Options
+- **A. Canvas compositing.** The silhouette from the upscaled cutout. The rim is 3 tinted mask copies offset per channel and drawn with `lighter`. The jitter is per-strip x offsets, the bands a gradient strip drawn `source-in` the mask, and the dim one fill. About 2 to 4 ms. The rim reads as a soft halo, not a jagged edge. 1.5 days.
+- **B1. A, plus a noisy edge band computed at mask size in core.** The edge band comes from mask confidence with seeded noise on the threshold, as `dissolve.ts` does each frame. It adds about 1 ms, gives the most jagged edge, and is unit-testable. 2 days.
+- **C. WebGL2 shader.** The best look, at 1 to 2 ms, in 3 or more days. It needs no new dependency (`crowRenderer.ts` already uses WebGL), but it deviates from the current pattern: escalation.
+
+## Recommendation
+B1: canvas compositing with the noisy edge band in core. Keep C in reserve in case the look falls short.
+
+## Decision
+Open.
+
+## Spec
+Draft. The values are proposals until the Decision is filled.
+- `JutsuId` gains `"hologram"`. It is recorded in the popup like the others. `canStart` needs the segmenter, plus the face model if the eyes are on.
+- `src/core/hologram.ts`:
+  - `hologramLevel(state, t)`: CHARGING ramps from 0 to 1 over the charge with a flicker; VANISH reaches 1 by 300 ms; VANISHED is 1; REAPPEAR reaches 0 by 300 ms; IDLE is 0.
+  - `jitterOffsets(seed, strips)` and `rimOffsets(seed)`: the same seed gives the same offsets, bounded by a maximum. The seed is `floor(t/50)`.
+  - `bandPhase(t)`: periodic.
+  - `edgeAlpha(mask, w, h, seed, out)`: 0 deep inside and outside, above 0 on the boundary.
+- `mulberry32` is exported once, from a shared module, and `blade.ts` and `lightning.ts` import it.
+- Worker `drawHologram`:
+  - the room dimmed toward blue-grey;
+  - the black silhouette;
+  - the RGB-split rim (green and purple, with `lighter`);
+  - the bands below the shoulders;
+  - glowing eyes;
+  - a strip jitter;
+  - a `holoMs` timer with a lite mode that drops the bands and the RGB split above 8 ms.
+- Sounds: the `hologram` cue on VANISH and `hologramEnd` on REAPPEAR, generated, overridable by `sounds/hologram.mp3` and `sounds/hologramEnd.mp3`.
+- A popup card "Hologram", and the README and CLAUDE.md updated.
+
+## Test plan
+- `test/hologram.test.ts`: the level at each state boundary (CHARGING 500 ms gives 0.5, VANISH 300 ms gives 1, REAPPEAR 300 ms gives 0, IDLE gives 0), the offsets being deterministic and bounded, the band phase being periodic, and the edge alpha on a synthetic disc mask.
+- Existing tests extended: `canStart`, `RECORDED`, `JUTSUS`, the crowSound windows and plans, `autoEndMs("hologram")`.
+- By hand in a call: the look against the reference, `holoMs` in the debug log, the lite mode, and ending it with a gesture.
+
+## Open questions
+- Does it stay on until a gesture ends it, or end by itself after a hold?
+- What color are the eyes?
+- B1 (canvas) or C (WebGL)?
