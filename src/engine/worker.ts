@@ -24,6 +24,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
+import { createVortexController, maskOutline, pickPivot, type Pivot, ribbonAlpha, spiralPoints, twirl, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
@@ -242,6 +243,20 @@ let cubeShards: Shard[] | null = null;
 let cubeShatterMs: number | null = null;
 let dustMs: number[] = [];
 let dustLite = false;
+// Vortex vanish: the eye it turns about and the face, frozen while no face model runs; the warp grid's layers.
+const vortex = createVortexController();
+let vortexPivot: Pivot | null = null;
+let vortexOutline: Point[] | null = null;
+let vortexCheek: Point | null = null;
+const vortexRoom = new OffscreenCanvas(1, 1);
+const vortexRoomCtx = vortexRoom.getContext("2d", { willReadFrequently: true })!;
+const vortexPerson = new OffscreenCanvas(1, 1);
+const vortexPersonCtx = vortexPerson.getContext("2d", { willReadFrequently: true })!;
+const vortexOut = new OffscreenCanvas(1, 1);
+const vortexOutCtx = vortexOut.getContext("2d")!;
+let vortexPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
+let vortexMs: number[] = [];
+let vortexLite = false;
 
 let lastState = "IDLE";
 let tomoeSpin = createTomoeSpin();
@@ -270,7 +285,9 @@ function resetSession() {
   fireLite = false;
   holoLite = false;
   dustLite = false;
+  vortexLite = false;
   resetDustCube();
+  resetVortex();
   latched = "crowVanish";
   resetClones();
   fps = createFpsCounter();
@@ -284,6 +301,7 @@ function resetSession() {
   fireMs = [];
   holoMs = [];
   dustMs = [];
+  vortexMs = [];
   boltOrigins = null;
   crows = null;
   feathers = null;
@@ -1155,6 +1173,251 @@ const CUBE_FACES = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 
 // The boom's cloud: puffs around the middle, as [x, y, radius] shares of the ball's radius.
 const BOOM_PUFFS = [[0, 0, 1], [-0.35, -0.2, 0.7], [0.4, -0.25, 0.65], [0.3, 0.35, 0.7], [-0.3, 0.35, 0.6], [0, -0.45, 0.55], [0.5, 0.1, 0.5]];
 
+const VORTEX_LITE_MS = 8;
+// The warp grid: this many cells across, rows to the frame's aspect.
+const VORTEX_GRID = 384;
+const VORTEX_GRID_LITE = 256;
+const ROOM_SWIRL_R = 0.6;
+const ROOM_SWIRL_TURN = 2.5;
+const PERSON_SWIRL_R = 1.5;
+const PERSON_PINCH = 0.97;
+const PERSON_DARK = 0.85;
+const INK_ARMS = 6;
+const INK_TURNS = 1.25;
+const INK_REACH = 0.8;
+const INK_SPIN = 0.004;
+const BLADE_SIZE = 0.35;
+const BLADE_SPIN = 0.006;
+const DOT_SIZE = 1.5;
+// The spiral mask: bone white with indigo ink, never orange.
+const MASK_FILL = "#EDE6DA";
+const MASK_INK = "#2B2F6B";
+const MASK_HOLE = 1.3;
+const MASK_TURNS = 3;
+const MASK_REACH = 0.9;
+const MASK_STROKE = 0.015;
+const MASK_CHEEK = 50;
+const PIVOT_FALLBACK = 0.02;
+
+function resetVortex() {
+  vortexPivot = null;
+  vortexOutline = null;
+  vortexCheek = null;
+}
+
+// The face oval, the eye and the right cheek in canvas pixels, kept for the frames that run no face model.
+function readVortexFace(landmarks: NormalizedLandmark[]) {
+  const { width, height } = canvas;
+  const px = landmarks.map((p) => ({ x: p.x * width, y: p.y * height }));
+  vortexOutline = maskOutline(px);
+  vortexCheek = px[MASK_CHEEK];
+  vortexPivot = pickPivot(sharinganEyes(landmarks, width, height, 1)) ?? vortexPivot;
+}
+
+// The spiral mask over the face: a bone white shell with a hole at the left eye, one inked spiral around it
+// and two marks on the right cheek. Drawn in g's pixels, scale times the canvas's.
+function drawSpiralMask(g: OffscreenCanvasRenderingContext2D, scale: number, alpha: number) {
+  if (!vortexOutline || !vortexPivot || alpha <= 0) return;
+  const xs = vortexOutline.map((p) => p.x);
+  const ys = vortexOutline.map((p) => p.y);
+  const faceW = (Math.max(...xs) - Math.min(...xs)) * scale;
+  const faceR = ((Math.max(...ys) - Math.min(...ys)) / 2) * scale;
+  const eye = { x: vortexPivot.x * scale, y: vortexPivot.y * scale };
+  const hole = vortexPivot.radius * MASK_HOLE * scale;
+  const shell = new Path2D();
+  vortexOutline.forEach((p, i) => (i ? shell.lineTo(p.x * scale, p.y * scale) : shell.moveTo(p.x * scale, p.y * scale)));
+  shell.closePath();
+  shell.ellipse(eye.x, eye.y, hole, hole * 0.8, 0, 0, Math.PI * 2);
+  g.save();
+  g.globalAlpha = alpha;
+  g.fillStyle = MASK_FILL;
+  g.fill(shell, "evenodd");
+  g.clip(shell, "evenodd");
+  g.strokeStyle = MASK_INK;
+  g.lineCap = "round";
+  g.lineWidth = Math.max(1, MASK_STROKE * faceW);
+  g.beginPath();
+  spiralPoints(eye, hole, MASK_REACH * faceR, MASK_TURNS, 120).forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+  g.stroke();
+  if (vortexCheek) {
+    const c = { x: vortexCheek.x * scale, y: vortexCheek.y * scale };
+    const mark = 0.06 * faceW;
+    g.beginPath();
+    for (const dy of [-0.4, 0.4]) {
+      g.moveTo(c.x - mark, c.y + dy * mark);
+      g.lineTo(c.x + mark, c.y + dy * mark - 0.3 * mark);
+    }
+    g.stroke();
+  }
+  g.restore();
+}
+
+// Twirls the room and the person on a small grid: the room winds about the eye, the person twists into ribbons
+// that are pulled into it and darken.
+function vortexGrid(frame: VideoFrame, step: VortexStep, pivot: Pivot, withPerson: boolean) {
+  const { width, height } = canvas;
+  const gw = vortexLite ? VORTEX_GRID_LITE : VORTEX_GRID;
+  const gh = Math.round((gw * height) / width);
+  const scale = gw / width;
+  const c = { x: pivot.x * scale, y: pivot.y * scale };
+  const diag = Math.hypot(gw, gh);
+  sizeTo(vortexRoom, gw, gh);
+  sizeTo(vortexPerson, gw, gh);
+  sizeTo(vortexOut, gw, gh);
+  let room: Uint8ClampedArray | null = null;
+  if (step.swirl > 0) {
+    if (hasPlate()) vortexRoomCtx.drawImage(matchedPlate(), 0, 0, gw, gh);
+    else vortexRoomCtx.fillRect(0, 0, gw, gh);
+    room = vortexRoomCtx.getImageData(0, 0, gw, gh).data;
+  }
+  let person: Uint8ClampedArray | null = null;
+  if (withPerson) {
+    vortexPersonCtx.globalCompositeOperation = "copy";
+    vortexPersonCtx.drawImage(frame, 0, 0, gw, gh);
+    vortexPersonCtx.globalCompositeOperation = "destination-in";
+    vortexPersonCtx.drawImage(cutMask, 0, 0, gw, gh);
+    vortexPersonCtx.globalCompositeOperation = "source-over";
+    drawSpiralMask(vortexPersonCtx, scale, step.mask);
+    person = vortexPersonCtx.getImageData(0, 0, gw, gh).data;
+  }
+  if (vortexPixels?.length !== gw * gh * 4) vortexPixels = new Uint8ClampedArray(gw * gh * 4);
+  const out = vortexPixels;
+  const roomR = ROOM_SWIRL_R * diag;
+  const personR = PERSON_SWIRL_R * diag;
+  const shade = 1 - PERSON_DARK * step.dark;
+  for (let y = 0; y < gh; y++) {
+    for (let x = 0; x < gw; x++) {
+      const o = (y * gw + x) * 4;
+      let r = 0, g = 0, b = 0, a = 0;
+      const p = { x, y };
+      if (room) {
+        const fade = 1 - Math.hypot(x - c.x, y - c.y) / roomR;
+        if (fade > 0) {
+          const s = twirl(p, c, roomR, ROOM_SWIRL_TURN * step.swirl, 0);
+          const sx = Math.round(s.x), sy = Math.round(s.y);
+          if (sx >= 0 && sy >= 0 && sx < gw && sy < gh) {
+            const i = (sy * gw + sx) * 4;
+            r = room[i];
+            g = room[i + 1];
+            b = room[i + 2];
+            a = fade;
+          }
+        }
+      }
+      if (person) {
+        const keep = ribbonAlpha(x - c.x, y - c.y, step.ribbons);
+        if (keep > 0) {
+          const s = twirl(p, c, personR, 4 * Math.PI * step.twist, PERSON_PINCH * step.twist);
+          const sx = Math.round(s.x), sy = Math.round(s.y);
+          if (sx >= 0 && sy >= 0 && sx < gw && sy < gh) {
+            const i = (sy * gw + sx) * 4;
+            const pa = (person[i + 3] / 255) * keep;
+            if (pa > 0) {
+              // Person over room, both straight alpha.
+              const total = pa + a * (1 - pa);
+              r = (person[i] * shade * pa + r * a * (1 - pa)) / total;
+              g = (person[i + 1] * shade * pa + g * a * (1 - pa)) / total;
+              b = (person[i + 2] * shade * pa + b * a * (1 - pa)) / total;
+              a = total;
+            }
+          }
+        }
+      }
+      out[o] = r;
+      out[o + 1] = g;
+      out[o + 2] = b;
+      out[o + 3] = a * 255;
+    }
+  }
+  vortexOutCtx.putImageData(new ImageData(out, gw, gh), 0, 0);
+  return vortexOut;
+}
+
+// The person is masked, then twisted into a vortex about the left eye and sucked into a dark dot as ink lines
+// and pale blades whirl and the room swirls; the empty room holds until the recast runs it back.
+function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
+  if (step.mask <= 0 && step.plate <= 0) return;
+  const withPerson = step.plate > 0 && step.ribbons < 1;
+  let masked = false;
+  if (segmenter && (step.face || withPerson)) {
+    try {
+      segmentMask(frame, t, (confidence, mask) => {
+        sizeTo(cutMask, mask.width, mask.height);
+        cutPixels = cutoutAlpha(confidence, cutPixels);
+        cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
+        personAt = personBox(confidence, mask.width, mask.height);
+        if (hasPlate()) readGain(confidence, mask, GAIN_REBUILD_MS);
+        masked = true;
+      });
+    } catch (err) {
+      logError(`segmenter failed, vortex off: ${err}`);
+      dispose(segmenter);
+      segmenter = null;
+    }
+  }
+  const landmarks = step.face ? faceLandmarks(frame, t) : null;
+  const start = performance.now();
+  const { width, height } = canvas;
+  if (landmarks) readVortexFace(landmarks);
+  if (!vortexPivot && personAt) {
+    const s = width / cutMask.width;
+    vortexPivot = { x: ((personAt.x0 + personAt.x1) / 2) * s, y: personAt.y0 * s, radius: PIVOT_FALLBACK * height };
+  }
+  const pivot = vortexPivot;
+  // The mask sits on the live face while the live frame shows; under the room it rides the twisted person.
+  if (step.plate < 1) drawSpiralMask(ctx, 1, step.mask);
+  if (step.plate > 0) {
+    ctx.save();
+    ctx.globalAlpha = step.plate;
+    ctx.fillStyle = "#000";
+    if (hasPlate()) ctx.drawImage(matchedPlate(), 0, 0, width, height);
+    else ctx.fillRect(0, 0, width, height);
+    if (pivot && (step.swirl > 0 || (withPerson && masked))) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(vortexGrid(frame, step, pivot, withPerson && masked), 0, 0, width, height);
+    }
+    ctx.restore();
+  }
+  if (pivot) {
+    const diag = Math.hypot(width, height);
+    const dotR = DOT_SIZE * pivot.radius;
+    ctx.save();
+    if (step.lines > 0) {
+      ctx.globalAlpha = step.lines;
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
+      ctx.lineCap = "round";
+      ctx.lineWidth = Math.max(2, 0.006 * height);
+      for (let k = 0; k < INK_ARMS; k++) {
+        ctx.beginPath();
+        spiralPoints(pivot, dotR, INK_REACH * diag, INK_TURNS, 60, (k * 2 * Math.PI) / INK_ARMS + t * INK_SPIN).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.stroke();
+      }
+    }
+    if (step.blades > 0) {
+      ctx.globalAlpha = step.blades * 0.55;
+      ctx.fillStyle = "rgb(240, 236, 228)";
+      for (const blade of pinwheelBlades(pivot.x, pivot.y, BLADE_SIZE * height, t * BLADE_SPIN)) {
+        ctx.beginPath();
+        blade.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    if (step.dot > 0) {
+      ctx.globalAlpha = step.dot;
+      ctx.beginPath();
+      ctx.arc(pivot.x, pivot.y, dotR, 0, Math.PI * 2);
+      ctx.fillStyle = "rgb(8, 6, 12)";
+      ctx.fill();
+      ctx.lineWidth = Math.max(1, 0.2 * dotR);
+      ctx.strokeStyle = "rgba(235, 230, 220, 0.8)";
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  vortexMs.push(performance.now() - start);
+}
+
 function resetDustCube() {
   cubeHands.reset();
   cubeSmooth.reset();
@@ -1899,7 +2162,7 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
   }
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
-  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram" && jutsu !== "dustCube") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram" && jutsu !== "dustCube" && jutsu !== "vortexVanish") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
   const now = performance.now();
@@ -2041,9 +2304,10 @@ const CUES: Record<JutsuId, [SoundCue, SoundCue]> = {
   fireball: ["fireball", "fireballEnd"],
   hologram: ["hologram", "hologramEnd"],
   dustCube: ["dustCube", "dustCubeEnd"],
+  vortexVanish: ["vortex", "vortexEnd"],
 };
 // Played as the charge starts, for the jutsus that have one.
-const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge", dustCube: "dustCubeCharge" };
+const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge", dustCube: "dustCubeCharge", vortexVanish: "vortexCharge" };
 
 function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
@@ -2058,6 +2322,7 @@ function draw(frame: VideoFrame, t: number) {
     subPuffs = null;
     resetFireball();
     resetDustCube();
+    resetVortex();
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -2073,8 +2338,8 @@ function draw(frame: VideoFrame, t: number) {
   // The dust cube starts only from a recorded gesture, so the gestures already run them while it forms and aims.
   const needHands = recording !== null || (latched === "lightningBlade" && !idle);
   const gesturesOn = Object.keys(templates).length > 0;
-  // The dust cube's person stays gone until the recast, minutes perhaps: wait for it at the idle rate.
-  const waiting = idle || (lastState === "VANISHED" && latched === "dustCube");
+  // The dust cube's and the vortex's person stays gone until the recast, minutes perhaps: wait for it at the idle rate.
+  const waiting = idle || (lastState === "VANISHED" && (latched === "dustCube" || latched === "vortexVanish"));
   const runHands = needHands || (gesturesOn && (!waiting || t - lastHandRunMs >= IDLE_HAND_MS));
   if (runHands) lastHandRunMs = t;
   const hands = runHands ? handPoints(frame, t) : [];
@@ -2098,6 +2363,7 @@ function draw(frame: VideoFrame, t: number) {
   const fireStep = fireball.update(state, t);
   const holoStep = hologram.update(state, t);
   const cubeStep = dustCube.update(state, t);
+  const vortexStep = vortex.update(state, t);
   if (state !== lastState) {
     stateSinceMs = t;
     dissolveLock.reset();
@@ -2125,6 +2391,7 @@ function draw(frame: VideoFrame, t: number) {
       holoBox = null;
       holoFace = null;
       resetDustCube();
+      resetVortex();
     }
     const volume = cueVolume(settings.sound);
     const chargeCue = state === "CHARGING" ? CHARGE_CUES[latched] : undefined;
@@ -2153,6 +2420,8 @@ function draw(frame: VideoFrame, t: number) {
     drawHologram(frame, t, holoStep);
   } else if (latched === "dustCube") {
     drawDustCube(t, cubeStep, hands, gesture !== null);
+  } else if (latched === "vortexVanish") {
+    drawVortex(frame, t, vortexStep);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }
@@ -2176,7 +2445,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
-const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire", hologram: "holo", dustCube: "cube" };
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire", hologram: "holo", dustCube: "cube", vortexVanish: "vortex" };
 
 // Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
 // distance to the live pose and the longest stretch in the last 5 s where the live count differed.
@@ -2209,7 +2478,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`JUTSUCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : latched === "dustCube" ? "CUBE " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution" && latched !== "dustCube") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : latched === "dustCube" ? "CUBE " : latched === "vortexVanish" ? "VORTEX " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution" && latched !== "dustCube" && latched !== "vortexVanish") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(templates.crowVanish ? "sign replaced by gesture" : shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
@@ -2229,7 +2498,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
 function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, ${shownFps} fps`);
     if (!fireLite && fireMs.length && Number(avg(fireMs)) > FIRE_LITE_MS) {
       fireLite = true;
       log(`fire over ${FIRE_LITE_MS} ms a frame: flames off, gradients only`);
@@ -2237,6 +2506,10 @@ function report(t: number) {
     if (!dustLite && dustMs.length && Number(avg(dustMs)) > DUST_LITE_MS) {
       dustLite = true;
       log(`dust cube over ${DUST_LITE_MS} ms a frame: fewer motes, no edge glow`);
+    }
+    if (!vortexLite && vortexMs.length && Number(avg(vortexMs)) > VORTEX_LITE_MS) {
+      vortexLite = true;
+      log(`vortex over ${VORTEX_LITE_MS} ms a frame: coarser warp grid`);
     }
     if (!holoLite && holoMs.length && Number(avg(holoMs)) > HOLO_LITE_MS) {
       holoLite = true;
@@ -2252,6 +2525,7 @@ function report(t: number) {
     fireMs = [];
     holoMs = [];
     dustMs = [];
+    vortexMs = [];
     lastReportMs = t;
   }
 }
@@ -2296,7 +2570,7 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 let soundFiles: Promise<[SoundCue, ArrayBuffer][]> | null = null;
 const loadSoundFiles = () =>
   Promise.all(
-    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd", "hologram", "hologramEnd", "dustCubeCharge", "dustCube", "dustCubeEnd"] as const).map((cue) =>
+    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd", "hologram", "hologramEnd", "dustCubeCharge", "dustCube", "dustCubeEnd", "vortexCharge", "vortex", "vortexEnd"] as const).map((cue) =>
       fetch(`sounds/${cue}.mp3`)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null)

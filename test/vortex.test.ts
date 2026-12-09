@@ -193,7 +193,7 @@ describe("spiralPoints", () => {
     const pts = spiralPoints({ x: 0, y: 0 }, 10, 50, 2, 8);
     expect(pts).toHaveLength(9);
     near(pts[0], 10, 0);
-    near(pts[2], 0, 20);
+    near(pts[1], 0, 15);
     near(pts[4], 30, 0);
     near(pts[8], 50, 0);
   });

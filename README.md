@@ -58,7 +58,7 @@ Keep the same folder and do not remove the extension: your recorded gestures, ro
    - **Settings**: sound, volume, debug overlay.
 3. Make the gesture. Make it again to end the effect (the fireball ends by itself).
 
-Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3`, `fireballEnd.mp3`, `hologram.mp3`, `hologramEnd.mp3`, `dustCubeCharge.mp3`, `dustCube.mp3` or `dustCubeEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
+Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3`, `fireballEnd.mp3`, `hologram.mp3`, `hologramEnd.mp3`, `dustCubeCharge.mp3`, `dustCube.mp3`, `dustCubeEnd.mp3`, `vortexCharge.mp3`, `vortex.mp3` or `vortexEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
 
 ## Develop
 
