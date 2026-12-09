@@ -3,7 +3,7 @@ import type { Pipeline } from "./hook";
 
 const RESUME_TIMEOUT_MS = 300;
 // Playback level of the user's sound files, tuned by ear in a call.
-const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1 };
+const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1 };
 
 export type MicMix = Pipeline & { play(cue: SoundCue, volume: number): void; load(cue: SoundCue, bytes: ArrayBuffer): void };
 

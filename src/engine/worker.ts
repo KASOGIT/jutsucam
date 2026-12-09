@@ -114,7 +114,7 @@ const PREVIEW_WIDTH = 240;
 const hasPlate = () => plate !== null && plateFits(plate, canvas.width, canvas.height);
 // The jutsu the seal starts is the one selected in IDLE, kept until the effect ends.
 let latched: JutsuId = "crowVanish";
-const canArm = () => canStart(settings.jutsu, hasPlate(), segmenter !== null);
+const canArm = () => canStart(settings.jutsu, { plate: hasPlate(), segmenter: segmenter !== null, hands: false });
 let machine = createVanishStateMachine({ canArm });
 let effects = createEffectController();
 let clones = createCloneController();
