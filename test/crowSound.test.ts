@@ -54,11 +54,18 @@ describe("clone smoke poof", () => {
 
 describe("lightning blade crackle", () => {
   it("is 30 short high bursts over 1.5 s when it ignites", () => {
-    const plan = crowSoundPlan("blade", Math.random);
+    let seed = 11;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+    const plan = crowSoundPlan("blade", rand);
     expect(plan).toHaveLength(30);
     for (const e of plan) {
       expect(e.kind).toBe("crackle");
+      expect(e.at).toBeGreaterThanOrEqual(0);
       expect(e.at + e.duration).toBeLessThanOrEqual(1.5);
+      expect(e.duration).toBeGreaterThanOrEqual(0.02);
+      expect(e.duration).toBeLessThanOrEqual(0.06);
+      expect(e.gain).toBeGreaterThanOrEqual(0.2);
+      expect(e.gain).toBeLessThanOrEqual(0.4);
     }
     expect(plan.map((e) => e.at)).toEqual([...plan.map((e) => e.at)].sort((a, b) => a - b));
   });

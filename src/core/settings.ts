@@ -13,7 +13,8 @@ export const SETTINGS_KEY = "settings";
 
 export const JUTSUS: { id: JutsuId; label: string }[] = [
   { id: "crowVanish", label: "Crow vanish" },
-  { id: "shadowClones", label: "Shadow clones" }, { id: "lightningBlade", label: "Lightning blade" },
+  { id: "shadowClones", label: "Shadow clones" },
+  { id: "lightningBlade", label: "Lightning blade" },
 ];
 const EYES: EyesStyle[] = ["mangekyo", "sharingan", "none"];
 

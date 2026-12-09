@@ -57,6 +57,7 @@ let blade = createBladeController();
 let bladeAnchorSmooth = createAnchorSmoother();
 let sparks: { spark: Spark; born: number }[] = [];
 let lastSparkMs = -Infinity;
+let shownBlade: { step: BladeStep; hand: boolean } | null = null;
 let fps = createFpsCounter();
 let crowRenderer: ReturnType<typeof createCrowRenderer> | undefined;
 let crowMs: number[] = [];
@@ -346,8 +347,10 @@ function drawBlade(frame: VideoFrame, t: number, step: BladeStep) {
     ctx.fillStyle = `rgba(4, 8, 28, ${0.45 * step.dim})`;
     ctx.fillRect(0, 0, width, height);
   }
+  shownBlade = { step, hand: false };
   if (!step.hands) return;
   const anchor = bladeAnchorSmooth.update(bladeAnchor(handPoints(frame, t), width, height), t);
+  shownBlade = { step, hand: anchor !== null };
   if (anchor && step.power > 0) {
     ctx.save();
     if (cfg.faceLight) {
@@ -1068,10 +1071,15 @@ function drawDebug(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`VANISHCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : ""}${state}${sealed ? "  SEAL" : ""}${hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : ""}${state}${sealed ? "  SEAL" : ""}${latched !== "crowVanish" || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
+  if (latched === "lightningBlade") {
+    const b = shownBlade;
+    ctx.fillText(`power ${(b?.step.power ?? 0).toFixed(2)}  dim ${(b?.step.dim ?? 0).toFixed(2)}  hand ${b?.hand ? "Y" : "N"}  model ${handLandmarker ? "on" : "off"}`, 40, 200);
+    return;
+  }
   ctx.fillText(
     `glow ${effect.glow.toFixed(2)}  vanish ${effect.vanish.toFixed(2)}  face ${effect.face ? "Y" : "N"}  seg ${effect.segmenter ? "Y" : "N"}`,
     40,
