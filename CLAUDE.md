@@ -16,6 +16,7 @@ Chrome extension (MV3, loaded unpacked, public on GitHub as KASOGIT/jutsucam, MI
 - `sounds/` is gitignored and optional: `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3` and `bladeEnd.mp3` there replace the generated sound for that cue (the user supplies them; never commit or download copyrighted audio).
 - `models/` and `fonts/` are gitignored: add a model or font by appending its URL and sha256 (and `dir` for a font) to `scripts/fetch-models.mjs`.
 - UI (`src/popup/`, `src/styles/`) follows the design lock in `.claude/rules/design.md`.
+- Logo: `src/icons/icon.svg` (token colors only) is the source; the committed PNGs are rendered from it with `rsvg-convert -w N -h N src/icons/icon.svg -o src/icons/iconN.png` for N in 16, 32, 48, 128.
 
 ## Git
 - Base branch `main`. Plans in `docs/plans/`.

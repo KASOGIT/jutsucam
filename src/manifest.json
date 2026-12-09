@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "JutsuCam",
-  "version": "0.0.23",
+  "version": "0.0.24",
   "description": "Hand seal, crows, empty room: vanish from your Google Meet camera.",
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "permissions": ["storage"],
   "content_scripts": [
     {
@@ -40,6 +41,7 @@
   },
   "action": {
     "default_title": "JutsuCam",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
     "default_popup": "popup.html"
   }
 }
