@@ -93,13 +93,79 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
         src.start(start);
         return file.duration;
       }
-      for (const e of plan) (e.kind === "caw" ? caw : e.kind === "crackle" ? crackle : e.kind === "knock" ? knock : e.kind === "rumble" ? rumble : flap)(ctx, out, noise, e, start + e.at);
+      for (const e of plan) VOICES[e.kind](ctx, out, noise, e, start + e.at);
       return SOUND_WINDOW_S[cue];
     },
     close() {
       void ctx.close();
     },
   };
+}
+
+type Voice = (ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) => void;
+
+// Energy gathering: a sine and a slightly detuned sawtooth sweeping from pitch to 3 x pitch through an opening
+// low-pass, louder as they rise, with a short release.
+function charge(ctx: AudioContext, out: AudioNode, _noise: AudioBuffer, e: SoundEvent, at: number) {
+  const end = at + e.duration;
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, at);
+  env.gain.exponentialRampToValueAtTime(e.gain, end - 0.04);
+  env.gain.linearRampToValueAtTime(0.0001, end);
+  env.connect(out);
+  const low = ctx.createBiquadFilter();
+  low.type = "lowpass";
+  low.frequency.setValueAtTime(e.pitch * 2, at);
+  low.frequency.exponentialRampToValueAtTime(e.pitch * 12, end);
+  low.connect(env);
+  for (const [type, detune, level] of [["sine", 1, 0.7], ["sawtooth", 1.006, 0.3]] as const) {
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(e.pitch * detune, at);
+    osc.frequency.exponentialRampToValueAtTime(e.pitch * 3 * detune, end);
+    const g = ctx.createGain();
+    g.gain.value = level;
+    osc.connect(g).connect(low);
+    osc.start(at);
+    osc.stop(end);
+  }
+}
+
+// A flash bang: broadband noise with an instant attack whose low-pass closes from bright to dull, over a
+// thump falling from 120 to 40 Hz.
+function bang(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
+  const end = at + e.duration;
+  const env = envelope(ctx, out, at, e, 0.003);
+  const low = ctx.createBiquadFilter();
+  low.type = "lowpass";
+  low.frequency.setValueAtTime(9000, at);
+  low.frequency.exponentialRampToValueAtTime(400, end);
+  low.connect(env);
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.connect(low);
+  src.start(at, Math.random() * (1 - e.duration));
+  src.stop(end);
+  const thump = ctx.createOscillator();
+  thump.frequency.setValueAtTime(120, at);
+  thump.frequency.exponentialRampToValueAtTime(40, end);
+  thump.connect(env);
+  thump.start(at);
+  thump.stop(end);
+}
+
+// A glass piece: a bright ping at pitch with an inharmonic partial at 2.76 x, gone fast.
+function glass(ctx: AudioContext, out: AudioNode, _noise: AudioBuffer, e: SoundEvent, at: number) {
+  const env = envelope(ctx, out, at, e, 0.002);
+  for (const [ratio, level] of [[1, 1], [2.76, 0.4]]) {
+    const osc = ctx.createOscillator();
+    osc.frequency.value = e.pitch * ratio;
+    const g = ctx.createGain();
+    g.gain.value = level;
+    osc.connect(g).connect(env);
+    osc.start(at);
+    osc.stop(at + e.duration);
+  }
 }
 
 function noiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -143,7 +209,7 @@ function caw(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEven
   hiss.stop(at + e.duration);
 }
 
-// A wing beat: a short low-passed noise whoosh.
+// A wing beat, or dust hissing: a low-passed noise whoosh.
 function flap(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
   const env = envelope(ctx, out, at, e, 0.04);
   const low = ctx.createBiquadFilter();
@@ -152,8 +218,10 @@ function flap(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEve
   low.connect(env);
   const src = ctx.createBufferSource();
   src.buffer = noise;
+  // The noise buffer lasts 1 s: a longer whoosh (the dust hiss) loops it.
+  src.loop = true;
   src.connect(low);
-  src.start(at, Math.random() * (1 - e.duration));
+  src.start(at, Math.random() * Math.max(0, 1 - e.duration));
   src.stop(at + e.duration);
 }
 
@@ -211,3 +279,5 @@ function rumble(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundE
   src.start(at);
   src.stop(at + e.duration);
 }
+
+const VOICES: Record<SoundEvent["kind"], Voice> = { caw, flap, crackle, knock, rumble, charge, bang, glass };
