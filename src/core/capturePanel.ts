@@ -16,7 +16,7 @@ export type PanelEvent =
 export const initialPanel: PanelState = { phase: "idle", remaining: 0, hasPlate: false, message: null };
 
 const COUNTDOWN = 3;
-const NO_ENGINE: PanelMessage = { kind: "error", text: "Open a Meet or Discord call with the camera on." };
+const NO_ENGINE: PanelMessage = { kind: "error", text: "Open a Meet, Discord or Teams call with the camera on." };
 const NO_PLATE: PanelMessage = { kind: "warn", text: "No empty-room photo yet: crow vanish needs one." };
 
 // Toolbar popup: a 3 s countdown lets the user step out of frame, then the engine captures the plate.
