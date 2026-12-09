@@ -7,9 +7,10 @@ export type Heart = { x: number; y: number; size: number; born: number };
 export const HEART_MS = 1200;
 export const CHARM_PINK = { r: 255, g: 120, b: 190 };
 
-const BAND_AT = [0.4, 0.62, 0.84];
+// Below the chin (about 51 % of a seated person's box), so the face stays clear.
+const BAND_AT = [0.6, 0.76, 0.92];
 const BAND_WIDTH = 1.3;
-const PUFF_R = 0.07;
+const PUFF_R = 0.055;
 const DRIFT = 0.06;
 const POP_MS = 150;
 const SETTLE_MS = 300;
