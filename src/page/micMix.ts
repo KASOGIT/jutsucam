@@ -1,13 +1,14 @@
-import { crowSoundPlan, SOUND_WINDOW_S, type SoundCue, type SoundEvent } from "../core/crowSound";
+import { SOUND_WINDOW_S, type SoundCue, type SoundEvent } from "../core/crowSound";
 import type { Pipeline } from "./hook";
 
 const RESUME_TIMEOUT_MS = 300;
 // Playback level of the user's sound files, tuned by ear in a call.
 const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1 };
 
-// play returns the cue's length in seconds; effectLevel is the peak of the effect bus right now, 0 to 1.
+// play takes the synthesized plan from the caller, so every mix plays the same one, and returns the cue's
+// length in seconds; effectLevel is the RMS of the effect bus over the last ~43 ms, 0 to 1.
 export type MicMix = Pipeline & {
-  play(cue: SoundCue, volume: number, local: { sink: string; gain: number } | null): number;
+  play(cue: SoundCue, volume: number, local: { sink: string; gain: number } | null, plan: SoundEvent[]): number;
   load(cue: SoundCue, bytes: ArrayBuffer): void;
   effectLevel(): number;
 };
@@ -64,11 +65,11 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
     effectLevel() {
       const samples = new Float32Array(meter.fftSize);
       meter.getFloatTimeDomainData(samples);
-      let peak = 0;
-      for (const v of samples) peak = Math.max(peak, Math.abs(v));
-      return peak;
+      let sum = 0;
+      for (const v of samples) sum += v * v;
+      return Math.sqrt(sum / samples.length);
     },
-    play(cue, volume, local) {
+    play(cue, volume, local, plan) {
       const start = ctx.currentTime + 0.02;
       const out = ctx.createGain();
       out.gain.value = volume;
@@ -91,7 +92,7 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
         src.start(start);
         return file.duration;
       }
-      for (const e of crowSoundPlan(cue, Math.random)) (e.kind === "caw" ? caw : e.kind === "crackle" ? crackle : flap)(ctx, out, noise, e, start + e.at);
+      for (const e of plan) (e.kind === "caw" ? caw : e.kind === "crackle" ? crackle : flap)(ctx, out, noise, e, start + e.at);
       return SOUND_WINDOW_S[cue];
     },
     close() {
