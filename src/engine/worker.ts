@@ -177,6 +177,8 @@ let subBox: Box | null = null;
 let subPuffs: PuffParticle[][] | null = null;
 let subHidden = false;
 let logSprite: OffscreenCanvas | null = null;
+// Set when the sprite threw: plate only until IDLE, so the error prints once.
+let logFailed = false;
 let stateSinceMs = 0;
 
 let lastState = "IDLE";
@@ -965,6 +967,7 @@ function drawSubstitution(frame: VideoFrame, t: number, state: VanishState, step
 }
 
 function drawLogAt(rect: { x: number; y: number; w: number; h: number }, dy: number, angle: number) {
+  if (logFailed) return;
   const w = Math.max(1, Math.round(rect.w));
   const h = Math.max(1, Math.round(rect.h));
   try {
@@ -975,6 +978,7 @@ function drawLogAt(rect: { x: number; y: number; w: number; h: number }, dy: num
   } catch (err) {
     logError(`log sprite failed, plate only: ${err}`);
     logSprite = null;
+    logFailed = true;
     return;
   }
   ctx.save();
@@ -1236,7 +1240,8 @@ function draw(frame: VideoFrame, t: number) {
     dissolveLock.reset();
     smoothBuf = undefined;
     dissolveNoise = null;
-    if (state === "VANISHED") {
+    // The substitution's plate took its colour at the swap, with the segmenter off since: no second rebuild.
+    if (state === "VANISHED" && latched !== "substitution") {
       // The empty room takes its final color at once, small residual included, and keeps it.
       matchedAtMs = -Infinity;
       matchedGain = [0, 0, 0];
@@ -1247,6 +1252,7 @@ function draw(frame: VideoFrame, t: number) {
       resetBlade();
       subBox = null;
       subPuffs = null;
+      logFailed = false;
     }
     const volume = cueVolume(settings.sound);
     if (volume !== null && (state === "VANISH" || state === "REAPPEAR")) {
