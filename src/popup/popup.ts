@@ -12,6 +12,7 @@ const countdown = $("countdown");
 const message = $("message");
 const button = $<HTMLButtonElement>("capture");
 const debug = $<HTMLInputElement>("debug");
+const consoleLogs = $<HTMLInputElement>("console-logs");
 const eyes = $<HTMLSelectElement>("eyes");
 const crows = $<HTMLInputElement>("crows");
 const genjutsu = $<HTMLInputElement>("genjutsu");
@@ -24,7 +25,7 @@ const sound = $<HTMLInputElement>("sound");
 const volume = $<HTMLInputElement>("volume");
 const volumeValue = $<HTMLOutputElement>("volume-value");
 const settingsError = $("settings-error");
-const controls = [debug, eyes, crows, genjutsu, chakra, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
+const controls = [debug, consoleLogs, eyes, crows, genjutsu, chakra, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
 
 let state = initialPanel;
 let plateKnown = false;
@@ -98,6 +99,7 @@ let settings: Settings = DEFAULT_SETTINGS;
 
 function showSettings() {
   debug.checked = settings.debugOverlay;
+  consoleLogs.checked = settings.consoleLogs;
   const crow = settings.jutsus.crowVanish;
   eyes.value = crow.eyes;
   crows.checked = crow.crows;
@@ -153,6 +155,7 @@ function load() {
 }
 load();
 debug.addEventListener("change", () => save({ ...settings, debugOverlay: debug.checked }));
+consoleLogs.addEventListener("change", () => save({ ...settings, consoleLogs: consoleLogs.checked }));
 eyes.addEventListener("change", () => save(crowWith({ eyes: eyes.value as EyesStyle })));
 crows.addEventListener("change", () => save(crowWith({ crows: crows.checked })));
 genjutsu.addEventListener("change", () => save(crowWith({ genjutsu: genjutsu.checked })));

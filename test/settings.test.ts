@@ -4,6 +4,7 @@ import { applyJutsu, cueVolume, DEFAULT_SETTINGS, readSettings } from "../src/co
 
 const defaults = {
   debugOverlay: false,
+  consoleLogs: false,
   sound: { enabled: true, volume: 1, monitor: true },
   jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true }, lightningBlade: { dim: true, faceLight: true, sparks: true } },
 };
@@ -19,9 +20,15 @@ describe("readSettings", () => {
     expect(readSettings({ debugOverlay: true })).toEqual({ ...defaults, debugOverlay: true });
   });
 
+  it("keeps console logs off unless stored on, independent of the overlay", () => {
+    expect(readSettings({ consoleLogs: true })).toEqual({ ...defaults, consoleLogs: true });
+    expect(readSettings({ debugOverlay: true }).consoleLogs).toBe(false);
+  });
+
   it("reads every stored value", () => {
     const stored = {
       debugOverlay: true,
+      consoleLogs: true,
       sound: { enabled: false, volume: 0.4, monitor: false },
       jutsus: { crowVanish: { crows: false, genjutsu: false, eyes: "none" }, shadowClones: { chakra: false }, lightningBlade: { dim: false, faceLight: true, sparks: false } },
     };
@@ -45,6 +52,7 @@ describe("readSettings", () => {
   it("takes the default for any field of the wrong type, and for an unknown jutsu or eyes style", () => {
     expect(readSettings({ debugOverlay: "true" })).toEqual(defaults);
     expect(readSettings({ debugOverlay: 1 })).toEqual(defaults);
+    expect(readSettings({ consoleLogs: "true" })).toEqual(defaults);
     expect(readSettings("on")).toEqual(defaults);
     expect(readSettings(null)).toEqual(defaults);
     expect(readSettings({ sound: "off", jutsus: null })).toEqual(defaults);

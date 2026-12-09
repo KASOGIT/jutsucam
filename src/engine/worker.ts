@@ -57,7 +57,7 @@ const newGestureDetector = () => createGestureDetector({ enter: 0.25, hold: 0.35
 let mustRelease = false;
 let gestures = newGestureDetector();
 let shownGesture: { hands: number; rows: { jutsu: RecordedJutsu; hands: number; distance: number; gap: number }[] } | null = null;
-const gesturesLoading = gestureStore.load().then(setRecordings, (err) => log(`gestures not loaded: ${err}`));
+const gesturesLoading = gestureStore.load().then(setRecordings, (err) => logError(`gestures not loaded: ${err}`));
 let plate: Plate | null = null;
 let plateCanvas: OffscreenCanvas | null = null;
 const plateLoading = plates.load().then(setPlate);
@@ -179,7 +179,7 @@ function resetSession() {
   gestures = newGestureDetector();
   candidate = null;
   // Another Meet tab may have recorded while this camera was off.
-  gestureStore.load().then(setRecordings, (err) => log(`gestures not loaded: ${err}`));
+  gestureStore.load().then(setRecordings, (err) => logError(`gestures not loaded: ${err}`));
   // A capture asked for in the previous session must not grab the first frame of the next one.
   for (const id of pendingCaptures) replyPlate(id, null);
   pendingCaptures = [];
@@ -218,7 +218,9 @@ function resetSession() {
 }
 
 const send = (msg: EngineMessage, transfer: Transferable[] = []) => port?.postMessage(msg, transfer);
-const log = (message: string) => send({ type: "log", message });
+const log = (message: string) => settings.consoleLogs && send({ type: "log", message });
+// A caught failure that turns a feature off: printed whatever the console logs setting.
+const logError = (message: string) => send({ type: "log", message, level: "error" });
 const fail = (err: unknown) => send({ type: "error", message: String(err) });
 
 function setPlate(next: Plate | null) {
@@ -318,7 +320,7 @@ async function loadModels() {
       }),
     );
   } catch (err) {
-    log(`vision models unavailable: ${err}`);
+    logError(`vision models unavailable: ${err}`);
   }
 }
 
@@ -331,7 +333,7 @@ function faceLandmarks(frame: VideoFrame, t: number): NormalizedLandmark[] | nul
     faceInputCtx.drawImage(frame, 0, 0, FACE_WIDTH, height);
     return faceLandmarker.detectForVideo(faceInput, t).faceLandmarks[0] ?? null;
   } catch (err) {
-    log(`face landmarker failed, glow off: ${err}`);
+    logError(`face landmarker failed, glow off: ${err}`);
     dispose(faceLandmarker);
     faceLandmarker = null;
     return null;
@@ -349,7 +351,7 @@ function handPoints(frame: VideoFrame, t: number): NormalizedLandmark[][] {
     handInputCtx.drawImage(frame, 0, 0, HAND_WIDTH, height);
     return handLandmarker.detectForVideo(handInput, t).landmarks;
   } catch (err) {
-    log(`hand landmarker failed, blade off: ${err}`);
+    logError(`hand landmarker failed, blade off: ${err}`);
     dispose(handLandmarker);
     handLandmarker = null;
     return [];
@@ -459,7 +461,7 @@ function ensureCrowRenderer() {
     });
     log(crowRenderer ? "crow renderer ready" : "crow renderer: no WebGL2, crows off");
   } catch (err) {
-    log(`crow renderer failed: ${err}`);
+    logError(`crow renderer failed: ${err}`);
     crowRenderer = null;
   }
 }
@@ -555,7 +557,7 @@ function drawSprites(effect: Effect, reverse: boolean) {
     try {
       ctx.drawImage(crowRenderer.render(crowData, count, canvas.width, canvas.height), 0, 0);
     } catch (err) {
-      log(`crow render failed, crows off: ${err}`);
+      logError(`crow render failed, crows off: ${err}`);
       crowRenderer = null;
     }
   }
@@ -835,7 +837,7 @@ function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
   try {
     cut = cutOut(frame, t);
   } catch (err) {
-    log(`segmenter failed, clones off: ${err}`);
+    logError(`segmenter failed, clones off: ${err}`);
     dispose(segmenter);
     segmenter = null;
   }
@@ -900,7 +902,7 @@ function drawPuffs(step: CloneStep) {
   try {
     ctx.drawImage(crowRenderer.render(crowData, count, canvas.width, canvas.height), 0, 0);
   } catch (err) {
-    log(`crow render failed, smoke off: ${err}`);
+    logError(`crow render failed, smoke off: ${err}`);
     crowRenderer = null;
   }
 }
@@ -921,7 +923,7 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
     masked = segment(frame, t, effect.vanish);
   } catch (err) {
     // Inference can fail after a successful load (GPU context lost): drop the segmenter, keep the feed.
-    log(`segmenter failed, reveal off: ${err}`);
+    logError(`segmenter failed, reveal off: ${err}`);
     if (segmenter) dispose(segmenter);
     segmenter = null;
   }
@@ -1073,7 +1075,7 @@ function startSigner() {
       log("hand-sign model ready");
     } else if (msg.type === "failed") {
       signerState = "failed";
-      log(`hand-sign model failed: ${msg.message}`);
+      logError(`hand-sign model failed: ${msg.message}`);
     } else if (msg.id === pendingSignId) {
       pendingSignId = null;
       if (msg.type === "error") return fail(msg.message);
@@ -1084,7 +1086,7 @@ function startSigner() {
   };
   signer.onerror = (event) => {
     signerState = "failed";
-    log(`hand-sign worker error: ${event.message}`);
+    logError(`hand-sign worker error: ${event.message}`);
   };
 }
 
@@ -1329,6 +1331,7 @@ function sendSoundFiles(to: MessagePort) {
 self.onmessage = (event: MessageEvent) => {
   if (event.data?.type === SETTINGS) {
     settings = event.data.settings;
+    send({ type: "logs", on: settings.consoleLogs });
     return;
   }
   if (event.data?.type === GESTURE_STATUS || event.data?.type === GESTURE_RECORD) {
@@ -1346,6 +1349,7 @@ self.onmessage = (event: MessageEvent) => {
   port.onmessage = onPortMessage;
   // A VideoFrame from another agent cluster cannot be deserialized here: tell the page to copy pixels.
   port.onmessageerror = () => send({ type: "probe", ok: false });
+  send({ type: "logs", on: settings.consoleLogs });
   log("worker connected");
   sendSoundFiles(port);
   if (!signer) startSigner();
