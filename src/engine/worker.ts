@@ -110,7 +110,7 @@ const CAMERA_LIVE_MS = 1000;
 const PREVIEW_WIDTH = 240;
 // The camera may change resolution after the capture: a plate of another aspect counts as missing.
 const hasPlate = () => plate !== null && plateFits(plate, canvas.width, canvas.height);
-let machine = createVanishStateMachine({ hasPlate });
+let machine = createVanishStateMachine({ canArm: hasPlate });
 let effects = createEffectController();
 
 let lastState = "IDLE";
@@ -125,7 +125,7 @@ function resetSession() {
   seal = createSignSealDetector();
   freshSign = null;
   shownSign = null;
-  machine = createVanishStateMachine({ hasPlate });
+  machine = createVanishStateMachine({ canArm: hasPlate });
   effects = createEffectController();
   fps = createFpsCounter();
   signMs = [];

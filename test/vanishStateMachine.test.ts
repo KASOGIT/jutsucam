@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createVanishStateMachine } from "../src/core/vanishStateMachine";
 
-const withPlate = () => createVanishStateMachine({ hasPlate: () => true });
+const withPlate = () => createVanishStateMachine({ canArm: () => true });
 
 // Reach a state with the seal held from t=0: CHARGING at 150, VANISH at 1150, VANISHED at 3650.
 function toVanished() {
@@ -15,7 +15,7 @@ function toVanished() {
 
 describe("vanishStateMachine", () => {
   it("stays IDLE without a plate", () => {
-    const sm = createVanishStateMachine({ hasPlate: () => false });
+    const sm = createVanishStateMachine({ canArm: () => false });
     for (let t = 0; t <= 5000; t += 10) expect(sm.update(true, t)).toBe("IDLE");
   });
 

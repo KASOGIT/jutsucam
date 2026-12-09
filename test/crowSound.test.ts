@@ -8,7 +8,7 @@ describe("crowSoundPlan", () => {
     const count = (cue: "vanish" | "reappear", kind: string) => crowSoundPlan(cue, Math.random).filter((e) => e.kind === kind).length;
     expect([count("vanish", "caw"), count("vanish", "flap")]).toEqual([4, 14]);
     expect([count("reappear", "caw"), count("reappear", "flap")]).toEqual([2, 10]);
-    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2 });
+    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5 });
   });
 
   it("gives caws 0.25 to 0.4 s, 600 to 900 Hz and gain 0.3 to 0.45", () => {
@@ -41,5 +41,13 @@ describe("crowSoundPlan", () => {
   it("lists the events in time order", () => {
     const plan = crowSoundPlan("vanish", Math.random);
     expect(plan.map((e) => e.at)).toEqual([...plan.map((e) => e.at)].sort((a, b) => a - b));
+  });
+});
+
+describe("clone smoke poof", () => {
+  it("is one low noise burst of 0.35 s at the cue, for the appear and the pop", () => {
+    for (const cue of ["clones", "clonesPop"] as const) {
+      expect(crowSoundPlan(cue, Math.random)).toEqual([{ at: 0, kind: "flap", duration: 0.35, pitch: 0, gain: 0.6 }]);
+    }
   });
 });

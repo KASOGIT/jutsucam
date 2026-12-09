@@ -1,8 +1,8 @@
-export type SoundCue = "vanish" | "reappear";
+export type SoundCue = "vanish" | "reappear" | "clones" | "clonesPop";
 export type SoundEvent = { at: number; kind: "caw" | "flap"; duration: number; pitch: number; gain: number };
 
-export const SOUND_WINDOW_S: Record<SoundCue, number> = { vanish: 2.5, reappear: 2 };
-const COUNTS: Record<SoundCue, { caws: number; flaps: number }> = { vanish: { caws: 4, flaps: 14 }, reappear: { caws: 2, flaps: 10 } };
+export const SOUND_WINDOW_S: Record<SoundCue, number> = { vanish: 2.5, reappear: 2, clones: 0, clonesPop: 0 };
+const COUNTS: Record<SoundCue, { caws: number; flaps: number }> = { vanish: { caws: 4, flaps: 14 }, reappear: { caws: 2, flaps: 10 }, clones: { caws: 0, flaps: 0 }, clonesPop: { caws: 0, flaps: 0 } };
 const FLAP_S = 0.12;
 
 // Times in seconds from the cue; every sound ends inside the cue's window.
