@@ -48,6 +48,11 @@ describe("jutsuStatus", () => {
     expect(jutsuStatus("substitution", { substitution: { hands: 1 } }, false)).toBe("recorded, 1 hand, needs room photo");
     expect(jutsuStatus("substitution", {}, true)).toBe("not recorded");
   });
+
+  it("does not ask the fireball for the room photo", () => {
+    expect(jutsuStatus("fireball", {}, false)).toBe("not recorded");
+    expect(jutsuStatus("fireball", { fireball: { hands: 2 } }, false)).toBe("recorded, 2 hands");
+  });
 });
 
 describe("readEngineStatus", () => {
@@ -58,6 +63,7 @@ describe("readEngineStatus", () => {
     });
     expect(readEngineStatus({}, false)).toEqual({ gestures: {}, plate: false });
     expect(readEngineStatus({ substitution: { samples: 30, hands: 2 } }, true)).toEqual({ gestures: { substitution: { hands: 2 } }, plate: true });
+    expect(readEngineStatus({ fireball: { samples: 30, hands: 1 } }, true)).toEqual({ gestures: { fireball: { hands: 1 } }, plate: true });
   });
 
   it("keeps each part unknown (null) when nothing usable is stored for it", () => {

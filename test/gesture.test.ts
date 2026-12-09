@@ -86,6 +86,7 @@ describe("readRecordings", () => {
   it("keeps valid samples of the recorded jutsus", () => {
     expect(readRecordings({ crowVanish: [good], shadowClones: [good], lightningBlade: [good] })).toEqual({ crowVanish: [good], shadowClones: [good], lightningBlade: [good] });
     expect(readRecordings({ substitution: [good] })).toEqual({ substitution: [good] });
+    expect(readRecordings({ fireball: [good] })).toEqual({ fireball: [good] });
   });
 
   it("drops anything else", () => {
