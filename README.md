@@ -17,6 +17,8 @@ Chrome extension that turns hand gestures into effects on your camera in Google 
 | <img src="docs/media/crow-vanish.gif" alt="Crow vanish: red eyes, crows, then the empty room"> | <img src="docs/media/shadow-clones.gif" alt="Shadow clones: copies appear on each side"> |
 | **Lightning blade** | **Substitution** |
 | <img src="docs/media/lightning-blade.gif" alt="Lightning blade: lightning between the hands, then in the raised hand"> | <img src="docs/media/substitution.gif" alt="Substitution: a puff of smoke, then a log where the user sat"> |
+| **Fireball** | |
+| <img src="docs/media/fireball.gif" alt="Fireball: fire gathers at the mouth, then a fireball bursts on the screen"> | |
 
 <img src="docs/media/popup.png" width="320" alt="JutsuCam popup: Jutsus tab with Crow vanish open">
 
