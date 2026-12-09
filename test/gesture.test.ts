@@ -87,6 +87,7 @@ describe("readRecordings", () => {
     expect(readRecordings({ crowVanish: [good], shadowClones: [good], lightningBlade: [good] })).toEqual({ crowVanish: [good], shadowClones: [good], lightningBlade: [good] });
     expect(readRecordings({ substitution: [good] })).toEqual({ substitution: [good] });
     expect(readRecordings({ fireball: [good] })).toEqual({ fireball: [good] });
+    expect(readRecordings({ hologram: [good] })).toEqual({ hologram: [good] });
   });
 
   it("drops anything else", () => {

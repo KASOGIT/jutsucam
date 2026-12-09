@@ -8,7 +8,7 @@ describe("crowSoundPlan", () => {
     const count = (cue: "vanish" | "reappear", kind: string) => crowSoundPlan(cue, Math.random).filter((e) => e.kind === kind).length;
     expect([count("vanish", "caw"), count("vanish", "flap")]).toEqual([4, 14]);
     expect([count("reappear", "caw"), count("reappear", "flap")]).toEqual([2, 10]);
-    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5, fireballCharge: 1, fireball: 2.5, fireballEnd: 0.5 });
+    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5, fireballCharge: 1, fireball: 2.5, fireballEnd: 0.5, hologram: 0.8, hologramEnd: 0.3 });
   });
 
   it("gives caws 0.25 to 0.4 s, 600 to 900 Hz and gain 0.3 to 0.45", () => {
@@ -64,6 +64,20 @@ describe("substitution", () => {
 
   it("only poofs on the return", () => {
     expect(crowSoundPlan("substitutionEnd", Math.random)).toEqual([poof]);
+  });
+});
+
+describe("hologram", () => {
+  it("hums as it forms, with static crackling inside the cue", () => {
+    const plan = crowSoundPlan("hologram", Math.random);
+    expect(plan.filter((e) => e.kind === "rumble")).toEqual([{ at: 0, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.4 }]);
+    const crackles = plan.filter((e) => e.kind === "crackle");
+    expect(crackles).toHaveLength(12);
+    for (const e of crackles) expect(e.at + e.duration).toBeLessThanOrEqual(0.8);
+  });
+
+  it("ends on one short burst of static", () => {
+    expect(crowSoundPlan("hologramEnd", Math.random)).toEqual([{ at: 0, kind: "crackle", duration: 0.3, pitch: 0, gain: 0.4 }]);
   });
 });
 
