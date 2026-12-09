@@ -1,5 +1,5 @@
 import { FaceLandmarker, FilesetResolver, HandLandmarker, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
-import { type Anchor, createAnchorSmoother, createBladeAnchor, createBladeController, handArcs, type BladeStep, type Spark, sparkFrame, spawnSparks } from "../core/blade";
+import { type Anchor, createAnchorSmoother, createBladeAnchor, type Point, createBladeController, handArcs, type BladeStep, type Spark, sparkFrame, spawnSparks } from "../core/blade";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
 import { applyGain, backgroundGain, createGainTracker, smoothMask, type Gain } from "../core/plateMatch";
@@ -22,6 +22,8 @@ import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
+import { aimCorner, convexHull, type Corner, cornerPoint, createDustCubeController, CUBE_EDGES, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, pointDirection, prismVertices, spawnMotes } from "../core/dustCube";
+import { mulberry32 } from "../core/random";
 import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
@@ -219,6 +221,26 @@ let holoLite = false;
 let holoBox: Box | null = null;
 let holoFace: Box | null = null;
 let cloudSprite: OffscreenCanvas | undefined;
+// Dust cube: its own clasp anchor, the anchor and corner frozen once aimed, the path and dust times on a
+// small grid, the void drawn at grid size, the person cut out over it, the motes, and a lighter mode.
+const dustCube = createDustCubeController();
+const cubeHands = createBladeAnchor();
+const cubeSmooth = createAnchorSmoother();
+let cubeAnchor: Anchor | null = null;
+let cubeCorner: Corner | null = null;
+let cubeRoll = 0;
+let cubePath: Float32Array | undefined;
+let cubeTimes: Float32Array | null = null;
+let cubeAlpha: Uint8ClampedArray | undefined;
+let cubeVoidPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
+const cubeVoid = new OffscreenCanvas(1, 1);
+const cubeVoidCtx = cubeVoid.getContext("2d")!;
+const cubePerson = new OffscreenCanvas(1, 1);
+const cubePersonCtx = cubePerson.getContext("2d")!;
+let cubeMotes: Mote[] = [];
+let cubeDustStartMs: number | null = null;
+let dustMs: number[] = [];
+let dustLite = false;
 
 let lastState = "IDLE";
 let tomoeSpin = createTomoeSpin();
@@ -246,6 +268,7 @@ function resetSession() {
   // A slow machine stays on gradients for the whole camera session, not just the fireball that tripped it.
   fireLite = false;
   holoLite = false;
+  dustLite = false;
   latched = "crowVanish";
   resetClones();
   fps = createFpsCounter();
@@ -258,6 +281,7 @@ function resetSession() {
   cloneMs = [];
   fireMs = [];
   holoMs = [];
+  dustMs = [];
   boltOrigins = null;
   crows = null;
   feathers = null;
@@ -1105,6 +1129,194 @@ function drawRingEye(eye: SharinganEye) {
   ctx.restore();
 }
 
+const DUST_LITE_MS = 8;
+// The dust grid: this many cells across, rows to the frame's aspect.
+const DUST_GRID = 160;
+const DUST_NOISE = 0.35;
+const MOTES = 600;
+const MOTES_LITE = 150;
+const CUBE_GLASS = "220, 240, 255";
+// The void left where the room turned to dust.
+const VOID_RGB = [6, 6, 14];
+const CUBE_FACES = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+
+function resetDustCube() {
+  cubeHands.reset();
+  cubeSmooth.reset();
+  cubeAnchor = null;
+  cubeCorner = null;
+  cubeTimes = null;
+  cubeMotes = [];
+  cubeDustStartMs = null;
+  sizeTo(cubePerson, 1, 1);
+}
+
+// A glass cube grows between the clasped hands, is aimed, stretches into a prism to the corner, flashes, and
+// the room inside the prism crumbles into white motes over a dark void; the person stays on top.
+function drawDustCube(frame: VideoFrame, t: number, step: DustCubeStep, hands: NormalizedLandmark[][], gesture: boolean) {
+  if (step.cube <= 0 && step.void <= 0) return;
+  const { width, height } = canvas;
+  if (step.hands) {
+    const anchor = cubeSmooth.update(cubeHands.update(hands, width, height, t, gesture), t);
+    if (anchor) cubeAnchor = anchor;
+    // The cube turns slowly while it forms and keeps its last angle once it leaves the hands.
+    cubeRoll = 0.15 + 0.25 * Math.sin(t / 700);
+  }
+  const anchor = cubeAnchor ?? launchPoint(null, width, height);
+  if (step.aim) cubeCorner = aimCorner(anchor, pointDirection(hands, width, height), width, height, cubeCorner);
+  cubeCorner ??= aimCorner(anchor, null, width, height, null);
+  const corner = cornerPoint(cubeCorner, width, height);
+  // The extended prism, and the room inside it turning to dust.
+  let drawMs = 0;
+  if (step.extend >= 1 && step.void > 0) {
+    let start = performance.now();
+    const gw = DUST_GRID;
+    const gh = Math.max(1, Math.round((DUST_GRID * height) / width));
+    if (!cubeTimes) {
+      const k = gw / width;
+      const hull = convexHull(prismVertices(anchor, corner, 1, cubeRoll).map((p) => ({ x: p.x * k, y: p.y * k })));
+      cubePath = pathMask(hull, gw, gh, cubePath);
+      cubeTimes = dustTimes(cubePath, gw, gh, { x: anchor.x * k, y: anchor.y * k }, { x: corner.x * k, y: corner.y * k }, DUST_NOISE);
+      cubeMotes = spawnMotes(cubeTimes, gw, gh, dustLite ? MOTES_LITE : MOTES, mulberry32(Math.floor(t)));
+    }
+    if (step.dust > 0) cubeDustStartMs ??= t;
+    const dust = (cubeAlpha = dustAlpha(cubeTimes, step.dust, cubeAlpha));
+    cubeVoidPixels = cubeVoidPixels && cubeVoidPixels.length === dust.length * 4 ? cubeVoidPixels : new Uint8ClampedArray(dust.length * 4);
+    for (let i = 0; i < dust.length; i++) {
+      cubeVoidPixels[i * 4] = VOID_RGB[0];
+      cubeVoidPixels[i * 4 + 1] = VOID_RGB[1];
+      cubeVoidPixels[i * 4 + 2] = VOID_RGB[2];
+      cubeVoidPixels[i * 4 + 3] = dust[i];
+    }
+    sizeTo(cubeVoid, gw, gh);
+    cubeVoidCtx.putImageData(new ImageData(cubeVoidPixels, gw, gh), 0, 0);
+    ctx.save();
+    ctx.globalAlpha = step.void;
+    ctx.drawImage(cubeVoid, 0, 0, width, height);
+    ctx.restore();
+    drawMs += performance.now() - start;
+    drawPersonOver(frame, t, step.void);
+    start = performance.now();
+    if (cubeDustStartMs !== null) drawMotes(t - cubeDustStartMs, step.void);
+    drawMs += performance.now() - start;
+  }
+  const start = performance.now();
+  // In the hands the cube grows; once it has left them, it fades with the void.
+  const grow = step.extend > 0 ? 1 : step.cube;
+  const alpha = step.extend > 0 ? step.cube : 1;
+  if (grow > 0 && alpha > 0) drawPrism({ ...anchor, r: anchor.r * grow }, corner, step.extend, alpha, step.extend > 0 ? 0 : step.cube);
+  if (step.flash > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.7 * step.flash})`;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+  dustMs.push(drawMs + performance.now() - start);
+}
+
+// The live person cut out over the void, fading back into the frame with it.
+function drawPersonOver(frame: VideoFrame, t: number, level: number) {
+  if (!segmenter) return;
+  let masked = false;
+  try {
+    segmentMask(frame, t, (confidence, mask) => {
+      sizeTo(cutMask, mask.width, mask.height);
+      cutPixels = cutoutAlpha(confidence, cutPixels);
+      cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
+      masked = true;
+    });
+  } catch (err) {
+    logError(`segmenter failed, dust cube person off: ${err}`);
+    dispose(segmenter);
+    segmenter = null;
+  }
+  if (!masked) return;
+  const { width, height } = canvas;
+  sizeTo(cubePerson, width, height);
+  const g = cubePersonCtx;
+  g.globalCompositeOperation = "copy";
+  g.drawImage(cutMask, 0, 0, width, height);
+  g.globalCompositeOperation = "source-in";
+  g.drawImage(frame, 0, 0, width, height);
+  g.globalCompositeOperation = "source-over";
+  ctx.save();
+  ctx.globalAlpha = level;
+  ctx.drawImage(cubePerson, 0, 0);
+  ctx.restore();
+}
+
+function drawMotes(clockMs: number, level: number) {
+  const { width, height } = canvas;
+  const size = Math.max(2, width / 400);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.fillStyle = "rgb(235, 240, 255)";
+  for (const mote of cubeMotes) {
+    const f = moteFrame(mote, clockMs - mote.at * DUST_MS);
+    if (!f) continue;
+    ctx.globalAlpha = f.alpha * level;
+    ctx.fillRect(f.x * width - size / 2, f.y * height - size / 2, size, size);
+  }
+  ctx.restore();
+}
+
+// The glass: faint pale faces, thin bright edges, and a white core in the hands that becomes a streak
+// along the prism once it extends.
+function drawPrism(anchor: Anchor, corner: Point, u: number, alpha: number, core: number) {
+  const v = prismVertices(anchor, corner, u, cubeRoll);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = alpha;
+  CUBE_FACES.forEach((face, i) => {
+    ctx.fillStyle = `rgba(${CUBE_GLASS}, ${i === 0 ? 0.14 : 0.07})`;
+    ctx.beginPath();
+    face.forEach((k, j) => (j ? ctx.lineTo(v[k].x, v[k].y) : ctx.moveTo(v[k].x, v[k].y)));
+    ctx.closePath();
+    ctx.fill();
+  });
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+  ctx.lineWidth = Math.max(1.5, anchor.r * 0.04);
+  if (!dustLite) {
+    ctx.shadowColor = "rgba(200, 230, 255, 0.9)";
+    ctx.shadowBlur = anchor.r * 0.3;
+  }
+  ctx.beginPath();
+  for (const [a, b] of CUBE_EDGES) {
+    ctx.moveTo(v[a].x, v[a].y);
+    ctx.lineTo(v[b].x, v[b].y);
+  }
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  if (core > 0) {
+    const r = anchor.r * 1.1 * core;
+    const glow = ctx.createRadialGradient(anchor.x, anchor.y, 0, anchor.x, anchor.y, Math.max(1, r));
+    glow.addColorStop(0, "rgba(255, 255, 255, 1)");
+    glow.addColorStop(0.35, "rgba(255, 255, 255, 0.8)");
+    glow.addColorStop(1, "rgba(220, 240, 255, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(anchor.x - r, anchor.y - r, r * 2, r * 2);
+  }
+  if (u > 0) {
+    const far = { x: (v[4].x + v[6].x) / 2, y: (v[4].y + v[6].y) / 2 };
+    const streak = ctx.createLinearGradient(anchor.x, anchor.y, far.x, far.y);
+    streak.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+    streak.addColorStop(0.6, "rgba(235, 245, 255, 0.4)");
+    streak.addColorStop(1, "rgba(220, 240, 255, 0)");
+    ctx.strokeStyle = streak;
+    ctx.lineCap = "round";
+    for (const [w, a] of [[anchor.r * 1.4, 0.35], [anchor.r * 0.5, 1]]) {
+      ctx.globalAlpha = alpha * a;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(anchor.x, anchor.y);
+      ctx.lineTo(far.x, far.y);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
   if (!step.segmenter || !segmenter) return;
   const start = performance.now();
@@ -1620,7 +1832,7 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
   }
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
-  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram" && jutsu !== "dustCube") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
   const now = performance.now();
@@ -1761,9 +1973,10 @@ const CUES: Record<JutsuId, [SoundCue, SoundCue]> = {
   substitution: ["substitution", "substitutionEnd"],
   fireball: ["fireball", "fireballEnd"],
   hologram: ["hologram", "hologramEnd"],
+  dustCube: ["dustCube", "dustCubeEnd"],
 };
 // Played as the charge starts, for the jutsus that have one.
-const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge" };
+const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge", dustCube: "dustCubeCharge" };
 
 function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
@@ -1789,7 +2002,9 @@ function draw(frame: VideoFrame, t: number) {
   // One hand model run per frame, shared by the blade, the recorder and the gestures; in IDLE, with
   // nothing else needing it, the gestures alone run it at most every 100 ms (the grace covers the rest).
   const idle = lastState === "IDLE";
-  const needHands = recording !== null || (latched === "lightningBlade" && !idle);
+  // The dust cube needs them only while it forms and is aimed (the first 300 ms of VANISH).
+  const cubeAiming = latched === "dustCube" && (lastState === "CHARGING" || (lastState === "VANISH" && t - stateSinceMs < 300));
+  const needHands = recording !== null || (latched === "lightningBlade" && !idle) || cubeAiming;
   const gesturesOn = Object.keys(templates).length > 0;
   const runHands = needHands || (gesturesOn && (!idle || t - lastHandRunMs >= IDLE_HAND_MS));
   if (runHands) lastHandRunMs = t;
@@ -1813,6 +2028,7 @@ function draw(frame: VideoFrame, t: number) {
   const subStep = substitution.update(state, t);
   const fireStep = fireball.update(state, t);
   const holoStep = hologram.update(state, t);
+  const cubeStep = dustCube.update(state, t);
   if (state !== lastState) {
     stateSinceMs = t;
     dissolveLock.reset();
@@ -1836,6 +2052,7 @@ function draw(frame: VideoFrame, t: number) {
       sizeTo(holoLayer, 1, 1);
       holoBox = null;
       holoFace = null;
+      resetDustCube();
     }
     const volume = cueVolume(settings.sound);
     const chargeCue = state === "CHARGING" ? CHARGE_CUES[latched] : undefined;
@@ -1862,6 +2079,8 @@ function draw(frame: VideoFrame, t: number) {
     drawFireball(frame, t, fireStep);
   } else if (latched === "hologram") {
     drawHologram(frame, t, holoStep);
+  } else if (latched === "dustCube") {
+    drawDustCube(frame, t, cubeStep, hands, gesture !== null);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }
@@ -1885,7 +2104,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
-const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire", hologram: "holo" };
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire", hologram: "holo", dustCube: "cube" };
 
 // Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
 // distance to the live pose and the longest stretch in the last 5 s where the live count differed.
@@ -1918,7 +2137,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`JUTSUCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : latched === "dustCube" ? "CUBE " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(templates.crowVanish ? "sign replaced by gesture" : shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
@@ -1938,10 +2157,14 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
 function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, ${shownFps} fps`);
     if (!fireLite && fireMs.length && Number(avg(fireMs)) > FIRE_LITE_MS) {
       fireLite = true;
       log(`fire over ${FIRE_LITE_MS} ms a frame: flames off, gradients only`);
+    }
+    if (!dustLite && dustMs.length && Number(avg(dustMs)) > DUST_LITE_MS) {
+      dustLite = true;
+      log(`dust cube over ${DUST_LITE_MS} ms a frame: fewer motes, no edge glow`);
     }
     if (!holoLite && holoMs.length && Number(avg(holoMs)) > HOLO_LITE_MS) {
       holoLite = true;
@@ -1956,6 +2179,7 @@ function report(t: number) {
     cloneMs = [];
     fireMs = [];
     holoMs = [];
+    dustMs = [];
     lastReportMs = t;
   }
 }
@@ -2000,7 +2224,7 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 let soundFiles: Promise<[SoundCue, ArrayBuffer][]> | null = null;
 const loadSoundFiles = () =>
   Promise.all(
-    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd", "hologram", "hologramEnd"] as const).map((cue) =>
+    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd", "hologram", "hologramEnd", "dustCubeCharge", "dustCube", "dustCubeEnd"] as const).map((cue) =>
       fetch(`sounds/${cue}.mp3`)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null)

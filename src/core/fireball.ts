@@ -58,8 +58,8 @@ export function createFireballController() {
   };
 }
 
-// The burst ends the cast: VANISHED goes straight on to the smoke.
-export const autoEndMs = (jutsu: JutsuId): number | null => (jutsu === "fireball" ? 0 : null);
+// Self-ending jutsus: the fireball's burst goes straight on to the smoke; the dust cube's void holds 800 ms.
+export const autoEndMs = (jutsu: JutsuId): number | null => (jutsu === "fireball" ? 0 : jutsu === "dustCube" ? 800 : null);
 
 export function mouthAnchor(landmarks: Point[] | null, width: number, height: number): Anchor | null {
   if (!landmarks || landmarks.length < MESH_POINTS) return null;
