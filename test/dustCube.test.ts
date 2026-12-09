@@ -184,6 +184,10 @@ describe("convexHull", () => {
   it("is empty for no points", () => {
     expect(convexHull([])).toEqual([]);
   });
+
+  it("drops a point on an edge", () => {
+    expect(convexHull([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }])).toHaveLength(4);
+  });
 });
 
 const W = 10;
@@ -277,5 +281,14 @@ describe("motes", () => {
     expect(b.x).toBeGreaterThan(a.x);
     expect(b.y).toBeLessThan(a.y);
     expect(moteFrame(mote, 900)).toBeNull();
+  });
+});
+
+describe("pathMask winding", () => {
+  it("fills the same cells for either winding and for the hull of the corners", () => {
+    const cw = Array.from(pathMask(square, W, H));
+    expect(Array.from(pathMask([...square].reverse(), W, H))).toEqual(cw);
+    expect(Array.from(pathMask(convexHull([square[2], square[0], square[3], square[1]]), W, H))).toEqual(cw);
+    expect(cw.filter((v) => v > 0)).toHaveLength(16);
   });
 });

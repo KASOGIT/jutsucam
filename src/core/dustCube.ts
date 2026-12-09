@@ -127,7 +127,7 @@ export function prismVertices(anchor: Anchor, corner: Point, u: number, roll: nu
   return [...square(anchor.x, anchor.y, half), ...square(fx, fy, half * (1 + (WIDEN - 1) * u))];
 }
 
-// Monotone chain, counter-clockwise in screen coordinates.
+// Monotone chain; clockwise on screen (y down). pathMask accepts either winding.
 export function convexHull(points: Point[]): Point[] {
   const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y).filter((p, i, a) => i === 0 || p.x !== a[i - 1].x || p.y !== a[i - 1].y);
   if (sorted.length < 3) return sorted;

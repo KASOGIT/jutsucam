@@ -239,6 +239,7 @@ const cubePerson = new OffscreenCanvas(1, 1);
 const cubePersonCtx = cubePerson.getContext("2d")!;
 let cubeMotes: Mote[] = [];
 let cubeDustStartMs: number | null = null;
+let cubeVoidDust = -1;
 let dustMs: number[] = [];
 let dustLite = false;
 
@@ -1148,6 +1149,7 @@ function resetDustCube() {
   cubeTimes = null;
   cubeMotes = [];
   cubeDustStartMs = null;
+  cubeVoidDust = -1;
   sizeTo(cubePerson, 1, 1);
 }
 
@@ -1156,7 +1158,9 @@ function resetDustCube() {
 function drawDustCube(frame: VideoFrame, t: number, step: DustCubeStep, hands: NormalizedLandmark[][], gesture: boolean) {
   if (step.cube <= 0 && step.void <= 0) return;
   const { width, height } = canvas;
-  if (step.hands) {
+  // The cube forms between the clasped hands and stays there: during the aim the hands part to point, and the
+  // clasp anchor would jump to one palm.
+  if (step.hands && !step.aim) {
     const anchor = cubeSmooth.update(cubeHands.update(hands, width, height, t, gesture), t);
     if (anchor) cubeAnchor = anchor;
     // The cube turns slowly while it forms and keeps its last angle once it leaves the hands.
@@ -1164,8 +1168,9 @@ function drawDustCube(frame: VideoFrame, t: number, step: DustCubeStep, hands: N
   }
   const anchor = cubeAnchor ?? launchPoint(null, width, height);
   if (step.aim) cubeCorner = aimCorner(anchor, pointDirection(hands, width, height), width, height, cubeCorner);
-  cubeCorner ??= aimCorner(anchor, null, width, height, null);
-  const corner = cornerPoint(cubeCorner, width, height);
+  // The default corner only once the aim read nothing, so it never biases the aim's hysteresis.
+  if (!step.aim && step.extend > 0) cubeCorner ??= aimCorner(anchor, null, width, height, null);
+  const corner = cornerPoint(cubeCorner ?? aimCorner(anchor, null, width, height, null), width, height);
   // The extended prism, and the room inside it turning to dust.
   let drawMs = 0;
   if (step.extend >= 1 && step.void > 0) {
@@ -1180,16 +1185,20 @@ function drawDustCube(frame: VideoFrame, t: number, step: DustCubeStep, hands: N
       cubeMotes = spawnMotes(cubeTimes, gw, gh, dustLite ? MOTES_LITE : MOTES, mulberry32(Math.floor(t)));
     }
     if (step.dust > 0) cubeDustStartMs ??= t;
-    const dust = (cubeAlpha = dustAlpha(cubeTimes, step.dust, cubeAlpha));
-    cubeVoidPixels = cubeVoidPixels && cubeVoidPixels.length === dust.length * 4 ? cubeVoidPixels : new Uint8ClampedArray(dust.length * 4);
-    for (let i = 0; i < dust.length; i++) {
-      cubeVoidPixels[i * 4] = VOID_RGB[0];
-      cubeVoidPixels[i * 4 + 1] = VOID_RGB[1];
-      cubeVoidPixels[i * 4 + 2] = VOID_RGB[2];
-      cubeVoidPixels[i * 4 + 3] = dust[i];
+    // Past the crumble the void layer stops changing: rebuild it only while the dust moves.
+    if (step.dust !== cubeVoidDust) {
+      cubeVoidDust = step.dust;
+      const dust = (cubeAlpha = dustAlpha(cubeTimes, step.dust, cubeAlpha));
+      cubeVoidPixels = cubeVoidPixels && cubeVoidPixels.length === dust.length * 4 ? cubeVoidPixels : new Uint8ClampedArray(dust.length * 4);
+      for (let i = 0; i < dust.length; i++) {
+        cubeVoidPixels[i * 4] = VOID_RGB[0];
+        cubeVoidPixels[i * 4 + 1] = VOID_RGB[1];
+        cubeVoidPixels[i * 4 + 2] = VOID_RGB[2];
+        cubeVoidPixels[i * 4 + 3] = dust[i];
+      }
+      sizeTo(cubeVoid, gw, gh);
+      cubeVoidCtx.putImageData(new ImageData(cubeVoidPixels, gw, gh), 0, 0);
     }
-    sizeTo(cubeVoid, gw, gh);
-    cubeVoidCtx.putImageData(new ImageData(cubeVoidPixels, gw, gh), 0, 0);
     ctx.save();
     ctx.globalAlpha = step.void;
     ctx.drawImage(cubeVoid, 0, 0, width, height);
@@ -1277,7 +1286,8 @@ function drawPrism(anchor: Anchor, corner: Point, u: number, alpha: number, core
   });
   ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
   ctx.lineWidth = Math.max(1.5, anchor.r * 0.04);
-  if (!dustLite) {
+  // The edge glow only on the small cube in the hands: on the full prism it costs too much on the CPU canvas.
+  if (!dustLite && u === 0) {
     ctx.shadowColor = "rgba(200, 230, 255, 0.9)";
     ctx.shadowBlur = anchor.r * 0.3;
   }
@@ -1990,6 +2000,7 @@ function draw(frame: VideoFrame, t: number) {
     resetBlade();
     subPuffs = null;
     resetFireball();
+    resetDustCube();
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -2002,9 +2013,8 @@ function draw(frame: VideoFrame, t: number) {
   // One hand model run per frame, shared by the blade, the recorder and the gestures; in IDLE, with
   // nothing else needing it, the gestures alone run it at most every 100 ms (the grace covers the rest).
   const idle = lastState === "IDLE";
-  // The dust cube needs them only while it forms and is aimed (the first 300 ms of VANISH).
-  const cubeAiming = latched === "dustCube" && (lastState === "CHARGING" || (lastState === "VANISH" && t - stateSinceMs < 300));
-  const needHands = recording !== null || (latched === "lightningBlade" && !idle) || cubeAiming;
+  // The dust cube starts only from a recorded gesture, so the gestures already run them while it forms and aims.
+  const needHands = recording !== null || (latched === "lightningBlade" && !idle);
   const gesturesOn = Object.keys(templates).length > 0;
   const runHands = needHands || (gesturesOn && (!idle || t - lastHandRunMs >= IDLE_HAND_MS));
   if (runHands) lastHandRunMs = t;
