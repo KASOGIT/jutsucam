@@ -304,11 +304,11 @@ Decisions (developer):
 - When a recorded gesture and the seal match at once, the recorded gesture wins.
 
 Design (planner report, option A):
-- Popup "Record gesture" per recorded jutsu sends `{type: "gestureRecord", jutsu}` along the plate path (popup `ask` to engine.ts to worker), with its own 4 s timeout and a 3 s countdown before the 2 s capture, since both hands are busy.
-- The worker collects HandLandmarker results for 2000 ms: at least 5 frames with hands, else the reply is "no hands seen". It saves raw landmarks plus the frame aspect to IndexedDB (second key of the plate store) and loads them at start. Recording again replaces the jutsu's samples.
+- Popup "Record gesture" per recorded jutsu sends `{type: "gestureRecord", jutsu}` along the plate path (popup `ask` to engine.ts to worker), after a 3 s countdown shown in the popup (both hands are busy); the worker then captures for 2 s and replies, under a 4 s reply timeout. The button uses existing tokens, not the accent (one accent per screen).
+- The worker collects HandLandmarker results for 2000 ms and keeps the frames with the majority hand count (a tie keeps two hands): at least 5 kept, else the reply is "no hands seen". The reply carries the kept count and the hand count. The seal is ignored while recording. It saves raw landmarks plus the frame aspect to IndexedDB (second key of the plate store) and loads them at start. Recording again replaces the jutsu's samples.
 - Pure core `src/core/gesture.ts`:
   - `normalizePose(hands, aspect)`: x scaled by aspect, origin = mean of the palm centres (landmarks 0, 5, 9, 13, 17), scale = mean distance wrist to landmark 9; returns 42 values per hand, null with no hands. No rotation or handedness invariance (a gesture is held the way it was recorded).
   - `poseDistance(a, b)`: RMS over points, minimum over both hand orders for two hands; Infinity when the hand counts differ.
   - `createRecorder(durationMs, minSamples)`: collects samples, ends with the samples or "no hands seen".
-- M9a (probe, no firing): core, record path, popup buttons, overlay line with hand count and the best distance to each recording. The developer reads the distances on both poses, held and not held, to set the thresholds.
-- M9b: detector with enter / hold / grace like the seal, gesture picks the jutsu, any gesture ends the effect, picker removed, hand model throttled in IDLE.
+- M9a (probe, no firing): core, record path, popup buttons, overlay lines: live hand count, each recording's hand count, the distance to each recording, the longest gap in the last 5 s where the live hand count differed from a recording's, and `hand avg` with the tracker on every frame. The developer reads them holding each pose, at rest, and with one hand raised as for the blade, to set the thresholds and the grace (above the longest gap and the IDLE throttle interval).
+- M9b: detector with enter / hold / grace like the seal, gesture picks the jutsu, any gesture ends the effect, picker removed (the settings reader still accepts stored settings carrying `jutsu`), popup shows "not recorded" per jutsu, hand model throttled in IDLE only, never paused mid-effect.
