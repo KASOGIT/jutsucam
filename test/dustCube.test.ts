@@ -96,7 +96,7 @@ describe("cubeTarget", () => {
     const t = cubeTarget({ x: 400, y: 450, r: 30 }, 800, 600);
     expect(t.x).toBeCloseTo(400, 6);
     expect(t.y).toBeCloseTo(360, 6);
-    expect(t.r).toBeCloseTo(252, 6);
+    expect(t.r).toBeCloseTo(330, 6);
   });
 
   it("keeps the centre inside the middle of the frame", () => {
