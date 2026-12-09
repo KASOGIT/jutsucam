@@ -22,17 +22,20 @@ Make JutsuCam work in Microsoft Teams on the web, in Chrome, as it does on Meet 
 A. Fall back to B, scoped to the frame the spike shows, only if spike step 1 or 2 fails.
 
 ## Decision
-Open.
+2026-12-09, by the developer:
+- Option A, covering work, school and personal accounts on all three origins.
+- The texts say "Meet, Discord or Teams".
+- Spike: `/crew:feature` builds A on a branch first. The developer then runs the spike steps in a real Teams call with Console logs on and reports the `[jutsucam]` lines. Nothing merges before the spike passes. If step 1 or 2 fails, the fallback is a scoped B; if step 3 fails, stop and re-plan.
 
 ## Spec
-- `CALL_SITES` gains `{ name: "Microsoft Teams", origin: "https://teams.microsoft.com" }` and `{ name: "Microsoft Teams", origin: "https://teams.cloud.microsoft" }` (and `https://teams.live.com` if personal accounts are in scope).
+- `CALL_SITES` gains `{ name: "Microsoft Teams", origin: "https://teams.microsoft.com" }` and `{ name: "Microsoft Teams", origin: "https://teams.cloud.microsoft" }` and `{ name: "Microsoft Teams", origin: "https://teams.live.com" }`.
 - The manifest's three `matches` lists gain the same `<origin>/*` patterns. Nothing else in the manifest changes.
-- The user-facing "Meet or Discord" text becomes the wording chosen in the Decision: `src/manifest.json:5`, `src/core/capturePanel.ts:19`, `src/popup/popup.ts:218`, `README.md` (and a note that the Teams desktop app is not supported), and `CLAUDE.md:3,13`.
+- The user-facing "Meet or Discord" text becomes "Meet, Discord or Teams": `src/manifest.json:5`, `src/core/capturePanel.ts:19`, `src/popup/popup.ts:218`, `README.md` (and a note that the Teams desktop app is not supported), and `CLAUDE.md:3,13`.
 - `vanish-jutsu.md` records that Teams web is now in scope.
 
 ## Test plan
 - `test/callSites.test.ts`:
-  - accepts each Teams origin;
+  - accepts each of the three Teams origins;
   - rejects `https://teams.microsoft.com.evil.com`, `http://teams.microsoft.com` and `https://teams.microsoft.com/`;
   - the `siteMatches()` literal lists every pattern;
   - the manifest-equality test stays as it is.
@@ -47,6 +50,4 @@ Open.
   7. Repeat on the second origin.
 
 ## Open questions
-- Is `teams.live.com` (personal accounts) in scope?
-- What wording do the texts use with three sites?
-- Who runs the spike: you in a real Teams call, or me driving Chrome in a meeting you open?
+None.
