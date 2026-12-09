@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JutsuCam",
-  "version": "0.0.27",
+  "version": "0.0.28",
   "description": "Hand seal, crows, empty room: vanish from your Google Meet or Discord camera.",
   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "permissions": ["storage"],
