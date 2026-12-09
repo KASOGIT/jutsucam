@@ -165,7 +165,7 @@ export function createGestureDetector(cfg: { enter: number; hold: number; graceM
 // In IDLE the gesture picks the jutsu (a recorded gesture beats the seal, which starts crow vanish;
 // the caller passes tiger false once crow vanish has its own recording);
 // during an effect any gesture or the seal counts, so any of them ends it.
-export function pickSeal(state: VanishState, tiger: boolean, gesture: RecordedJutsu | null): { candidate: JutsuId | null; sealed: boolean } {
+export function pickSeal(state: VanishState, tiger: boolean, gesture: RecordedJutsu | null, _sealReplaced: boolean): { candidate: JutsuId | null; sealed: boolean } {
   if (state !== "IDLE") return { candidate: null, sealed: tiger || gesture !== null };
   const candidate = gesture ?? (tiger ? "crowVanish" : null);
   return { candidate, sealed: candidate !== null };
