@@ -1,4 +1,5 @@
 import type { JutsuId } from "./settings";
+import { PUFF_MS } from "./smoke";
 import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
 
 export type Box = { x0: number; y0: number; x1: number; y1: number };
@@ -6,7 +7,6 @@ export type CloneTransform = { dx: number; dy: number; scale: number; anchorX: n
 export type CloneStep = { segmenter: boolean; alpha: number; chakra: number; puffMs: number | null };
 
 const SWAP_MS = 150;
-const PUFF_MS = 700;
 const CHAKRA_FADE_MS = 300;
 const SCALE = 0.85;
 const SPREAD = 1.2;

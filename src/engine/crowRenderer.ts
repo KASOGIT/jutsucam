@@ -150,7 +150,7 @@ export function createCrowRenderer(onLost: () => void) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.enable(gl.BLEND);
-  // Sprites are premultiplied black: plain alpha blending over a transparent canvas.
+  // Sprites are premultiplied: plain alpha blending over a transparent canvas.
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
   return {

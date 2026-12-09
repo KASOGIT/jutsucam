@@ -600,7 +600,10 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
   return masked;
 }
 
+// Frees the ring too: 12 full-size canvases are tens of MB.
 function resetClones() {
+  ring.length = 0;
+  ringNext = 0;
   ringStamps = new Array(RING_SIZE).fill(NaN);
   personAt = null;
   layout = null;
@@ -680,6 +683,8 @@ function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
     segmenter = null;
   }
   if (!cut) return;
+  // Builds the smoke renderer during the charge, not on the first puff frame.
+  if (step.chakra > 0) ensureCrowRenderer();
   const { width, height } = canvas;
   if (!layout && personAt) layout = cloneLayout(personAt, width, height);
   if (step.chakra > 0 && settings.jutsus.shadowClones.chakra) drawChakra(step.chakra, t);
@@ -714,8 +719,10 @@ function drawPuffs(step: CloneStep) {
     const { width, height } = canvas;
     const box = personAt;
     puffs = layout.map((c) => {
-      const cy = (box.y0 + box.y1) / 2 * height;
-      const x = c.anchorX + c.dx;
+      // The layout is frozen but the clones follow the person: place the puff from where they are now.
+      const cx = ((box.x0 + box.x1) / 2) * width;
+      const cy = ((box.y0 + box.y1) / 2) * height;
+      const x = c.anchorX + c.dx - (c.anchorX - cx) * c.scale;
       const y = c.anchorY + c.dy - (c.anchorY - cy) * c.scale;
       return spawnPuff(x, y, (box.x1 - box.x0) * width * c.scale * 0.6, Math.random);
     });

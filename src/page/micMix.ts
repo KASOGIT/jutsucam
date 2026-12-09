@@ -126,6 +126,6 @@ function flap(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEve
   const src = ctx.createBufferSource();
   src.buffer = noise;
   src.connect(low);
-  src.start(at, Math.random() * 0.8);
+  src.start(at, Math.random() * (1 - e.duration));
   src.stop(at + e.duration);
 }
