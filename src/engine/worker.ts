@@ -47,7 +47,7 @@ const RECORD_MIN_SAMPLES = 5;
 const GAP_WINDOW_MS = 5000;
 let recordings: Recordings = {};
 let templates: Partial<Record<RecordedJutsu, Float32Array[]>> = {};
-let recording: { id: number; jutsu: RecordedJutsu; rec: ReturnType<typeof createRecorder> } | null = null;
+let recording: { id: number; jutsu: RecordedJutsu; rec: ReturnType<typeof createRecorder>; lastMs: number } | null = null;
 const handCounts = createCountHistory(GAP_WINDOW_MS);
 let shownGesture: { hands: number; rows: { jutsu: RecordedJutsu; hands: number; distance: number; gap: number }[] } | null = null;
 const gesturesLoading = gestureStore.load().then(setRecordings, (err) => log(`gestures not loaded: ${err}`));
@@ -165,6 +165,7 @@ let tomoeSpin = createTomoeSpin();
 
 // A new connection is a new camera session: no state carries over from the previous one.
 function resetSession() {
+  dropRecording("camera restarted");
   // A capture asked for in the previous session must not grab the first frame of the next one.
   for (const id of pendingCaptures) replyPlate(id, null);
   pendingCaptures = [];
@@ -937,18 +938,29 @@ function gestureInfo(): GestureReply["recorded"] {
 
 async function onGestureRequest({ type, id, jutsu }: GestureRequest) {
   await gesturesLoading;
-  if (type === GESTURE_STATUS) return replyGesture(id, { recorded: gestureInfo() });
+  // Re-read: another Meet tab may have recorded since this one loaded.
+  if (type === GESTURE_STATUS) {
+    setRecordings(await gestureStore.load());
+    return replyGesture(id, { recorded: gestureInfo() });
+  }
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
   if (jutsu !== "shadowClones" && jutsu !== "lightningBlade") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
-  recording = { id, jutsu, rec: createRecorder(RECORD_MS, RECORD_MIN_SAMPLES) };
+  recording = { id, jutsu, rec: createRecorder(RECORD_MS, RECORD_MIN_SAMPLES), lastMs: performance.now() };
+}
+
+function dropRecording(error: string) {
+  if (!recording) return;
+  replyGesture(recording.id, { recorded: gestureInfo(), error });
+  recording = null;
 }
 
 async function finishRecording(id: number, jutsu: RecordedJutsu, step: Exclude<RecordStep, { done: false }>) {
   if ("error" in step) return replyGesture(id, { recorded: gestureInfo(), error: step.error });
-  const next = { ...recordings, [jutsu]: step.samples };
+  // Merged over what is stored now, so a recording made in another Meet tab is kept.
+  const next = { ...(await gestureStore.load()), [jutsu]: step.samples };
   try {
     await gestureStore.save(next);
   } catch (err) {
@@ -963,7 +975,9 @@ async function finishRecording(id: number, jutsu: RecordedJutsu, step: Exclude<R
 function trackGestures(hands: NormalizedLandmark[][], t: number) {
   const aspect = canvas.width / canvas.height;
   const points = hands.map((hand) => hand.map(({ x, y }) => ({ x, y })));
+  if (recording && performance.now() - recording.lastMs > CAMERA_LIVE_MS) dropRecording("camera stopped");
   if (recording) {
+    recording.lastMs = performance.now();
     const { id, jutsu } = recording;
     const step = recording.rec.push({ hands: points, aspect }, t);
     if (step.done) {
@@ -1093,7 +1107,8 @@ function draw(frame: VideoFrame, t: number) {
   const step = clones.update(state, t);
   const bladeStep = blade.update(state, t);
   // One hand model run per frame, shared by the blade, the recorder and the gesture readout.
-  const wantHands = recording !== null || Object.keys(templates).length > 0 || (latched === "lightningBlade" && bladeStep.hands);
+  // M9a: the readout only shows on the debug overlay, so the recordings alone do not run the model.
+  const wantHands = recording !== null || (settings.debugOverlay && Object.keys(templates).length > 0) || (latched === "lightningBlade" && bladeStep.hands);
   const hands = wantHands ? handPoints(frame, t) : [];
   if (wantHands) trackGestures(hands, t);
   if (state !== lastState) {

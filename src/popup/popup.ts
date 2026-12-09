@@ -161,6 +161,7 @@ function showGestureStatus(reply: GestureReply | null) {
     const info = reply?.recorded[row.jutsu];
     row.status.textContent = !reply ? "" : info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}` : "not recorded";
     row.button.textContent = info ? "Re-record" : "Record";
+    row.button.setAttribute("aria-label", `${row.button.textContent} ${row.label.toLowerCase()}`);
   }
 }
 
@@ -171,6 +172,8 @@ function showGestureMessage(text: string, kind: "warn" | "error" | "success" | "
 
 async function record(row: (typeof gestureRows)[number]) {
   for (const r of gestureRows) r.button.disabled = true;
+  // The empty-room photo would catch the pose.
+  button.disabled = true;
   for (let s = COUNTDOWN_S; s > 0; s--) {
     showGestureMessage(`${row.label}: get in pose, ${s}`, "info");
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -180,8 +183,10 @@ async function record(row: (typeof gestureRows)[number]) {
   if (!reply) showGestureMessage("Open a Meet call with your camera on.", "warn");
   else if (reply.error) showGestureMessage(`${row.label}: ${reply.error}.`, "error");
   else showGestureMessage(`${row.label} recorded.`, "success");
-  if (reply) showGestureStatus(reply);
+  // A late reply may still have saved: ask again for what is stored.
+  showGestureStatus(reply ?? (await askGesture(GESTURE_STATUS)));
   for (const r of gestureRows) r.button.disabled = false;
+  render();
   row.button.focus();
 }
 
