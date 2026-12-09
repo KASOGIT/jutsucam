@@ -123,3 +123,24 @@ describe("createCountHistory", () => {
     expect(old.longestOff(2, 6000)).toBe(0);
   });
 });
+
+describe("poseDistance with a tilted pose", () => {
+  const rotate = (hand: Point[], deg: number) => {
+    const r = (deg * Math.PI) / 180;
+    return hand.map((p) => ({ x: p.x * Math.cos(r) - p.y * Math.sin(r), y: p.x * Math.sin(r) + p.y * Math.cos(r) }));
+  };
+  const pose = (hands: Point[][]) => normalizePose(hands.map((h) => place(h, 800, 600, 1, 1600, 900)), 16 / 9)!;
+  const two = pose([BASE, OTHER.map((p) => ({ x: p.x + 300, y: p.y }))]);
+  const tilted = (deg: number) => pose([rotate(BASE, deg), rotate(OTHER.map((p) => ({ x: p.x + 300, y: p.y })), deg)]);
+
+  it("is 0 for the same pose tilted up to 30 degrees either way", () => {
+    expect(poseDistance(two, tilted(20))).toBeCloseTo(0, 5);
+    expect(poseDistance(two, tilted(-30))).toBeCloseTo(0, 5);
+  });
+
+  it("counts a tilt past 30 degrees as a different pose", () => {
+    expect(poseDistance(two, tilted(90))).toBeGreaterThan(0.3);
+    expect(poseDistance(two, tilted(45))).toBeGreaterThan(poseDistance(two, tilted(35)));
+    expect(poseDistance(two, tilted(35))).toBeGreaterThan(0.01);
+  });
+});
