@@ -153,6 +153,11 @@ describe("vanishStateMachine", () => {
       expect(sm.update(true, 5000)).toBe("REAPPEAR");
     });
 
+    it("goes straight on to REAPPEAR at 0", () => {
+      const sm = auto(0);
+      expect(sm.update(false, 3651)).toBe("REAPPEAR");
+    });
+
     it("never ends by itself when null", () => {
       const sm = auto(null);
       expect(sm.update(false, 100000)).toBe("VANISHED");

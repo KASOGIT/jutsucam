@@ -203,12 +203,18 @@ describe("breathFire", () => {
   it("ends 0.2 of the diagonal away, the ball 0.12 of the frame height", () => {
     const f = breathFire(mouth, left, 1000, 600, 1);
     expect(f.tip.x).toBeCloseTo(500 - reach, 6);
+    expect(f.tip.y).toBeCloseTo(300, 6);
+    expect(f.ball.x).toBe(f.tip.x);
+    expect(f.ball.y).toBe(f.tip.y);
     expect(f.ball.r).toBeCloseTo(72, 6);
   });
 
   it("keeps the tip inside the frame", () => {
     const f = breathFire({ x: 500, y: 100, r: 40 }, { x: 0, y: -1 }, 1000, 600, 1);
     expect(f.tip).toEqual({ x: 500, y: 0 });
+    expect(f.ball.x).toBe(500);
+    expect(f.ball.y).toBe(0);
+    expect(f.ball.r).toBeCloseTo(72, 6);
   });
 });
 

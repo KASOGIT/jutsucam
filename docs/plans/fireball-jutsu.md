@@ -28,6 +28,7 @@ A1, B1 with B2 as fallback, C1, M1. About 2 days.
 2026-12-09, after the second hand test, developer: the jet grows for under a second, then the ball detaches and explodes; head turned, it bursts at the frame edge it flies to; facing the camera, it bursts on the screen. A quick end (burst, then about 1.5 s of smoke) replaces the 3 s burn. See "Jet and burst" in the Spec, which supersedes the burn and the stream reach above.
 
 ## Spec
+Superseded in part: "Jet and burst" below replaces the burn timings, the 3000 ms auto-end and the stream reach in the bullets and the Test plan before it.
 - `JutsuId` gains `"fireball"`, label "Fireball". `canStart("fireball")` returns `ready.face`.
 - Timings: arm 150, charge 1000, VANISH (cast) 2500, VANISHED (burn) ends by itself at 3000 (M1) or by a gesture after release and 1000 ms hold, REAPPEAR (fade) 2000.
 - Shared machine (M1): optional dep `autoEndMs: () => number | null`; VANISHED enters REAPPEAR when `elapsed >= autoEndMs()`. `null` keeps today's behaviour for every other jutsu.
@@ -60,10 +61,11 @@ A1, B1 with B2 as fallback, C1, M1. About 2 days.
 - `detachedBall(start, end, h, u)`: centre `start + (end - start)·u²`, `r = start.r + (0.2·h - start.r)·u`.
 - `burstFrame(centre, p)`: `{ x, y, r: centre.r·(1 + 2p), alpha: 1 - p }`, alpha 0 from p = 1.
 - Side mode: jet (stream + ball) while `flight = 0`; the ball flies from the jet tip to `edgePoint(tip, aim)` as the jet fades; then it bursts there. Camera mode: the ball swells at the mouth (`r = mouth.r·(0.5 + jet)`), flies at the camera (`fireballBall` from `1.5·mouth.r`), then bursts full screen (flash fading with `1 - burst`). Smoke puffs rise from the burst.
+- Accepted: REAPPEAR keeps its shared 2000 ms, so the last 0.5 s after the smoke draws nothing; a camera resize mid-cast resets the aim, so that cast ends as a full-screen burst.
 - Sound (`fireball` cue, 2.5 s): roar `{0, flap, 0.8, gain 0.5}`, whoosh `{0.8, flap, 0.6, gain 0.4}`, boom `{1.4, flap, 1.0, gain 0.9}`, 20 crackles inside 1.4 to 2.5 s.
 
 ## Test plan
-- Controller: VANISH at 750 gives flight 0.5; 1499 burn 0; 1500 burn 1. REAPPEAR 300 burn 0.5; 600 burn 0; 1000 smoke 0.5; puffMs at 699, none at 700.
+- Controller (jet and burst): VANISH 400 jet 0.5; 1100 flight 0.5; 1399 face on; 1400 face off; 1950 burst 0.5; VANISHED all done; REAPPEAR 750 smoke 0.5; puffMs at 699, none at 700. `autoEndMs("fireball")` 0.
 - `mouthAnchor` on 1000x500 with 13 at (0.5, 0.58), 14 at (0.5, 0.62), 61 at (0.45, 0.6), 291 at (0.55, 0.6): `{ x: 500, y: 300, r: 100 }`. 477 points: null.
 - `fireballBall` on 800x600, origin `{ 100, 150, 187.5 }`: u 0 gives the origin; u 0.5 gives `{ 200, 200, 375 }`; u 1 gives `{ 400, 300, 750 }`.
 - `emberFrame`, mouth (500, 300), start (800, 300): age 250 gives (725, 300), alpha 0.5; age 500 null.
