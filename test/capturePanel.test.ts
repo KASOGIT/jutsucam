@@ -4,7 +4,7 @@ import { initialPanel, panelReducer, type PanelEvent, type PanelState } from "..
 const play = (...events: PanelEvent[]): PanelState => events.reduce(panelReducer, initialPanel);
 
 const NO_ENGINE = "Open a Meet call with the camera on.";
-const NO_PLATE = "No plate yet: the seal does nothing until you capture the empty room.";
+const NO_PLATE = "No empty-room photo yet: crow vanish needs one.";
 
 describe("capturePanel", () => {
   it("starts idle with no plate and no message", () => {
@@ -41,7 +41,7 @@ describe("capturePanel", () => {
 
   it("saves the plate and shows its preview on success", () => {
     const s = play({ type: "status", reply: { has: true, preview: "data:old" } }, { type: "start" }, { type: "tick" }, { type: "tick" }, { type: "tick" }, { type: "captured", reply: { has: true, preview: "data:x" } });
-    expect(s).toEqual({ phase: "idle", remaining: 0, hasPlate: true, preview: "data:x", message: { kind: "success", text: "Plate saved." } });
+    expect(s).toEqual({ phase: "idle", remaining: 0, hasPlate: true, preview: "data:x", message: { kind: "success", text: "Photo saved." } });
   });
 
   it("reports the engine's error and keeps the previous plate", () => {
