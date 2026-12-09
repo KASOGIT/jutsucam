@@ -45,13 +45,17 @@ Developer, 2026-12-09 (second round, after the first live build; replaces the fi
 - Look: white glass with pale pink edges and a big white core (the anime reference frames). While charging, glowing arcs orbit the cube and sparkles drift around it (the live-action reference frames), in the same white and pink.
 - The segmenter is no longer needed: the person goes with the room, so nothing is cut out.
 
+Developer, 2026-12-09 (third round, adds to the second):
+- The person stays gone after the dust: no auto end. The void fades into the empty room (the captured plate, full frame), which holds until the gesture is recast.
+- On recast, the cube reforms around where the person was and breaks into glass pieces that burst outward, spinning and fading, revealing the live frame. With sounds.
+
 ## Spec
 - Look:
   - **Cube:** a clear glass cube seen at a tilt, faces `rgba(255, 240, 248)` at 0.06 to 0.12 alpha, thin edges near white with a pink tint (`rgb(255, 225, 240)`) and a pink glow while small. A bright white radial core sits at its center, growing with the charge.
   - **Charge extras:** two thin glowing arcs orbit the cube on tilted ellipses, and about 24 small sparkles drift around it, all in white and pink under `lighter`.
   - **Boom:** a white cloudy ball (overlapping radial gradients) fills the cube, plus a full-frame flash.
   - **Dust:** inside the cube's outline the frame crumbles from the middle outward into white motes over a dark void; the cube's edges fade as it crumbles.
-- `dustCube`, label "Dust cube". `canStart` needs hands only. `autoEndMs("dustCube")` = 800.
+- `dustCube`, label "Dust cube". `canStart` needs hands and the plate. `autoEndMs("dustCube")` = null (VANISHED waits for the gesture).
 - Timeline:
   - CHARGING 1000 ms: the cube grows between the hands, scale 0 to 1, with the arcs and sparkles.
   - VANISH 2500 ms:
@@ -59,26 +63,28 @@ Developer, 2026-12-09 (second round, after the first live build; replaces the fi
     - boom from 600 ms: the white ball grows by 900 ms; the flash fades from 1 at 600 to 0 at 800 ms;
     - dust 900 to 2300 ms;
     - the edges fade with the dust.
-  - VANISHED: 800 ms, the void holds.
-  - REAPPEAR 2000 ms: the void fades over the live frame by 1200 ms.
+  - VANISHED, until the recast: the void fades into the full-frame plate over 800 ms.
+  - REAPPEAR 2000 ms: the cube reforms around the landed pose over the plate by 500 ms; at 600 ms it shatters with a 150 ms flash, the live frame returns, and the glass pieces burst outward over 1000 ms.
 - `src/core/dustCube.ts`:
-  - `createDustCubeController().update(state, tMs)` returns `{ hands, cube, throw, boom, flash, dust, void }`.
+  - `createDustCubeController().update(state, tMs)` returns `{ hands, cube, throw, boom, flash, dust, void, room, shatter }`; room and shatter are 0 unless stated.
     - IDLE: all 0, hands false.
     - CHARGING: hands true, cube = ramp(e, 1000). CHARGING 500 gives cube 0.5.
     - VANISH: hands false, throw = ramp(e, 600), boom = ramp(e - 600, 300), flash = 0 before 600 then 1 - ramp(e - 600, 200), dust = ramp(e - 900, 1400), cube = 1 - dust, void 1. VANISH 300 gives throw 0.5; 750 gives boom 0.5; 700 gives flash 0.5; 1600 gives dust 0.5.
-    - VANISHED: cube 0, throw 1, boom 1, flash 0, dust 1, void 1.
-    - REAPPEAR: as VANISHED with void = 1 - ramp(e, 1200). REAPPEAR 600 gives void 0.5.
+    - VANISHED: cube 0, throw 1, boom 1, flash 0, dust 1, room = ramp(e, 800), void = 1 - room. VANISHED 400 gives room 0.5.
+    - REAPPEAR: throw 1, boom 1, dust 1, void 0; before 600 ms cube = ramp(e, 500) and room 1; from 600 ms cube 0, room 0, flash = 1 - ramp(e - 600, 150), shatter = ramp(e - 600, 1000). REAPPEAR 250 gives cube 0.5; 1100 gives shatter 0.5.
   - `cubeTarget(anchor, width, height): Anchor`: x = anchor.x clamped to [0.3w, 0.7w], y = anchor.y - 0.15h clamped to [0.35h, 0.65h], r = 0.42h (half side). 800x600 from (400, 450) gives (400, 360, 252).
   - `throwAnchor(from, to, u)`: x, y and r eased from `from` to `to` by 1 - (1 - u)^3. u 0 gives from, u 1 gives to, u 0.5 is 0.875 of the way.
   - `cubeVertices(center, spin)`: 8 projected points of a cube of half side r, tilted forward and turned by spin; 0-3 the front ring, 4-7 the back ring, so `CUBE_EDGES` (12 edges, 3 per vertex) still applies. Their mean is the center; each is within r times the square root of 3 of it.
   - `sparkleFrame(i, tMs)`: `{ angle, radius, alpha }`, deterministic, radius in [1.2, 1.9] (share of the cube's half side), alpha in [0, 1].
   - `convexHull`, `pathMask`, `dustAlpha`, `spawnMotes` and `moteFrame` stay.
+  - `shatterShards(hull, center, perEdge, rand)`: hull.length times perEdge triangles fanned from the center, each `{ x, y, points, vx, vy, spin }` with points relative to its centroid (x, y) and a velocity pointing away from the center, 0.6 to 1.2 times the hull's mean radius per second.
+  - `shardFrame(shard, ageMs)`: `{ x, y, angle, alpha }` moved by the velocity, turned by spin, alpha 1 - age/1000; null before 0 and from 1000 ms.
   - `dustTimes(path, w, h, center, noise, out?)`: each path pixel's distance from the center over the farthest path pixel's, blended with noise; Infinity outside.
 - Worker: its own `createBladeAnchor`; the anchor is read only during CHARGING and frozen. The spin freezes when the throw ends, so the dust outline matches the cube. The void layer is drawn at grid size, with no cutout. A `dustMs` / `dustLite` timer at 8 ms; lite mode draws 150 motes, 8 sparkles and no glow.
 - Sounds:
   - `dustCubeCharge`: a rumble, 1 s.
   - `dustCube` (2.5 s): a whoosh at 0 s (the throw), a boom at 0.6 s, 30 crackles from 0.9 to 2.3 s.
-  - `dustCubeEnd`: a rumble, 0.5 s.
+  - `dustCubeEnd` (1.6 s): a soft rumble at 0 s as the cube reforms, then the break at 0.6 s: a knock, a whoosh and 24 crackles from 0.6 to 1.4 s.
 
 ## Test plan
 `test/dustCube.test.ts` covers:
@@ -91,7 +97,9 @@ Developer, 2026-12-09 (second round, after the first live build; replaces the fi
 - `dustTimes` from the middle outward, Infinity outside;
 - `dustAlpha` at s 0 and 1, motes.
 
-Extended tests: `canStart` (hands only), `autoEndMs`, and the sound plan timings.
+- `shatterShards` count, outward velocity, centroids; `shardFrame` motion, fade and life.
+
+Extended tests: `canStart` (hands and plate), `autoEndMs` null, and the sound plan timings.
 
 ## Open questions
 None.

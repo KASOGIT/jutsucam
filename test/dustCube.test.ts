@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { convexHull, createDustCubeController, CUBE_EDGES, cubeTarget, cubeVertices, dustAlpha, dustTimes, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../src/core/dustCube";
+import { convexHull, createDustCubeController, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, dustAlpha, dustTimes, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../src/core/dustCube";
 import { autoEndMs } from "../src/core/fireball";
 
 // Timeline from the plan: charge 1000; VANISH throw 0-600, boom 600-900, flash 600-800, dust 900-2300;
-// REAPPEAR fades the void by 1200.
+// VANISHED fades the void into the room over 800 ms and holds; REAPPEAR reforms the cube by 500 and shatters it
+// from 600 over 1000 ms.
 describe("createDustCubeController", () => {
   const at = (path: [string, number][]) => {
     const c = createDustCubeController();
@@ -14,13 +15,13 @@ describe("createDustCubeController", () => {
   const vanish = (e: number) => at([["VANISH", 0], ["VANISH", e]]);
 
   it("is off and runs no model when idle", () => {
-    expect(at([])).toEqual({ hands: false, cube: 0, throw: 0, boom: 0, flash: 0, dust: 0, void: 0 });
+    expect(at([])).toEqual({ hands: false, cube: 0, throw: 0, boom: 0, flash: 0, dust: 0, void: 0, room: 0, shatter: 0 });
   });
 
   it("grows the cube between the hands over the 1 s charge", () => {
     expect(at([["CHARGING", 0]]).cube).toBe(0);
     const mid = at([["CHARGING", 0], ["CHARGING", 500]]);
-    expect(mid).toEqual({ hands: true, cube: 0.5, throw: 0, boom: 0, flash: 0, dust: 0, void: 0 });
+    expect(mid).toEqual({ hands: true, cube: 0.5, throw: 0, boom: 0, flash: 0, dust: 0, void: 0, room: 0, shatter: 0 });
     expect(at([["CHARGING", 0], ["CHARGING", 1000]]).cube).toBe(1);
   });
 
@@ -51,19 +52,32 @@ describe("createDustCubeController", () => {
     expect(vanish(2300).cube).toBe(0);
   });
 
-  it("holds the void through VANISHED", () => {
-    expect(at([["VANISHED", 0], ["VANISHED", 500]])).toEqual({ hands: false, cube: 0, throw: 1, boom: 1, flash: 0, dust: 1, void: 1 });
+  it("fades the void into the empty room over 800 ms of VANISHED, then holds it", () => {
+    expect(at([["VANISHED", 0], ["VANISHED", 400]])).toEqual({ hands: false, cube: 0, throw: 1, boom: 1, flash: 0, dust: 1, void: 0.5, room: 0.5, shatter: 0 });
+    expect(at([["VANISHED", 0], ["VANISHED", 800]])).toMatchObject({ void: 0, room: 1 });
+    expect(at([["VANISHED", 0], ["VANISHED", 60000]])).toMatchObject({ void: 0, room: 1 });
   });
 
-  it("fades the void by 1200 ms of REAPPEAR", () => {
-    expect(at([["REAPPEAR", 0], ["REAPPEAR", 600]]).void).toBeCloseTo(0.5, 6);
-    expect(at([["REAPPEAR", 0], ["REAPPEAR", 1200]])).toEqual({ hands: false, cube: 0, throw: 1, boom: 1, flash: 0, dust: 1, void: 0 });
+  it("reforms the cube over the room by 500 ms of REAPPEAR", () => {
+    const reappear = (e: number) => at([["REAPPEAR", 0], ["REAPPEAR", e]]);
+    expect(reappear(0)).toMatchObject({ cube: 0, room: 1, void: 0, shatter: 0, flash: 0 });
+    expect(reappear(250).cube).toBeCloseTo(0.5, 6);
+    expect(reappear(599)).toMatchObject({ cube: 1, room: 1, shatter: 0, flash: 0 });
+  });
+
+  it("shatters at 600 ms with a 150 ms flash, the live frame back, the pieces flying until 1600 ms", () => {
+    const reappear = (e: number) => at([["REAPPEAR", 0], ["REAPPEAR", e]]);
+    expect(reappear(600)).toMatchObject({ cube: 0, room: 0, shatter: 0, flash: 1 });
+    expect(reappear(675).flash).toBeCloseTo(0.5, 6);
+    expect(reappear(750).flash).toBe(0);
+    expect(reappear(1100).shatter).toBeCloseTo(0.5, 6);
+    expect(reappear(1600).shatter).toBe(1);
   });
 });
 
 describe("autoEndMs", () => {
-  it("ends the dust cube 800 ms into VANISHED", () => {
-    expect(autoEndMs("dustCube")).toBe(800);
+  it("keeps the dust cube's person gone until the gesture is recast", () => {
+    expect(autoEndMs("dustCube")).toBeNull();
     expect(autoEndMs("fireball")).toBe(0);
     expect(autoEndMs("hologram")).toBeNull();
   });
@@ -275,5 +289,52 @@ describe("pathMask winding", () => {
     expect(Array.from(pathMask([...square].reverse(), W, H))).toEqual(cw);
     expect(Array.from(pathMask(convexHull([square[2], square[0], square[3], square[1]]), W, H))).toEqual(cw);
     expect(cw.filter((v) => v > 0)).toHaveLength(16);
+  });
+});
+
+describe("shatter", () => {
+  // A square hull of radius about 2.83 around (5, 5).
+  const hull = [{ x: 3, y: 3 }, { x: 7, y: 3 }, { x: 7, y: 7 }, { x: 3, y: 7 }];
+  const centre = { x: 5, y: 5 };
+  const meanRadius = 2 * Math.SQRT2;
+  let i = 0;
+  const rand = () => ((i = (i * 7 + 3) % 11), i / 11);
+
+  it("cuts perEdge triangles per hull edge, each flying away from the middle", () => {
+    const shards = shatterShards(hull, centre, 3, rand);
+    expect(shards).toHaveLength(12);
+    for (const s of shards) {
+      expect(s.points).toHaveLength(3);
+      const cx = s.points.reduce((a, p) => a + p.x, 0) / 3;
+      const cy = s.points.reduce((a, p) => a + p.y, 0) / 3;
+      expect(cx).toBeCloseTo(0, 6);
+      expect(cy).toBeCloseTo(0, 6);
+      expect(Math.hypot(s.x - 5, s.y - 5)).toBeLessThan(meanRadius);
+      expect((s.x - 5) * s.vx + (s.y - 5) * s.vy).toBeGreaterThan(0);
+      const speed = Math.hypot(s.vx, s.vy);
+      expect(speed).toBeGreaterThanOrEqual(0.6 * meanRadius - 1e-6);
+      expect(speed).toBeLessThanOrEqual(1.2 * meanRadius + 1e-6);
+    }
+  });
+
+  it("covers the hull: the pieces' areas add up to the square", () => {
+    const area = (p: { x: number; y: number }[]) => Math.abs((p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (p[1].y - p[0].y)) / 2;
+    expect(shatterShards(hull, centre, 2, rand).reduce((a, s) => a + area(s.points), 0)).toBeCloseTo(16, 6);
+  });
+
+  it("is empty for a degenerate hull", () => {
+    expect(shatterShards(hull.slice(0, 2), centre, 3, rand)).toEqual([]);
+  });
+
+  it("moves, turns and fades a piece over 1 s, and is gone outside it", () => {
+    const shard = { x: 6, y: 5, points: [], vx: 2, vy: 0, spin: 3 };
+    expect(shardFrame(shard, -1)).toBeNull();
+    expect(shardFrame(shard, 0)).toEqual({ x: 6, y: 5, angle: 0, alpha: 1 });
+    const half = shardFrame(shard, 500)!;
+    expect(half.x).toBeCloseTo(7, 6);
+    expect(half.y).toBeCloseTo(5, 6);
+    expect(half.angle).toBeCloseTo(1.5, 6);
+    expect(half.alpha).toBeCloseTo(0.5, 6);
+    expect(shardFrame(shard, 1000)).toBeNull();
   });
 });

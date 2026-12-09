@@ -5,6 +5,8 @@ export type DustCubeStep = { hands: boolean; cube: number; throw: number; boom: 
 // A mote of dust in mask-normalised coordinates (0 to 1); `at` is the dust progress at which it breaks off.
 export type Mote = { x: number; y: number; at: number; vx: number; vy: number };
 export type MoteFrame = { x: number; y: number; alpha: number };
+export type Shard = { x: number; y: number; points: Point[]; vx: number; vy: number; spin: number };
+export type ShardFrame = { x: number; y: number; angle: number; alpha: number };
 export type Sparkle = { angle: number; radius: number; alpha: number };
 
 // Inside the 2.5 s VANISH: the throw, the boom with its flash, then the cube turns to dust.
@@ -222,4 +224,12 @@ export function moteFrame(mote: Mote, ageMs: number): MoteFrame | null {
   if (ageMs < 0 || ageMs >= MOTE_MS) return null;
   const s = ageMs / 1000;
   return { x: mote.x + mote.vx * s, y: mote.y + mote.vy * s, alpha: 1 - ageMs / MOTE_MS };
+}
+
+export function shatterShards(_hull: Point[], _center: Point, _perEdge: number, _rand: () => number): Shard[] {
+  return [];
+}
+
+export function shardFrame(_shard: Shard, _ageMs: number): ShardFrame | null {
+  return null;
 }

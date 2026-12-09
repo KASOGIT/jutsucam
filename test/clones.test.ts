@@ -31,8 +31,9 @@ describe("canStart", () => {
     expect(canStart("fireball", { plate: true, segmenter: true, hands: true, face: false })).toBe(false);
   });
 
-  it("needs only the hands for the dust cube", () => {
-    expect(canStart("dustCube", { ...none, hands: true })).toBe(true);
+  it("needs the hands and the empty room for the dust cube", () => {
+    expect(canStart("dustCube", { ...none, hands: true, plate: true })).toBe(true);
+    expect(canStart("dustCube", { plate: false, segmenter: true, hands: true, face: true })).toBe(false);
     expect(canStart("dustCube", { plate: true, segmenter: true, hands: false, face: true })).toBe(false);
   });
 
