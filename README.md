@@ -11,9 +11,11 @@ Chrome extension that turns hand gestures into effects on your Google Meet camer
 | Lightning blade | Recorded gesture | Lightning gathers between your hands, then follows your raised hand. |
 | Substitution | Recorded gesture | A puff of smoke, and a log drops in where you were sitting. The same gesture brings you back. |
 
-| Crow vanish | Shadow clones | Lightning blade |
-|---|---|---|
-| <img src="docs/media/crow-vanish.gif" alt="Crow vanish: red eyes, crows, then the empty room"> | <img src="docs/media/shadow-clones.gif" alt="Shadow clones: copies appear on each side"> | <img src="docs/media/lightning-blade.gif" alt="Lightning blade: lightning between the hands, then in the raised hand"> |
+| Crow vanish | Shadow clones |
+|---|---|
+| <img src="docs/media/crow-vanish.gif" alt="Crow vanish: red eyes, crows, then the empty room"> | <img src="docs/media/shadow-clones.gif" alt="Shadow clones: copies appear on each side"> |
+| **Lightning blade** | **Substitution** |
+| <img src="docs/media/lightning-blade.gif" alt="Lightning blade: lightning between the hands, then in the raised hand"> | <img src="docs/media/substitution.gif" alt="Substitution: a puff of smoke, then a log where the user sat"> |
 
 <img src="docs/media/popup.png" width="320" alt="JutsuCam popup: Jutsus tab with Crow vanish open">
 
@@ -22,11 +24,23 @@ Chrome extension that turns hand gestures into effects on your Google Meet camer
 Requires Node.js and Chrome.
 
 ```sh
+git clone https://github.com/KASOGIT/jutsucam.git
+cd jutsucam
 npm install
 npm run build
 ```
 
 `npm run build` downloads the models and font into `models/` and `fonts/` (each checked against a sha256), then bundles the extension into `dist/`. In `chrome://extensions`, turn on Developer mode, click "Load unpacked" and pick `dist/`.
+
+## Update
+
+```sh
+npm run update
+```
+
+It pulls the latest version, installs and rebuilds `dist/`. Then press the reload arrow on JutsuCam's card in `chrome://extensions` and reload your Meet tab.
+
+Keep the same folder and do not remove the extension: your recorded gestures, room photo and settings are kept across updates, and removing the extension deletes them.
 
 ## Use
 
