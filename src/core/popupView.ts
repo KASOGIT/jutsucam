@@ -24,3 +24,9 @@ export function jutsuStatus(jutsu: RecordedJutsu, recorded: Partial<Record<Recor
   const trigger = info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}` : jutsu === "crowVanish" ? "Tiger seal" : "not recorded";
   return jutsu === "crowVanish" && !hasPlate ? `${trigger}, needs room photo` : trigger;
 }
+
+export type EngineStatus = { gestures: Partial<Record<RecordedJutsu, { hands: number }>>; plate: boolean };
+
+export function readEngineStatus(_raw: unknown): EngineStatus | null {
+  return { gestures: {}, plate: false };
+}

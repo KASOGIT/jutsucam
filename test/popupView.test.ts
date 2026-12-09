@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jutsuStatus, nextTab } from "../src/core/popupView";
+import { jutsuStatus, nextTab, readEngineStatus } from "../src/core/popupView";
 
 describe("nextTab", () => {
   it("moves with the arrow keys and wraps at both ends", () => {
@@ -41,5 +41,27 @@ describe("jutsuStatus", () => {
     expect(jutsuStatus("crowVanish", {}, false)).toBe("Tiger seal, needs room photo");
     expect(jutsuStatus("crowVanish", { crowVanish: { hands: 2 } }, false)).toBe("recorded, 2 hands, needs room photo");
     expect(jutsuStatus("shadowClones", {}, false)).toBe("not recorded");
+  });
+});
+
+describe("readEngineStatus", () => {
+  it("reads the gestures and photo flag the engine last stored", () => {
+    expect(readEngineStatus({ gestures: { crowVanish: { samples: 30, hands: 2 }, lightningBlade: { samples: 20, hands: 1 } }, plate: true })).toEqual({
+      gestures: { crowVanish: { hands: 2 }, lightningBlade: { hands: 1 } },
+      plate: true,
+    });
+    expect(readEngineStatus({ gestures: {}, plate: false })).toEqual({ gestures: {}, plate: false });
+  });
+
+  it("is null when nothing usable is stored", () => {
+    expect(readEngineStatus(undefined)).toBeNull();
+    expect(readEngineStatus("x")).toBeNull();
+    expect(readEngineStatus({ gestures: {} })).toBeNull();
+    expect(readEngineStatus({ plate: true })).toBeNull();
+  });
+
+  it("drops unknown jutsus and entries without a 1 or 2 hand count", () => {
+    const raw = { gestures: { rasengan: { hands: 2 }, shadowClones: { hands: 3 }, crowVanish: { hands: "2" }, lightningBlade: { hands: 2 } }, plate: true };
+    expect(readEngineStatus(raw)).toEqual({ gestures: { lightningBlade: { hands: 2 } }, plate: true });
   });
 });
