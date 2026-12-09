@@ -130,6 +130,36 @@ export function sparkFrame(spark: Spark, ageMs: number): { x: number; y: number;
   };
 }
 
+// Palms up to this many hand sizes apart count as clasped.
+const CLASPED = 2.5;
+// A single hand while clasped is followed only after this long: the other may just be lost for a frame.
+const ALONE_MS = 200;
+
+// The blade forms between the clasped hands, then moves to the raised hand once they part, for the rest
+// of the effect (bladeAnchor flips between two overlapping palms, which looked glitchy).
 export function createBladeAnchor() {
-  return { update: (_hands: Point[][], _width: number, _height: number, _tMs: number): Anchor | null => null, reset() {} };
+  let clasped = true;
+  let aloneSinceMs: number | null = null;
+  return {
+    update(hands: Point[][], width: number, height: number, tMs: number): Anchor | null {
+      if (!clasped || hands.length === 0) return bladeAnchor(hands, width, height);
+      if (hands.length === 1) {
+        aloneSinceMs ??= tMs;
+        if (tMs - aloneSinceMs < ALONE_MS) return null;
+        clasped = false;
+        return bladeAnchor(hands, width, height);
+      }
+      aloneSinceMs = null;
+      const [a, b] = hands.slice(0, 2).map((hand) => bladeAnchor([hand], width, height)!);
+      if (Math.hypot(a.x - b.x, a.y - b.y) > CLASPED * ((a.r + b.r) / 2)) {
+        clasped = false;
+        return bladeAnchor(hands, width, height);
+      }
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, r: (a.r + b.r) / 2 };
+    },
+    reset() {
+      clasped = true;
+      aloneSinceMs = null;
+    },
+  };
 }

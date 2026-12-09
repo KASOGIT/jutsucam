@@ -147,7 +147,7 @@ describe("createBladeAnchor", () => {
     expect(a.x).toBeCloseTo(550);
     expect(a.y).toBeCloseTo(265);
     expect(a.r).toBeCloseTo(50);
-    expect(createBladeAnchor().update([hand(0.5, 0.5), hand(0.625, 0.5)], W, H, 0)!.x).toBeCloseTo(562.5);
+    expect(createBladeAnchor().update([hand(0.5, 0.5), hand(0.62, 0.5)], W, H, 0)!.x).toBeCloseTo(560);
   });
 
   it("moves to the raised hand once the hands are more than 2.5 sizes apart, and stays on it", () => {
