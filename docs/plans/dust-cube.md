@@ -36,7 +36,11 @@ Fixed by the developer (2026-12-09):
 Prism G1 aimed in an S2 window, dust technique c, a dark void after a white flash. The person cutout stays composited on top for the whole effect.
 
 ## Decision
-Open: see the open questions.
+Developer, 2026-12-09:
+- The recommendation: prism G1, dust technique c.
+- The aim is read in a 300 ms window right after the charge (S2), so all 4 corners can be reached.
+- With no direction read, the cube goes to the top corner farthest from the hands: `aimCorner` with a null dir and no last corner.
+- After a 200 ms white flash, the path is filled with a dark void.
 
 ## Spec
 - New jutsu `dustCube`, label "Dust cube". `canStart` needs hands and the segmenter. `autoEndMs("dustCube")` = 800.
@@ -83,6 +87,4 @@ Open: see the open questions.
 Extended tests: `canStart`, `RECORDED`, `JUTSUS`, `autoEndMs`, and the sound windows and plans.
 
 ## Open questions
-1. Aim: a 300 ms window right after the charge (all 4 corners), or the direction held during the seal (about 2 corners)?
-2. With no direction read: the top corner farthest from the hands?
-3. Fill after the dust: a dark void, as recommended?
+None.
