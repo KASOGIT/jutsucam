@@ -8,7 +8,7 @@ describe("crowSoundPlan", () => {
     const count = (cue: "vanish" | "reappear", kind: string) => crowSoundPlan(cue, Math.random).filter((e) => e.kind === kind).length;
     expect([count("vanish", "caw"), count("vanish", "flap")]).toEqual([4, 14]);
     expect([count("reappear", "caw"), count("reappear", "flap")]).toEqual([2, 10]);
-    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5, fireballCharge: 1, fireball: 2.5, fireballEnd: 0.5, hologram: 0.8, hologramEnd: 0.3, dustCubeCharge: 1, dustCube: 2.5, dustCubeEnd: 1.6 });
+    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5, fireballCharge: 1, fireball: 2.5, fireballEnd: 0.5, hologram: 0.8, hologramEnd: 0.3, dustCubeCharge: 1, dustCube: 2.5, dustCubeEnd: 1.6, vortexCharge: 1, vortex: 2.5, vortexEnd: 2 });
   });
 
   it("gives caws 0.25 to 0.4 s, 600 to 900 Hz and gain 0.3 to 0.45", () => {
@@ -114,6 +114,26 @@ describe("dust cube", () => {
       }
       sorted(plan);
     }
+  });
+});
+
+describe("vortex vanish", () => {
+  it("swells low through the charge", () => {
+    expect(crowSoundPlan("vortexCharge" as never, Math.random)).toEqual([{ at: 0, kind: "charge", duration: 1, pitch: 80, gain: 0.3 }]);
+  });
+
+  it("swells as the person is sucked in, then a soft whoosh as the dot closes at 1.2 s", () => {
+    expect(crowSoundPlan("vortex" as never, Math.random)).toEqual([
+      { at: 0, kind: "charge", duration: 1.2, pitch: 160, gain: 0.45 },
+      { at: 1.2, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 },
+    ]);
+  });
+
+  it("whooshes as the dot opens, then swells as the person unfolds", () => {
+    expect(crowSoundPlan("vortexEnd" as never, Math.random)).toEqual([
+      { at: 0, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 },
+      { at: 0.3, kind: "charge", duration: 1, pitch: 160, gain: 0.4 },
+    ]);
   });
 });
 

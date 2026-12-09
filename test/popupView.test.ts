@@ -49,8 +49,10 @@ describe("jutsuStatus", () => {
     expect(jutsuStatus("substitution", {}, true)).toBe("not recorded");
   });
 
-  it("does not ask the dust cube for the room photo", () => {
-    expect(jutsuStatus("dustCube", {}, false)).toBe("not recorded");
+  it("asks the dust cube and the vortex vanish for the room photo", () => {
+    expect(jutsuStatus("dustCube", {}, false)).toBe("not recorded, needs room photo");
+    expect(jutsuStatus("vortexVanish", { vortexVanish: { hands: 2 } }, false)).toBe("recorded, 2 hands, needs room photo");
+    expect(jutsuStatus("vortexVanish", {}, true)).toBe("not recorded");
     expect(readEngineStatus({ dustCube: { samples: 30, hands: 2 } }, true)).toEqual({ gestures: { dustCube: { hands: 2 } }, plate: true });
   });
 

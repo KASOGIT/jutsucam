@@ -38,30 +38,23 @@ Developer, 2026-12-09:
 - Stay gone: the empty room holds until the gesture is made again (`autoEndMs` null), then REAPPEAR.
 - Pivot: the person's own left eye (landmark side, so on the right of an unmirrored frame).
 
-## Spec (draft, literals fixed once the Decision is in)
-- `vortexVanish`, label "Vortex vanish". `canStart` needs segmenter, face and plate.
-- Pivot: the person's left eye, chosen during CHARGING, frozen at VANISH entry. No face found during the charge: the pivot is the head centre from the person mask's top.
-- Spiral mask:
-  - Fill `#EDE6DA` (bone white) inside the face oval landmarks, the chin point pushed down by 0.08 x the face height; ink `#2B2F6B` (indigo).
-  - Eye hole: a dark ellipse over the left eye, 1.3 x the eye contour size.
-  - `spiralPoints(center, turns, radius, steps)`: an Archimedean spiral from the eye hole edge to 0.9 x the face radius, 3 turns, clipped to the face; stroke 0.015 x the face width.
-  - Two short ink marks on the right cheek.
-  - Fades in over CHARGING 0-600 ms. In VANISH it is painted onto the person cut-out before the warp, so it twists into the vortex with the face. Fades out over REAPPEAR 1600-2000 ms.
-- VANISH (ms):
-  - 0-200: plate under the person; darkening 0 to 0.5.
-  - 200-1200: twist and pinch 0 to 1; ribbons thin out; darkening to 1.
-  - 1200-1500: the dot shrinks to 0.
-  - Ink lines 0-1800; crescents 200-1600.
-  - Surroundings swirl peaks at 1200 and is flat by 2100.
-  - 2100-2500: plain plate.
-- REAPPEAR (ms):
-  - 0-300: the dot grows, lines return.
-  - 300-1300: twist 1 to 0.
-  - 1300-1600: crossfade to the live person.
-  - 1600-2000: swirl and lines fade.
-- Core `src/core/vortex.ts`: `createVortexController()` (adds `mask` to the step), `spiralPoints`, `twirl(point, center, radius, angle, pinch)`, `ribbonAlpha`, `pickPivot(eyes)`, `inkLineFrame`, `crescentFrame`.
-- Worker: `drawVortex`, `resetVortex` (IDLE, resize, resetSession), `vortexMs` / `vortexLite`.
-- Sounds: `vortexCharge`, `vortex`, `vortexEnd`, a low whoosh that spirals up in pitch and is sucked in; reverse on reappear. No crackle.
+## Spec
+- `vortexVanish`, label "Vortex vanish", recorded gesture. `canStart` needs segmenter, face and plate. `autoEndMs` null. The popup says "needs room photo" without a plate (the dust cube too: it needs the plate since its third round).
+- `VortexStep = {face, mask, plate, dark, twist, ribbons, dot, lines, blades, swirl}`, `ramp(e, d)` = clamp(e / d, 0, 1):
+  - IDLE: all 0, face false.
+  - CHARGING: face true, mask = ramp(e, 600), the rest 0.
+  - VANISH: face false, mask 1, plate = ramp(e, 200), dark = e < 200 ? 0.5 ramp(e, 200) : 0.5 + 0.5 ramp(e - 200, 1000), twist = ribbons = ramp(e - 200, 1000), dot = e < 1200 ? ramp(e - 200, 300) : 1 - ramp(e - 1200, 300), lines = min(ramp(e, 200), 1 - ramp(e - 1500, 300)), blades = min(ramp(e - 200, 200), 1 - ramp(e - 1300, 300)), swirl = e < 1200 ? ramp(e, 1200) : 1 - ramp(e - 1200, 900).
+  - VANISHED: face false, mask 1, plate 1, dark 1, twist 1, ribbons 1, dot 0, lines 0, blades 0, swirl 0.
+  - REAPPEAR: face true, mask = 1 - ramp(e - 1600, 400), plate = 1 - ramp(e - 1300, 300), twist = ribbons = dark = e < 300 ? 1 : 1 - ramp(e - 300, 1000), dot = e < 300 ? ramp(e, 300) : 1 - ramp(e - 1000, 300), lines = blades = swirl = min(ramp(e, 300), 1 - ramp(e - 1600, 400)).
+- `twirl(p, c, R, angle, pinch)` gives the source point a destination point samples. d = p - c, r = |d|; r >= R or r = 0: p unchanged. Else f = (1 - r/R)^2, the source is c + d rotated by angle f, scaled by 1 + pinch f / (1 - pinch) (pinch in [0, 1)).
+- `ribbonAlpha(dx, dy, threshold)`: 5 spiral arms, band = 0.5 + 0.5 cos(5 (atan2(dy, dx) + 1.2 ln r)), alpha = clamp((band - (1.15 threshold - 0.15)) / 0.15, 0, 1). Threshold 0 keeps all, 1 keeps none.
+- `pickPivot(eyes)`: the person's left eye, the second of `sharinganEyes` (iris 473), as `{x, y, radius}`; null with fewer than 2 eyes. No face during the charge: the worker falls back to the top centre of the person box.
+- `spiralPoints(c, inner, outer, turns, steps, phase = 0)`: steps + 1 points, point i at radius inner + (outer - inner) i/steps and angle phase + 2 pi turns i/steps.
+- `maskOutline(landmarks)`: the 36 face oval landmarks [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109] in that order; the chin (152) moved down by 0.08 x the oval height, its neighbours 377 and 148 by 0.04 x.
+- Spiral mask drawing (worker): fill `#EDE6DA` in the outline, a dark eye hole ellipse 1.3 x the left eye, an indigo `#2B2F6B` spiral of 3 turns from the hole to 0.9 x the face radius clipped to the outline (stroke 0.015 x face width), two short ink marks near the right cheek (landmark 50). On the live frame in CHARGING and from REAPPEAR 1300; painted on the person cut-out before the warp otherwise.
+- Worker warp on a 384 x 216 grid (256 x 144 in lite, `vortexLite` above 8 ms): background = the plate (black without one) twirled around the pivot, R = 0.6 x the frame diagonal, angle 2.5 swirl, faded to transparent toward R so the full-size plate shows beyond; person = the cut-out (live frame in the segmenter mask, with the mask painted on) twirled with R = 1.5 x diagonal, angle 4 pi twist, pinch 0.97 twist, alpha gated by `ribbonAlpha` at ribbons, colour darkened by 0.85 dark. Drawn with alpha `plate` over the live frame after a full-size plate at the same alpha. Pivot frozen in VANISH and VANISHED, refreshed while face is true.
+- Full-size on top: 6 black ink spiral arms (`spiralPoints`, 1.25 turns, from the dot to 0.8 x diagonal, rotating) at `lines`; 3 pale crescent blades (`pinwheelBlades` at 0.35 x height) at `blades`; a dark dot with a pale rim, 1.5 x the eye radius, at `dot`.
+- Sounds (no crackle): `vortexCharge` (1 s) charge `{at 0, duration 1, pitch 80, gain 0.3}`; `vortex` (2.5 s) charge `{at 0, duration 1.2, pitch 160, gain 0.45}` then flap `{at 1.2, duration 0.3, gain 0.5}` as the dot closes; `vortexEnd` (2 s) flap `{at 0, duration 0.3, gain 0.5}` as the dot opens, charge `{at 0.3, duration 1, pitch 160, gain 0.4}`.
 
 ## Test plan
 - Controller at VANISH 0, 199, 200, 700, 1200, 1500, 2100, 2500 and REAPPEAR 0, 300, 800, 1300, 1600, 2000.
