@@ -11,6 +11,7 @@ Chrome extension that turns hand gestures into effects on your camera in Google 
 | Lightning blade | Recorded gesture | Lightning gathers between your hands, then follows your raised hand. |
 | Substitution | Recorded gesture | A puff of smoke, and a log drops in where you were sitting. The same gesture brings you back. |
 | Fireball | Recorded gesture | Fire gathers at your mouth, then a jet of flame shoots the way your head points. The fireball at its tip breaks off and bursts at the edge of the frame; face the camera and it bursts on the screen. Ends by itself in smoke. |
+| Hologram | Recorded gesture | You turn into a dark projection: a jagged outline split into green and purple, rainbow bands over your lower body, pale glowing eyes, the room dimmed, a light glitch. Stays until any gesture ends it. |
 
 | Crow vanish | Shadow clones |
 |---|---|
@@ -54,7 +55,7 @@ Keep the same folder and do not remove the extension: your recorded gestures, ro
    - **Settings**: sound, volume, debug overlay.
 3. Make the gesture. Make it again to end the effect (the fireball ends by itself).
 
-Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3` or `fireballEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
+Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3`, `fireballEnd.mp3`, `hologram.mp3` or `hologramEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
 
 ## Develop
 

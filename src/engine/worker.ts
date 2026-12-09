@@ -22,6 +22,8 @@ import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
+import { bandPhase, createHologramController, edgeBand, type HologramStep, jitterOffsets, rimOffsets } from "../core/hologram";
+import { mulberry32 } from "../core/random";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
@@ -197,6 +199,22 @@ let firePuffs: PuffParticle[][] | null = null;
 let fireBlob: OffscreenCanvas | null = null;
 let fireMs: number[] = [];
 let fireLite = false;
+// Hologram: the jagged edge at mask size (band, pixels, canvas), its green and purple copies, the
+// full-size layer the projection is built on before it is drawn in strips, and a lighter mode when it
+// costs too much.
+const hologram = createHologramController();
+let holoBand: Float32Array | undefined;
+let holoPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
+const holoEdge = new OffscreenCanvas(1, 1);
+const holoEdgeCtx = holoEdge.getContext("2d")!;
+const holoGreen = new OffscreenCanvas(1, 1);
+const holoGreenCtx = holoGreen.getContext("2d")!;
+const holoPurple = new OffscreenCanvas(1, 1);
+const holoPurpleCtx = holoPurple.getContext("2d")!;
+const holoLayer = new OffscreenCanvas(1, 1);
+const holoLayerCtx = holoLayer.getContext("2d")!;
+let holoMs: number[] = [];
+let holoLite = false;
 
 let lastState = "IDLE";
 let tomoeSpin = createTomoeSpin();
@@ -223,6 +241,7 @@ function resetSession() {
   resetFireball();
   // A slow machine stays on gradients for the whole camera session, not just the fireball that tripped it.
   fireLite = false;
+  holoLite = false;
   latched = "crowVanish";
   resetClones();
   fps = createFpsCounter();
@@ -234,6 +253,7 @@ function resetSession() {
   atmosphereMs = [];
   cloneMs = [];
   fireMs = [];
+  holoMs = [];
   boltOrigins = null;
   crows = null;
   feathers = null;
@@ -598,6 +618,23 @@ function drawSprites(effect: Effect, reverse: boolean) {
 
 // Red light on both irises, brighter as the charge builds. The eyes are tracked even before they glow
 // (first frame of REAPPEAR), so the dissolve starts from where they are now.
+// Radial glow stops over each iris: offset, rgb, and alpha as a share of the spot's own.
+type GlowStops = [number, string, number][];
+const RED_EYE: GlowStops = [[0, "255, 60, 40", 0.6], [0.35, "220, 0, 0", 0.5], [1, "120, 0, 0", 0]];
+const HOLO_EYE: GlowStops = [[0, "255, 255, 255", 0.95], [0.3, "200, 250, 255", 0.7], [1, "120, 220, 255", 0]];
+
+function drawIrisGlow(landmarks: NormalizedLandmark[], glow: number, stops: GlowStops) {
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  for (const spot of irisGlow(landmarks, canvas.width, canvas.height, glow)) {
+    const gradient = ctx.createRadialGradient(spot.x, spot.y, 0, spot.x, spot.y, spot.radius);
+    for (const [offset, rgb, alpha] of stops) gradient.addColorStop(offset, `rgba(${rgb}, ${spot.alpha * alpha})`);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(spot.x - spot.radius, spot.y - spot.radius, spot.radius * 2, spot.radius * 2);
+  }
+  ctx.restore();
+}
+
 function eyeGlow(frame: VideoFrame, t: number, effect: Effect) {
   const { glow, morph, flare } = effect;
   const landmarks = faceLandmarks(frame, t);
@@ -605,17 +642,7 @@ function eyeGlow(frame: VideoFrame, t: number, effect: Effect) {
   eyeFocus = sharinganEyes(landmarks, canvas.width, canvas.height, 1).map((eye) => ({ x: eye.x / canvas.width, y: eye.y / canvas.height }));
   if (glow <= 0) return;
   const angle = tomoeSpin.update(t, spinRate(glow, morph));
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-  for (const spot of irisGlow(landmarks, canvas.width, canvas.height, glow)) {
-    const gradient = ctx.createRadialGradient(spot.x, spot.y, 0, spot.x, spot.y, spot.radius);
-    gradient.addColorStop(0, `rgba(255, 60, 40, ${spot.alpha * 0.6})`);
-    gradient.addColorStop(0.35, `rgba(220, 0, 0, ${spot.alpha * 0.5})`);
-    gradient.addColorStop(1, "rgba(120, 0, 0, 0)");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(spot.x - spot.radius, spot.y - spot.radius, spot.radius * 2, spot.radius * 2);
-  }
-  ctx.restore();
+  drawIrisGlow(landmarks, glow, RED_EYE);
   const eyes = sharinganEyes(landmarks, canvas.width, canvas.height, glow);
   for (const eye of eyes) drawSharingan(eye, angle, morph);
   if (flare > 0) for (const eye of eyes) drawFlare(eye, flare);
@@ -874,6 +901,110 @@ function drawChakra(level: number, t: number) {
   ctx.drawImage(chakraGlow, 0, 0, width, height);
   ctx.restore();
   ctx.drawImage(liveCutout(), 0, 0);
+}
+
+const HOLO_LITE_MS = 8;
+const HOLO_STRIPS = 12;
+const HOLO_GREEN = "rgb(60, 255, 140)";
+const HOLO_PURPLE = "rgb(170, 70, 255)";
+// The rainbow bands start a little above the middle of the person and run down to the frame bottom.
+const HOLO_BANDS_FROM = 0.55;
+const holoHue = (f: number) => `hsl(${Math.round(f * 360)}, 100%, 55%)`;
+
+// The person as a hologram: the room dimmed, a near-black silhouette with a faint trace of the person,
+// rainbow bands over the lower body, a jagged outline split into green and purple, drawn in strips that
+// glitch sideways, and pale glowing eyes. While it forms it flickers.
+function drawHologram(frame: VideoFrame, t: number, state: VanishState, step: HologramStep) {
+  if (step.level <= 0 || !segmenter) return;
+  const start = performance.now();
+  let masked = false;
+  try {
+    segmentMask(frame, t, (confidence, mask) => {
+      const { width: w, height: h } = mask;
+      sizeTo(cutMask, w, h);
+      cutPixels = cutoutAlpha(confidence, cutPixels);
+      cutMaskCtx.putImageData(new ImageData(cutPixels, w, h), 0, 0);
+      holoBand = edgeBand(confidence, w, h, Math.floor(t / 80), holoBand);
+      holoPixels = holoPixels && holoPixels.length === holoBand.length * 4 ? holoPixels : new Uint8ClampedArray(holoBand.length * 4);
+      for (let i = 0; i < holoBand.length; i++) {
+        holoPixels[i * 4] = holoPixels[i * 4 + 1] = holoPixels[i * 4 + 2] = 255;
+        holoPixels[i * 4 + 3] = holoBand[i] * 255;
+      }
+      sizeTo(holoEdge, w, h);
+      holoEdgeCtx.putImageData(new ImageData(holoPixels, w, h), 0, 0);
+      personAt = personBox(confidence, w, h);
+      masked = true;
+    });
+  } catch (err) {
+    logError(`segmenter failed, hologram off: ${err}`);
+    dispose(segmenter);
+    segmenter = null;
+  }
+  if (!masked) return;
+  const { width, height } = canvas;
+  const g = holoLayerCtx;
+  sizeTo(holoLayer, width, height);
+  g.clearRect(0, 0, width, height);
+  g.drawImage(cutMask, 0, 0, width, height);
+  // A faint green trace of the person inside the silhouette, so the face and hands still read.
+  g.globalCompositeOperation = "source-atop";
+  g.globalAlpha = 0.22;
+  g.drawImage(frame, 0, 0, width, height);
+  g.globalAlpha = 0.18;
+  g.fillStyle = HOLO_GREEN;
+  g.fillRect(0, 0, width, height);
+  if (!holoLite && personAt) {
+    const top = (personAt.y0 + (personAt.y1 - personAt.y0) * HOLO_BANDS_FROM) * height;
+    // The hue at gradient offset o is (o - phase) mod 1, so the bands scroll down without a seam.
+    const phase = bandPhase(t);
+    const bands = g.createLinearGradient(0, top, 0, height);
+    bands.addColorStop(0, holoHue((1 - phase) % 1));
+    for (let k = 0; k < 6; k++) bands.addColorStop((k / 6 + phase) % 1, holoHue(k / 6));
+    bands.addColorStop(1, holoHue((1 - phase) % 1));
+    g.globalAlpha = 0.4;
+    g.fillStyle = bands;
+    g.fillRect(0, top, width, height - top);
+  }
+  g.globalAlpha = 1;
+  tintEdge(holoGreen, holoGreenCtx, HOLO_GREEN);
+  g.globalCompositeOperation = "lighter";
+  if (holoLite) g.drawImage(holoGreen, 0, 0, width, height);
+  else {
+    tintEdge(holoPurple, holoPurpleCtx, HOLO_PURPLE);
+    const { green, purple } = rimOffsets(Math.floor(t / 80), width / 200);
+    g.drawImage(holoGreen, green.x, green.y, width, height);
+    g.drawImage(holoPurple, purple.x, purple.y, width, height);
+  }
+  g.globalCompositeOperation = "source-over";
+  // While forming, the projection flickers in and out.
+  const flicker = state === "CHARGING" && mulberry32(Math.floor(t / 60))() < 0.3 ? 0.35 : 1;
+  const alpha = step.level * flicker;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = "rgba(20, 28, 52, 0.55)";
+  ctx.fillRect(0, 0, width, height);
+  const shifts = jitterOffsets(Math.floor(t / 90), HOLO_STRIPS, width / 100);
+  shifts.forEach((dx, i) => {
+    const y0 = Math.floor((i * height) / HOLO_STRIPS);
+    const y1 = Math.floor(((i + 1) * height) / HOLO_STRIPS);
+    ctx.drawImage(holoLayer, 0, y0, width, y1 - y0, dx, y0, width, y1 - y0);
+  });
+  if (step.face) {
+    const landmarks = faceLandmarks(frame, t);
+    if (landmarks) drawIrisGlow(landmarks, 1, HOLO_EYE);
+  }
+  ctx.restore();
+  holoMs.push(performance.now() - start);
+}
+
+// The edge, filled with one color at mask size.
+function tintEdge(target: OffscreenCanvas, g: OffscreenCanvasRenderingContext2D, color: string) {
+  sizeTo(target, holoEdge.width, holoEdge.height);
+  g.globalCompositeOperation = "copy";
+  g.drawImage(holoEdge, 0, 0);
+  g.globalCompositeOperation = "source-in";
+  g.fillStyle = color;
+  g.fillRect(0, 0, target.width, target.height);
 }
 
 function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
@@ -1391,7 +1522,7 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
   }
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
-  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
   const now = performance.now();
@@ -1531,6 +1662,7 @@ const CUES: Record<JutsuId, [SoundCue, SoundCue]> = {
   lightningBlade: ["blade", "bladeEnd"],
   substitution: ["substitution", "substitutionEnd"],
   fireball: ["fireball", "fireballEnd"],
+  hologram: ["hologram", "hologramEnd"],
 };
 // Played as the charge starts, for the jutsus that have one.
 const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge" };
@@ -1582,6 +1714,7 @@ function draw(frame: VideoFrame, t: number) {
   const bladeStep = blade.update(state, t);
   const subStep = substitution.update(state, t);
   const fireStep = fireball.update(state, t);
+  const holoStep = hologram.update(state, t);
   if (state !== lastState) {
     stateSinceMs = t;
     dissolveLock.reset();
@@ -1625,6 +1758,8 @@ function draw(frame: VideoFrame, t: number) {
     drawSubstitution(frame, t, state, subStep);
   } else if (latched === "fireball") {
     drawFireball(frame, t, fireStep);
+  } else if (latched === "hologram") {
+    drawHologram(frame, t, state, holoStep);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }
@@ -1648,7 +1783,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
-const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire" };
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire", hologram: "holo" };
 
 // Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
 // distance to the live pose and the longest stretch in the last 5 s where the live count differed.
@@ -1681,7 +1816,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`JUTSUCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(templates.crowVanish ? "sign replaced by gesture" : shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
@@ -1701,10 +1836,14 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
 function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, ${shownFps} fps`);
     if (!fireLite && fireMs.length && Number(avg(fireMs)) > FIRE_LITE_MS) {
       fireLite = true;
       log(`fire over ${FIRE_LITE_MS} ms a frame: flames off, gradients only`);
+    }
+    if (!holoLite && holoMs.length && Number(avg(holoMs)) > HOLO_LITE_MS) {
+      holoLite = true;
+      log(`hologram over ${HOLO_LITE_MS} ms a frame: bands and color split off`);
     }
     signMs = [];
     segMs = [];
@@ -1714,6 +1853,7 @@ function report(t: number) {
     atmosphereMs = [];
     cloneMs = [];
     fireMs = [];
+    holoMs = [];
     lastReportMs = t;
   }
 }
@@ -1758,7 +1898,7 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 let soundFiles: Promise<[SoundCue, ArrayBuffer][]> | null = null;
 const loadSoundFiles = () =>
   Promise.all(
-    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd"] as const).map((cue) =>
+    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd", "hologram", "hologramEnd"] as const).map((cue) =>
       fetch(`sounds/${cue}.mp3`)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null)

@@ -1,3 +1,5 @@
+import { mulberry32 } from "./random";
+
 type Point = { x: number; y: number };
 export type Bolt = { main: Point[]; branches: { from: number; points: Point[] }[] };
 export type LightningFrame = { reach: number; alpha: number; strike: number };
@@ -77,13 +79,3 @@ function edgePoint(o: Point, angle: number, width: number, height: number): Poin
   return { x: Math.min(width, Math.max(0, o.x + c * t)), y: Math.min(height, Math.max(0, o.y + s * t)) };
 }
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
