@@ -135,37 +135,28 @@ function charge(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundE
   tone.stop(end);
 }
 
-// A flash bang: a bright high-passed flash for the first 120 ms, over broadband noise whose low-pass closes from
-// bright to dull and a thump falling from 120 to 40 Hz.
-function bang(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
+// A light flash: bright high-passed noise with an instant attack and a soft high ping falling from 2400 to
+// 1200 Hz, with no low end.
+function flash(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
   const end = at + e.duration;
   const env = envelope(ctx, out, at, e, 0.003);
-  const low = ctx.createBiquadFilter();
-  low.type = "lowpass";
-  low.frequency.setValueAtTime(9000, at);
-  low.frequency.exponentialRampToValueAtTime(400, end);
-  low.connect(env);
-  const src = ctx.createBufferSource();
-  src.buffer = noise;
-  src.connect(low);
-  src.start(at, Math.random() * (1 - e.duration));
-  src.stop(end);
-  const thump = ctx.createOscillator();
-  thump.frequency.setValueAtTime(120, at);
-  thump.frequency.exponentialRampToValueAtTime(40, end);
-  thump.connect(env);
-  thump.start(at);
-  thump.stop(end);
-  const flash = envelope(ctx, out, at, { ...e, duration: 0.12, gain: e.gain * 0.6 }, 0.002);
   const high = ctx.createBiquadFilter();
   high.type = "highpass";
-  high.frequency.value = 4000;
-  high.connect(flash);
-  const spark = ctx.createBufferSource();
-  spark.buffer = noise;
-  spark.connect(high);
-  spark.start(at, Math.random() * 0.8);
-  spark.stop(at + 0.12);
+  high.frequency.value = 3000;
+  high.connect(env);
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.connect(high);
+  src.start(at, Math.random() * (1 - e.duration));
+  src.stop(end);
+  const ping = ctx.createOscillator();
+  ping.frequency.setValueAtTime(2400, at);
+  ping.frequency.exponentialRampToValueAtTime(1200, end);
+  const pingLevel = ctx.createGain();
+  pingLevel.gain.value = 0.3;
+  ping.connect(pingLevel).connect(env);
+  ping.start(at);
+  ping.stop(end);
 }
 
 // A glass piece: a ringing ping at pitch with an inharmonic partial at 2.76 x.
@@ -294,4 +285,4 @@ function rumble(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundE
   src.stop(at + e.duration);
 }
 
-const VOICES: Record<SoundEvent["kind"], Voice> = { caw, flap, crackle, knock, rumble, charge, bang, glass };
+const VOICES: Record<SoundEvent["kind"], Voice> = { caw, flap, crackle, knock, rumble, charge, flash, glass };
