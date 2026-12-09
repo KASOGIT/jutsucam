@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bandPhase, createHologramController, edgeBand, jitterOffsets, rimOffsets } from "../src/core/hologram";
+import { bandPhase, createHologramController, edgeBand } from "../src/core/hologram";
 import { autoEndMs } from "../src/core/fireball";
 
 describe("createHologramController", () => {
@@ -45,50 +45,13 @@ describe("autoEndMs", () => {
   });
 });
 
-describe("jitterOffsets", () => {
-  it("gives one bounded offset per strip, the same for the same seed", () => {
-    const a = jitterOffsets(7, 12, 6);
-    expect(a).toHaveLength(12);
-    for (const x of a) expect(Math.abs(x)).toBeLessThanOrEqual(6);
-    expect(jitterOffsets(7, 12, 6)).toEqual(a);
-  });
-
-  it("changes with the seed and actually moves strips", () => {
-    expect(jitterOffsets(8, 12, 6)).not.toEqual(jitterOffsets(7, 12, 6));
-    expect(jitterOffsets(7, 12, 6).some((x) => x !== 0)).toBe(true);
-  });
-
-  it("is empty with no strips and flat with no amplitude", () => {
-    expect(jitterOffsets(7, 0, 6)).toEqual([]);
-    expect(jitterOffsets(7, 5, 0).every((x) => x === 0)).toBe(true);
-  });
-});
-
-describe("rimOffsets", () => {
-  it("splits green right and purple left by between half and all of the max", () => {
-    for (let seed = 0; seed < 50; seed++) {
-      const { green, purple } = rimOffsets(seed, 4);
-      expect(green.x).toBeGreaterThanOrEqual(2);
-      expect(green.x).toBeLessThanOrEqual(4);
-      expect(purple.x).toBeLessThanOrEqual(-2);
-      expect(purple.x).toBeGreaterThanOrEqual(-4);
-      expect(Math.abs(green.y)).toBeLessThanOrEqual(2);
-      expect(Math.abs(purple.y)).toBeLessThanOrEqual(2);
-    }
-  });
-
-  it("is the same for the same seed", () => {
-    expect(rimOffsets(3, 4)).toEqual(rimOffsets(3, 4));
-  });
-});
-
 describe("bandPhase", () => {
-  it("cycles every 2 s, from 0 up to but never reaching 1", () => {
+  it("drifts slowly, once every 8 s, from 0 up to but never reaching 1", () => {
     expect(bandPhase(0)).toBe(0);
-    expect(bandPhase(500)).toBeCloseTo(0.25, 6);
-    expect(bandPhase(2500)).toBeCloseTo(0.25, 6);
-    expect(bandPhase(1999)).toBeLessThan(1);
-    expect(bandPhase(2000)).toBe(0);
+    expect(bandPhase(2000)).toBeCloseTo(0.25, 6);
+    expect(bandPhase(10000)).toBeCloseTo(0.25, 6);
+    expect(bandPhase(7999)).toBeLessThan(1);
+    expect(bandPhase(8000)).toBe(0);
   });
 });
 

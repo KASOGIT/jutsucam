@@ -68,16 +68,12 @@ describe("substitution", () => {
 });
 
 describe("hologram", () => {
-  it("hums as it forms, with static crackling inside the cue", () => {
-    const plan = crowSoundPlan("hologram", Math.random);
-    expect(plan.filter((e) => e.kind === "rumble")).toEqual([{ at: 0, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.4 }]);
-    const crackles = plan.filter((e) => e.kind === "crackle");
-    expect(crackles).toHaveLength(12);
-    for (const e of crackles) expect(e.at + e.duration).toBeLessThanOrEqual(0.8);
+  it("forms on one quiet hum, with no static", () => {
+    expect(crowSoundPlan("hologram", Math.random)).toEqual([{ at: 0, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.2 }]);
   });
 
-  it("ends on one short burst of static", () => {
-    expect(crowSoundPlan("hologramEnd", Math.random)).toEqual([{ at: 0, kind: "crackle", duration: 0.3, pitch: 0, gain: 0.4 }]);
+  it("ends on a short, quieter hum, with no static", () => {
+    expect(crowSoundPlan("hologramEnd", Math.random)).toEqual([{ at: 0, kind: "rumble", duration: 0.3, pitch: 0, gain: 0.15 }]);
   });
 });
 
