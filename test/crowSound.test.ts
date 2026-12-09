@@ -84,40 +84,33 @@ describe("dust cube", () => {
     expect(crowSoundPlan("dustCubeCharge", Math.random)).toEqual([{ at: 0, kind: "charge", duration: 1, pitch: 110, gain: 0.35 }]);
   });
 
-  it("keeps the energy rising as the cube flies, flash bangs at 0.6 s, then hisses and crumbles to dust", () => {
+  it("keeps growing as the cube flies, flashes at 0.6 s, then hisses to dust, with no crackle", () => {
     const plan = crowSoundPlan("dustCube", Math.random);
-    expect(plan.filter((e) => e.kind === "charge")).toEqual([{ at: 0, kind: "charge", duration: 0.6, pitch: 330, gain: 0.45 }]);
-    expect(plan.filter((e) => e.kind === "bang")).toEqual([{ at: 0.6, kind: "bang", duration: 0.6, pitch: 0, gain: 1 }]);
-    expect(plan.filter((e) => e.kind === "flap")).toEqual([{ at: 0.9, kind: "flap", duration: 1.4, pitch: 0, gain: 0.25 }]);
-    expect(plan.filter((e) => e.kind === "rumble" || e.kind === "knock")).toEqual([]);
-    const crackles = plan.filter((e) => e.kind === "crackle");
-    expect(crackles).toHaveLength(30);
-    for (const e of crackles) {
-      expect(e.at).toBeGreaterThanOrEqual(0.9);
-      expect(e.at + e.duration).toBeLessThanOrEqual(2.3);
-    }
-    sorted(plan);
+    expect(plan).toEqual([
+      { at: 0, kind: "charge", duration: 0.6, pitch: 220, gain: 0.45 },
+      { at: 0.6, kind: "bang", duration: 0.7, pitch: 0, gain: 1 },
+      { at: 0.9, kind: "flap", duration: 1.4, pitch: 0, gain: 0.25 },
+    ]);
   });
 
-  it("rises as the cube reforms, then breaks into glass pings with dust at 0.6 s", () => {
+  it("grows as the cube reforms, then puffs and breaks into ringing glass with dust, with no crackle", () => {
     for (const r of [0, 0.5, 0.999]) {
       const plan = crowSoundPlan("dustCubeEnd", () => r);
-      expect(plan.filter((e) => e.kind === "charge")).toEqual([{ at: 0, kind: "charge", duration: 0.6, pitch: 220, gain: 0.3 }]);
-      expect(plan.filter((e) => e.kind === "flap")).toEqual([{ at: 0.6, kind: "flap", duration: 0.9, pitch: 0, gain: 0.3 }]);
-      expect(plan.filter((e) => e.kind === "rumble" || e.kind === "knock" || e.kind === "bang")).toEqual([]);
+      expect(plan.filter((e) => e.kind === "charge")).toEqual([{ at: 0, kind: "charge", duration: 0.6, pitch: 165, gain: 0.3 }]);
+      expect(plan.filter((e) => e.kind === "flap")).toEqual([
+        { at: 0.6, kind: "flap", duration: 0.35, pitch: 0, gain: 0.6 },
+        { at: 0.75, kind: "flap", duration: 0.8, pitch: 0, gain: 0.25 },
+      ]);
+      expect(plan.filter((e) => e.kind !== "charge" && e.kind !== "flap" && e.kind !== "glass")).toEqual([]);
       const glass = plan.filter((e) => e.kind === "glass");
       expect(glass).toHaveLength(16);
       for (const e of glass) {
         expect(e.at).toBeGreaterThanOrEqual(0.6);
-        expect(e.at + e.duration).toBeLessThanOrEqual(1.3);
+        expect(e.at + e.duration).toBeLessThanOrEqual(1.5);
+        expect(e.duration).toBeGreaterThanOrEqual(0.3);
+        expect(e.duration).toBeLessThanOrEqual(0.6);
         expect(e.pitch).toBeGreaterThanOrEqual(1800);
-        expect(e.pitch).toBeLessThanOrEqual(5400);
-      }
-      const crackles = plan.filter((e) => e.kind === "crackle");
-      expect(crackles).toHaveLength(24);
-      for (const e of crackles) {
-        expect(e.at).toBeGreaterThanOrEqual(0.6);
-        expect(e.at + e.duration).toBeLessThanOrEqual(1.4);
+        expect(e.pitch).toBeLessThanOrEqual(4800);
       }
       sorted(plan);
     }
