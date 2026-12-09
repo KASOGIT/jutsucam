@@ -5,7 +5,17 @@ import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
 export type Box = { x0: number; y0: number; x1: number; y1: number };
 export type CloneTransform = { dx: number; dy: number; scale: number; anchorX: number; anchorY: number };
 export type Rect = { cx: number; cy: number; w: number; h: number };
-export const cloneRect = (_box: Box, _clone: CloneTransform, _width: number, _height: number): Rect => ({ cx: 0, cy: 0, w: 0, h: 0 });
+// Where a clone of the person's box is drawn, in pixels: the box centre moved by the clone's transform.
+export function cloneRect(box: Box, c: CloneTransform, width: number, height: number): Rect {
+  const cx = ((box.x0 + box.x1) / 2) * width;
+  const cy = ((box.y0 + box.y1) / 2) * height;
+  return {
+    cx: c.anchorX + c.dx - (c.anchorX - cx) * c.scale,
+    cy: c.anchorY + c.dy - (c.anchorY - cy) * c.scale,
+    w: (box.x1 - box.x0) * width * c.scale,
+    h: (box.y1 - box.y0) * height * c.scale,
+  };
+}
 export type CloneStep = { segmenter: boolean; alpha: number; chakra: number; puffMs: number | null };
 
 const SWAP_MS = 150;

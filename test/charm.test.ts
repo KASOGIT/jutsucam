@@ -16,7 +16,8 @@ describe("cloneRect", () => {
   });
 
   it("is the person's own box for a clone with no move or scale", () => {
-    expect(cloneRect(box, { dx: 0, dy: 0, scale: 1, anchorX: 450, anchorY: 540 }, 900, 600)).toEqual({ cx: 450, cy: 330, w: 180, h: 420 });
+    const r = cloneRect(box, { dx: 0, dy: 0, scale: 1, anchorX: 450, anchorY: 540 }, 900, 600);
+    [r.cx, r.cy, r.w, r.h].forEach((v, i) => expect(v).toBeCloseTo([450, 330, 180, 420][i], 6));
   });
 });
 
@@ -49,7 +50,9 @@ describe("hearts", () => {
 
   it("spawns around the clone's upper body, sized from its width", () => {
     expect(spawnHeart(rect, 5000, () => 0)).toEqual({ x: 120, y: 100, size: 15, born: 5000 });
-    expect(spawnHeart(rect, 5000, () => 0.5)).toEqual({ x: 200, y: 200, size: 22.5, born: 5000 });
+    const h = spawnHeart(rect, 5000, () => 0.5);
+    expect([h.x, h.y, h.born]).toEqual([200, 200, 5000]);
+    expect(h.size).toBeCloseTo(22.5, 6);
   });
 
   it("pops to 1.2x in 150 ms, settles at 1x by 300 ms, rises and fades over its last 30 %", () => {
