@@ -215,7 +215,7 @@ async function record(row: (typeof gestureRows)[number]) {
   }
   showGestureMessage(`${row.label}: hold it...`, "info");
   const reply = await pending;
-  if (!reply) showGestureMessage("Open a Meet or Discord call with your camera on.", "warn");
+  if (!reply) showGestureMessage("Open a Meet, Discord or Teams call with your camera on.", "warn");
   else if (reply.error) showGestureMessage(`${row.label}: ${reply.error}.`, "error");
   else showGestureMessage(`${row.label} recorded.`, "success");
   // A late reply may still have saved: ask again for what is stored.

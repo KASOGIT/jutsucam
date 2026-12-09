@@ -1,6 +1,6 @@
 # jutsucam
 
-Chrome extension (MV3, loaded unpacked, public on GitHub as KASOGIT/jutsucam, MIT) that swaps the camera feed in Google Meet and Discord web (call sites listed in `src/core/callSites.ts`; the manifest `matches` must equal it, tested) for a processed one: hand seal, red eyes, crows, empty room. Plan and decisions: `docs/plans/vanish-jutsu.md`.
+Chrome extension (MV3, loaded unpacked, public on GitHub as KASOGIT/jutsucam, MIT) that swaps the camera feed in Google Meet, Discord and Microsoft Teams web (call sites listed in `src/core/callSites.ts`; the manifest `matches` must equal it, tested) for a processed one: hand seal, red eyes, crows, empty room. Plan and decisions: `docs/plans/vanish-jutsu.md`.
 
 ## Commands
 - Test: `npx vitest run` (single file: `npx vitest run test/<file>.test.ts`)
@@ -10,7 +10,7 @@ Chrome extension (MV3, loaded unpacked, public on GitHub as KASOGIT/jutsucam, MI
 
 ## Layout
 - `src/core/`: pure modules, no browser APIs, unit-tested under Node.
-- `src/page/`: content scripts on the call sites (meet.google.com, discord.com). `hook.main.ts` runs in the MAIN world (swaps the camera); `bridge.isolated.ts` injects the hidden engine iframe.
+- `src/page/`: content scripts on the call sites (meet.google.com, discord.com, the three Teams origins). `hook.main.ts` runs in the MAIN world (swaps the camera); `bridge.isolated.ts` injects the hidden engine iframe.
 - `src/engine/`: extension-origin iframe and its worker (MediaPipe, drawing). The page and the worker talk over a MessageChannel; frames travel as VideoFrames or pixel buffers (probed at connect).
 - Browser glue is checked by hand in a real call; console lines start with `[jutsucam]` and print only with the Console logs setting on (errors always print). Page code logs through `src/page/log.ts`, the worker through its `log()`; never call `console` directly.
 - `sounds/` is gitignored and optional: `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3` and `fireballEnd.mp3` there replace the generated sound for that cue (the user supplies them; never commit or download copyrighted audio).
