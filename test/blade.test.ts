@@ -150,11 +150,20 @@ describe("createBladeAnchor", () => {
     expect(createBladeAnchor().update([hand(0.5, 0.5), hand(0.62, 0.5)], W, H, 0)!.x).toBeCloseTo(560);
   });
 
-  it("moves to the raised hand once the hands are more than 2.5 sizes apart, and stays on it", () => {
+  it("moves to the raised hand once the hands are more than 2.5 sizes apart", () => {
     const b = createBladeAnchor();
     b.update([hand(0.5, 0.5), hand(0.55, 0.5)], W, H, 0);
     expect(b.update([hand(0.5, 0.8), hand(0.7, 0.3)], W, H, 33)!.x).toBeCloseTo(700);
-    expect(b.update([hand(0.5, 0.5), hand(0.55, 0.45)], W, H, 66)!.x).toBeCloseTo(550);
+  });
+
+  it("goes back between the hands when they clasp again (1.5 sizes or closer), as for the ending seal", () => {
+    const b = createBladeAnchor();
+    b.update([hand(0.5, 0.8), hand(0.7, 0.3)], W, H, 0);
+    expect(b.update([hand(0.5, 0.5), hand(0.6, 0.45)], W, H, 33)!.x).toBeCloseTo(600);
+    const back = b.update([hand(0.5, 0.5), hand(0.55, 0.45)], W, H, 66)!;
+    expect(back.x).toBeCloseTo(525);
+    expect(back.y).toBeCloseTo(227.5);
+    expect(b.update([hand(0.5, 0.5), hand(0.6, 0.45)], W, H, 99)!.x).toBeCloseTo(550);
   });
 
   it("from clasped, waits 200 ms on a single hand before following it", () => {
