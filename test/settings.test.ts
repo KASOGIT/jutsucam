@@ -4,7 +4,7 @@ import { applyJutsu, cueVolume, DEFAULT_SETTINGS, JUTSUS, readSettings } from ".
 
 const defaults = {
   debugOverlay: false,
-  sound: { enabled: true, volume: 1 },
+  sound: { enabled: true, volume: 1, monitor: true },
   jutsu: "crowVanish",
   jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true }, lightningBlade: { dim: true, faceLight: true, sparks: true } },
 };
@@ -23,7 +23,7 @@ describe("readSettings", () => {
   it("reads every stored value", () => {
     const stored = {
       debugOverlay: true,
-      sound: { enabled: false, volume: 0.4 },
+      sound: { enabled: false, volume: 0.4, monitor: false },
       jutsu: "shadowClones",
       jutsus: { crowVanish: { crows: false, genjutsu: false, eyes: "none" }, shadowClones: { chakra: false }, lightningBlade: { dim: false, faceLight: true, sparks: false } },
     };
@@ -47,6 +47,7 @@ describe("readSettings", () => {
     expect(readSettings(null)).toEqual(defaults);
     expect(readSettings({ sound: "off", jutsus: null })).toEqual(defaults);
     expect(readSettings({ sound: { enabled: "no" }, jutsu: "rasengan" })).toEqual(defaults);
+    expect(readSettings({ sound: { monitor: "yes" } })).toEqual(defaults);
     expect(readSettings({ jutsus: { crowVanish: { crows: 0, genjutsu: "off", eyes: "rinnegan" } } })).toEqual(defaults);
     expect(readSettings({ jutsus: { shadowClones: { chakra: "yes" } } })).toEqual(defaults);
     expect(readSettings({ jutsus: { lightningBlade: { dim: 1, faceLight: null, sparks: "no" } } })).toEqual(defaults);
@@ -91,9 +92,9 @@ describe("applyJutsu", () => {
 
 describe("cueVolume", () => {
   it("is null when the sound is off or silent, else the volume", () => {
-    expect(cueVolume({ enabled: false, volume: 0.8 })).toBeNull();
-    expect(cueVolume({ enabled: true, volume: 0 })).toBeNull();
-    expect(cueVolume({ enabled: true, volume: 0.25 })).toBe(0.25);
-    expect(cueVolume({ enabled: true, volume: 1 })).toBe(1);
+    expect(cueVolume({ enabled: false, volume: 0.8, monitor: true })).toBeNull();
+    expect(cueVolume({ enabled: true, volume: 0, monitor: true })).toBeNull();
+    expect(cueVolume({ enabled: true, volume: 0.25, monitor: true })).toBe(0.25);
+    expect(cueVolume({ enabled: true, volume: 1, monitor: true })).toBe(1);
   });
 });
