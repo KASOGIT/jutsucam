@@ -11,7 +11,7 @@ import type { SoundCue } from "../core/crowSound";
 import { activeJutsu, canStart, cloneLayout, createCloneController, cutoutAlpha, personBox, pickDelayed, type Box, type CloneStep, type CloneTransform } from "../core/clones";
 import { puffFrame, spawnPuff, type PuffParticle } from "../core/smoke";
 import { createSubstitutionController, logDrop, logLayout, type SubstitutionStep } from "../core/substitution";
-import { autoEndMs, createFireballController, type Ember, emberFrame, fireballBall, type FireballStep, launchPoint, mouthAnchor } from "../core/fireball";
+import { type Aim, autoEndMs, breathFire, type CastMode, castMode, createFireballController, type Ember, emberFrame, fireballBall, type FireballStep, headAim, launchPoint, mouthAnchor } from "../core/fireball";
 import { drawLog } from "./logSprite";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, pinwheelBlades, type SharinganEye, sharinganEyes, spinRate, TOMOE_RING, tomoePoints } from "../core/sharingan";
@@ -187,6 +187,9 @@ let stateSinceMs = 0;
 const fireball = createFireballController();
 const mouthSmooth = createAnchorSmoother();
 let fireOrigin: Anchor | null = null;
+// Where the head points (smoothed), and the cast picked from it as the ball leaves: sideways or at the camera.
+let fireAim: Aim | null = null;
+let fireMode: CastMode | null = null;
 let embers: { ember: Ember; born: number }[] = [];
 let lastEmberMs = -Infinity;
 let firePuffs: PuffParticle[][] | null = null;
@@ -986,6 +989,8 @@ function drawSubstitution(frame: VideoFrame, t: number, state: VanishState, step
 function resetFireball() {
   mouthSmooth.reset();
   fireOrigin = null;
+  fireAim = null;
+  fireMode = null;
   embers = [];
   lastEmberMs = -Infinity;
   firePuffs = null;
@@ -1001,16 +1006,30 @@ const FIRE_PUFF_AT = [0.3, 0.5, 0.7];
 // burns, then fades under smoke. The face model runs only during the charge.
 function drawFireball(frame: VideoFrame, t: number, step: FireballStep) {
   const { width, height } = canvas;
-  if (step.face) fireOrigin = mouthSmooth.update(mouthAnchor(faceLandmarks(frame, t), width, height), t) ?? fireOrigin;
+  if (step.flight > 0) fireMode ??= castMode(fireAim);
+  // At the camera the face model stops after the charge; sideways it keeps following the head.
+  if (step.face && fireMode !== "camera") {
+    const landmarks = faceLandmarks(frame, t);
+    fireOrigin = mouthSmooth.update(mouthAnchor(landmarks, width, height), t) ?? fireOrigin;
+    fireAim = smoothAim(fireAim, headAim(landmarks, width, height));
+  }
   const origin = launchPoint(fireOrigin, width, height);
   const start = performance.now();
   ctx.save();
   if (step.charge > 0) drawFireCharge(origin, t, step.charge);
   drawEmbers(t);
-  if (step.burn > 0) drawFire(fireballBall(origin, width, height, 1), t, step.burn);
+  if (fireMode === "side" && fireAim) {
+    // flight stays 1 through the fade, where burn takes the alpha down.
+    const alpha = step.flight < 1 ? 1 : step.burn;
+    if (alpha > 0) {
+      const { ball } = breathFire(origin, fireAim, width, height, step.flight);
+      drawStream(origin, ball, t, alpha);
+      drawFire(ball, t, alpha);
+    }
+  } else if (step.burn > 0) drawFire(fireballBall(origin, width, height, 1), t, step.burn);
   // flight stays 1 through the fade: the ball is drawn only while still flying.
   else if (step.flight > 0 && step.flight < 1) drawFire(fireballBall(origin, width, height, step.flight), t, 1);
-  if (step.smoke > 0) {
+  if (step.smoke > 0 && fireMode !== "side") {
     ctx.globalCompositeOperation = "source-over";
     ctx.fillStyle = `rgba(60, 56, 52, ${0.35 * step.smoke})`;
     ctx.fillRect(0, 0, width, height);
@@ -1021,8 +1040,45 @@ function drawFireball(frame: VideoFrame, t: number, step: FireballStep) {
     firePuffs = null;
     return;
   }
-  firePuffs ??= FIRE_PUFF_AT.map((f) => spawnPuff(f * width, 0.55 * height, 0.35 * width, Math.random));
+  if (fireMode === "side" && fireAim) {
+    const { ball } = breathFire(origin, fireAim, width, height, 1);
+    firePuffs ??= [spawnPuff(ball.x, ball.y, 1.2 * ball.r, Math.random)];
+  } else firePuffs ??= FIRE_PUFF_AT.map((f) => spawnPuff(f * width, 0.55 * height, 0.35 * width, Math.random));
   renderPuffs(firePuffs, step.puffMs);
+}
+
+const AIM_EASE = 0.3;
+
+// Eases toward the new aim so the stream sweeps instead of jittering; keeps the last one when the face is lost.
+function smoothAim(last: Aim | null, next: Aim | null): Aim | null {
+  if (!next) return last;
+  if (!last) return next;
+  const x = last.x + (next.x - last.x) * AIM_EASE;
+  const y = last.y + (next.y - last.y) * AIM_EASE;
+  const len = Math.hypot(x, y);
+  return { x: len ? x / len : next.x, y: len ? y / len : next.y, turn: last.turn + (next.turn - last.turn) * AIM_EASE };
+}
+
+const STREAM_BLOBS = 28;
+
+// A tapered jet of flame from the mouth to the ball, flickering along its length.
+function drawStream(mouth: Anchor, ball: Anchor, t: number, alpha: number) {
+  const blob = flameBlob();
+  ctx.globalCompositeOperation = "lighter";
+  const dx = ball.x - mouth.x;
+  const dy = ball.y - mouth.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const s = t / 1000;
+  for (let i = 0; i < STREAM_BLOBS; i++) {
+    const f = i / (STREAM_BLOBS - 1);
+    const wave = Math.sin(s * 9 + i * 0.9) * 0.15 * (0.3 * mouth.r + f * 0.2 * ball.r);
+    const x = mouth.x + dx * f - (dy / len) * wave;
+    const y = mouth.y + dy * f + (dx / len) * wave;
+    const size = 0.3 * mouth.r + (0.5 * ball.r - 0.3 * mouth.r) * f;
+    ctx.globalAlpha = alpha * (0.55 + 0.25 * flameRand(i, 7 + Math.floor(s * 20) % 3));
+    ctx.drawImage(blob, x - size, y - size, size * 2, size * 2);
+  }
+  ctx.globalAlpha = 1;
 }
 
 function drawFireCharge(origin: Anchor, t: number, charge: number) {
@@ -1096,7 +1152,7 @@ function drawFire(ball: Anchor, t: number, alpha: number) {
   ctx.fill();
 }
 
-function drawFlames(ball: Anchor, t: number, alpha: number) {
+function flameBlob(): OffscreenCanvas {
   if (!fireBlob) {
     fireBlob = new OffscreenCanvas(64, 64);
     const g = fireBlob.getContext("2d")!;
@@ -1106,6 +1162,11 @@ function drawFlames(ball: Anchor, t: number, alpha: number) {
     g.fillStyle = blob;
     g.fillRect(0, 0, 64, 64);
   }
+  return fireBlob;
+}
+
+function drawFlames(ball: Anchor, t: number, alpha: number) {
+  const fireBlob = flameBlob();
   const maxSize = BLOB_MAX * canvas.height;
   const s = t / 1000;
   for (let i = 0; i < FIRE_BLOBS; i++) {

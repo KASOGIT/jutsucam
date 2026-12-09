@@ -40,9 +40,9 @@ export function createFireballController() {
         case "CHARGING":
           return { ...off, face: true, charge: ramp(elapsed, CHARGE_MS) };
         case "VANISH":
-          return { ...off, flight: ramp(elapsed, FLIGHT_MS), burn: elapsed >= FLIGHT_MS ? 1 : 0 };
+          return { ...off, face: true, flight: ramp(elapsed, FLIGHT_MS), burn: elapsed >= FLIGHT_MS ? 1 : 0 };
         case "VANISHED":
-          return { ...off, flight: 1, burn: 1 };
+          return { ...off, face: true, flight: 1, burn: 1 };
         case "REAPPEAR":
           return {
             ...off,
@@ -97,8 +97,33 @@ export function emberFrame(ember: Ember, ageMs: number): { x: number; y: number;
 export type Aim = { x: number; y: number; turn: number };
 export type CastMode = "camera" | "side";
 
-export const headAim = (_landmarks: { x: number; y: number; z: number }[] | null, _width: number, _height: number): Aim | null => ({ x: NaN, y: NaN, turn: NaN });
+const SIDE_TURN = 0.35;
+const REACH = 0.4;
+const SIDE_BALL = 0.35;
 
-export const castMode = (_aim: Aim | null): CastMode => "camera";
+// Face normal from the cheeks (234 -> 454) and the forehead-to-chin line (10 -> 152), turned toward the camera.
+// Its image-plane part is where the head points; its length is how far the face is turned off the camera axis.
+export function headAim(landmarks: { x: number; y: number; z: number }[] | null, width: number, height: number): Aim | null {
+  if (!landmarks || landmarks.length < MESH_POINTS) return null;
+  const p = (i: number) => ({ x: landmarks[i].x * width, y: landmarks[i].y * height, z: landmarks[i].z * width });
+  const [l, r, top, chin] = [p(234), p(454), p(10), p(152)];
+  const a = { x: r.x - l.x, y: r.y - l.y, z: r.z - l.z };
+  const b = { x: chin.x - top.x, y: chin.y - top.y, z: chin.z - top.z };
+  let n = { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x };
+  if (n.z > 0) n = { x: -n.x, y: -n.y, z: -n.z };
+  const len = Math.hypot(n.x, n.y, n.z);
+  if (len === 0) return null;
+  const turn = Math.hypot(n.x, n.y) / len;
+  const side = Math.hypot(n.x, n.y);
+  return side === 0 ? { x: 0, y: 0, turn } : { x: n.x / side, y: n.y / side, turn };
+}
 
-export const breathFire = (mouth: Anchor, _aim: Point, _width: number, _height: number, _u: number): { tip: Point; ball: Anchor } => ({ tip: mouth, ball: mouth });
+export const castMode = (aim: Aim | null): CastMode => (aim !== null && aim.turn >= SIDE_TURN ? "side" : "camera");
+
+// The stream shoots out fast (ease out) while the ball at its tip swells late (ease in).
+export function breathFire(mouth: Anchor, aim: Point, width: number, height: number, u: number): { tip: Point; ball: Anchor } {
+  const reach = REACH * Math.hypot(width, height) * (1 - (1 - u) ** 2);
+  const tip = { x: mouth.x + aim.x * reach, y: mouth.y + aim.y * reach };
+  const r0 = 0.5 * mouth.r;
+  return { tip, ball: { ...tip, r: r0 + (SIDE_BALL * height - r0) * u * u } };
+}

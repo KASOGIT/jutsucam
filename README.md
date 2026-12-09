@@ -10,7 +10,7 @@ Chrome extension that turns hand gestures into effects on your camera in Google 
 | Shadow clones | Recorded gesture | Copies of you appear around you. |
 | Lightning blade | Recorded gesture | Lightning gathers between your hands, then follows your raised hand. |
 | Substitution | Recorded gesture | A puff of smoke, and a log drops in where you were sitting. The same gesture brings you back. |
-| Fireball | Recorded gesture | Fire gathers at your mouth, then a fireball flies at the camera, fills the frame and burns out into smoke by itself. |
+| Fireball | Recorded gesture | Fire gathers at your mouth. Turn your head and a stream of flame shoots that way, swelling into a big fireball that follows your head; face the camera and the fireball flies at it and fills the frame. It burns out into smoke by itself. |
 
 | Crow vanish | Shadow clones |
 |---|---|
