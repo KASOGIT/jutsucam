@@ -2,10 +2,11 @@ import type { Effect } from "./effectController";
 
 export type EyesStyle = "mangekyo" | "sharingan" | "none";
 export type CrowVanishSettings = { crows: boolean; genjutsu: boolean; eyes: EyesStyle };
-export type JutsuId = "crowVanish" | "shadowClones";
+export type JutsuId = "crowVanish" | "shadowClones" | "lightningBlade";
+export type LightningBladeSettings = { dim: boolean; faceLight: boolean; sparks: boolean };
 export type ShadowClonesSettings = { chakra: boolean };
 export type SoundSettings = { enabled: boolean; volume: number };
-export type Settings = { debugOverlay: boolean; sound: SoundSettings; jutsu: JutsuId; jutsus: { crowVanish: CrowVanishSettings; shadowClones: ShadowClonesSettings } };
+export type Settings = { debugOverlay: boolean; sound: SoundSettings; jutsu: JutsuId; jutsus: { crowVanish: CrowVanishSettings; shadowClones: ShadowClonesSettings; lightningBlade: LightningBladeSettings } };
 
 // chrome.storage.local key, shared by the popup (writes) and the engine (reads).
 export const SETTINGS_KEY = "settings";
@@ -13,6 +14,7 @@ export const SETTINGS_KEY = "settings";
 export const JUTSUS: { id: JutsuId; label: string }[] = [
   { id: "crowVanish", label: "Crow vanish" },
   { id: "shadowClones", label: "Shadow clones" },
+  { id: "lightningBlade", label: "Lightning blade" },
 ];
 const EYES: EyesStyle[] = ["mangekyo", "sharingan", "none"];
 
@@ -20,7 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
   debugOverlay: false,
   sound: { enabled: true, volume: 1 },
   jutsu: "crowVanish",
-  jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true } },
+  jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true }, lightningBlade: { dim: true, faceLight: true, sparks: true } },
 };
 
 const obj = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {});
@@ -32,6 +34,7 @@ export function readSettings(raw: unknown): Settings {
   const stored = obj(raw);
   const sound = obj(stored.sound);
   const crow = obj(obj(stored.jutsus).crowVanish);
+  const blade = obj(obj(stored.jutsus).lightningBlade);
   const volume = typeof sound.volume === "number" && !Number.isNaN(sound.volume) ? Math.min(1, Math.max(0, sound.volume)) : d.sound.volume;
   return {
     debugOverlay: bool(stored.debugOverlay, d.debugOverlay),
@@ -44,6 +47,11 @@ export function readSettings(raw: unknown): Settings {
         eyes: oneOf(crow.eyes, EYES, d.jutsus.crowVanish.eyes),
       },
       shadowClones: { chakra: bool(obj(obj(stored.jutsus).shadowClones).chakra, d.jutsus.shadowClones.chakra) },
+      lightningBlade: {
+        dim: bool(blade.dim, d.jutsus.lightningBlade.dim),
+        faceLight: bool(blade.faceLight, d.jutsus.lightningBlade.faceLight),
+        sparks: bool(blade.sparks, d.jutsus.lightningBlade.sparks),
+      },
     },
   };
 }

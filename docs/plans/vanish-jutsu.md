@@ -260,3 +260,18 @@ Core (`src/core/smoke.ts`): `SMOKE_FRAME = 6` (new atlas cell), `PUFF_MS = 700`,
 Sound: cues `clones` and `clonesPop` (sent on entering VANISH and REAPPEAR with the clones latched); `crowSoundPlan` gives one low noise burst of 0.35 s for each.
 
 Settings: `JUTSUS` gains `{ id: "shadowClones", label: "Shadow clones" }`; `jutsus.shadowClones = { chakra: boolean }`, default true. Popup block with a "Chakra glow" toggle.
+
+## M8: lightning blade (2026-12-09)
+
+Developer picks: the hand is tracked (MediaPipe hand landmarker, a new model file fetched with a checksum; the library is already a dependency); it stays until the seal again (same flow as the clones); extras: blue light on the face, darkened room, sparks.
+
+- Jutsu id `lightningBlade`, label "Lightning blade". `jutsus.lightningBlade = { dim, faceLight, sparks }`, all booleans, default true. Popup block with three toggles.
+- `canStart(jutsu, ready)` with `ready = { plate, segmenter, hands }`: crowVanish needs the plate, shadowClones the segmenter, lightningBlade the hand model. (Signature changed from three positional booleans.)
+- `createBladeController().update(state, tMs)` gives `{ hands, power, dim }`. IDLE: false, 0, 0. CHARGING: true, 0.4 x elapsed / 1000 (to 0.4), elapsed / 1000 (to 1). VANISH: true, 0.4 to 1 over the first 300 ms, 1. VANISHED: true, 1, 1. REAPPEAR: power and dim 1 to 0 over 400 ms; hands true while power > 0.
+- `bladeAnchor(hands, width, height)`: hands are lists of 21 normalized landmarks; picks the raised hand (palm centre highest, palm centre = mean of landmarks 0, 5, 9, 13, 17); gives `{ x, y, r }` in px with r = distance wrist (0) to middle knuckle (9); null with no hand.
+- `createAnchorSmoother()`: `update(anchor | null, tMs)` eases 0.5 of the way to each new anchor, the first taken as is; a lost hand keeps the last anchor for 300 ms, then null; `reset()`.
+- `handArcs(anchor, seed)`: 6 jagged arcs, each 7 points from the centre to a length of 1.5 r to 3 r at a seeded angle; same seed, same arcs. The worker re-seeds every 50 ms.
+- `spawnSparks(anchor, count, rand)` and `sparkFrame(spark, ageMs)`: sparks fly out from the anchor and fall under gravity; `{ x, y, alpha }`, null outside 0 <= age < 600 ms.
+- Sound: cue `blade` on entering VANISH (1.5 s of crackle: 30 short high noise bursts, kind `crackle`), cue `bladeEnd` on entering REAPPEAR (one 0.4 s crackle). Files `sounds/blade.mp3`, `sounds/bladeEnd.mp3` replace them.
+- Drawing order: the frame dimmed (navy at 0.45 x dim), the face light (blue radial light from the hand, screen, 0.35 x power, radius 6 r), the arcs (white core lines with a blue glow), the core (white to blue radial, radius 1.2 r x power), then the sparks.
+- Review notes (accepted): REAPPEAR keeps its 2 s for every jutsu, so after the blade fades (400 ms) the seal is ignored for about 1.6 s. A hand landmarker that throws is closed for the worker's life (like the face landmarker); the debug overlay shows `model off` then.

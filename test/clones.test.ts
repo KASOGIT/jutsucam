@@ -11,11 +11,14 @@ describe("activeJutsu", () => {
 });
 
 describe("canStart", () => {
-  it("needs the plate for the crow vanish and only the segmenter for the clones", () => {
-    expect(canStart("crowVanish", true, false)).toBe(true);
-    expect(canStart("crowVanish", false, true)).toBe(false);
-    expect(canStart("shadowClones", false, true)).toBe(true);
-    expect(canStart("shadowClones", true, false)).toBe(false);
+  const none = { plate: false, segmenter: false, hands: false };
+  it("needs the plate for the crow vanish, the segmenter for the clones and the hand model for the blade", () => {
+    expect(canStart("crowVanish", { ...none, plate: true })).toBe(true);
+    expect(canStart("crowVanish", { plate: false, segmenter: true, hands: true })).toBe(false);
+    expect(canStart("shadowClones", { ...none, segmenter: true })).toBe(true);
+    expect(canStart("shadowClones", { plate: true, segmenter: false, hands: true })).toBe(false);
+    expect(canStart("lightningBlade", { ...none, hands: true })).toBe(true);
+    expect(canStart("lightningBlade", { plate: true, segmenter: true, hands: false })).toBe(false);
   });
 });
 

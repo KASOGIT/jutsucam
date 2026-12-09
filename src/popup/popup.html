@@ -36,10 +36,17 @@
         <label class="toggle"><input id="chakra" type="checkbox" /> Chakra glow while charging</label>
         <p class="hint">Two clones appear beside you in smoke. Make the seal again to dispel them. No empty-room photo needed.</p>
       </fieldset>
+      <fieldset class="jutsu" data-jutsu="lightningBlade" hidden>
+        <legend class="visually-hidden">Lightning blade</legend>
+        <label class="toggle"><input id="blade-dim" type="checkbox" /> Darken the room</label>
+        <label class="toggle"><input id="blade-light" type="checkbox" /> Blue light on you</label>
+        <label class="toggle"><input id="blade-sparks" type="checkbox" /> Sparks</label>
+        <p class="hint">Raise a hand after the seal: lightning forms in it. Make the seal again to end it. No empty-room photo needed.</p>
+      </fieldset>
     </section>
     <section class="section" aria-labelledby="sound-title">
       <h2 id="sound-title" class="section-title">Sound</h2>
-      <label class="toggle"><input id="sound" type="checkbox" aria-describedby="sound-hint" /> Crow sounds</label>
+      <label class="toggle"><input id="sound" type="checkbox" aria-describedby="sound-hint" /> Jutsu sounds</label>
       <label class="row">Volume <span class="range"><input id="volume" type="range" min="0" max="100" step="5" /><output id="volume-value" for="volume" aria-hidden="true"></output></span></label>
       <p id="sound-hint" class="hint">Mixed into your mic: everyone in the call hears it.</p>
     </section>

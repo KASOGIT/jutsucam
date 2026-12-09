@@ -1,4 +1,5 @@
-import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
+import { FaceLandmarker, FilesetResolver, HandLandmarker, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
+import { type Anchor, bladeAnchor, createAnchorSmoother, createBladeController, handArcs, type BladeStep, type Spark, sparkFrame, spawnSparks } from "../core/blade";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
 import { applyGain, backgroundGain, createGainTracker, smoothMask, type Gain } from "../core/plateMatch";
@@ -47,6 +48,16 @@ let modelsLoading: Promise<void> | null = null;
 let segMs: number[] = [];
 let faceLandmarker: FaceLandmarker | null = null;
 let faceMs: number[] = [];
+let handLandmarker: HandLandmarker | null = null;
+let handMs: number[] = [];
+const HAND_WIDTH = 320;
+const handInput = new OffscreenCanvas(HAND_WIDTH, 1);
+const handInputCtx = handInput.getContext("2d")!;
+let blade = createBladeController();
+let bladeAnchorSmooth = createAnchorSmoother();
+let sparks: { spark: Spark; born: number }[] = [];
+let lastSparkMs = -Infinity;
+let shownBlade: { step: BladeStep; hand: boolean } | null = null;
 let fps = createFpsCounter();
 let crowRenderer: ReturnType<typeof createCrowRenderer> | undefined;
 let crowMs: number[] = [];
@@ -114,7 +125,7 @@ const PREVIEW_WIDTH = 240;
 const hasPlate = () => plate !== null && plateFits(plate, canvas.width, canvas.height);
 // The jutsu the seal starts is the one selected in IDLE, kept until the effect ends.
 let latched: JutsuId = "crowVanish";
-const canArm = () => canStart(settings.jutsu, hasPlate(), segmenter !== null);
+const canArm = () => canStart(settings.jutsu, { plate: hasPlate(), segmenter: segmenter !== null, hands: handLandmarker !== null });
 let machine = createVanishStateMachine({ canArm });
 let effects = createEffectController();
 let clones = createCloneController();
@@ -153,12 +164,15 @@ function resetSession() {
   machine = createVanishStateMachine({ canArm });
   effects = createEffectController();
   clones = createCloneController();
+  blade = createBladeController();
+  resetBlade();
   latched = "crowVanish";
   resetClones();
   fps = createFpsCounter();
   signMs = [];
   segMs = [];
   faceMs = [];
+  handMs = [];
   crowMs = [];
   atmosphereMs = [];
   cloneMs = [];
@@ -269,6 +283,13 @@ async function loadModels() {
         numFaces: 1,
       }),
     );
+    handLandmarker = await withFallback("hand landmarker", (delegate) =>
+      HandLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: model("hand_landmarker.task"), delegate },
+        runningMode: "VIDEO",
+        numHands: 2,
+      }),
+    );
   } catch (err) {
     log(`vision models unavailable: ${err}`);
   }
@@ -290,6 +311,110 @@ function faceLandmarks(frame: VideoFrame, t: number): NormalizedLandmark[] | nul
   } finally {
     faceMs.push(performance.now() - start);
   }
+}
+
+function handPoints(frame: VideoFrame, t: number): NormalizedLandmark[][] {
+  if (!handLandmarker) return [];
+  const start = performance.now();
+  try {
+    const height = Math.round((HAND_WIDTH * frame.displayHeight) / frame.displayWidth);
+    if (handInput.height !== height) handInput.height = height;
+    handInputCtx.drawImage(frame, 0, 0, HAND_WIDTH, height);
+    return handLandmarker.detectForVideo(handInput, t).landmarks;
+  } catch (err) {
+    log(`hand landmarker failed, blade off: ${err}`);
+    dispose(handLandmarker);
+    handLandmarker = null;
+    return [];
+  } finally {
+    handMs.push(performance.now() - start);
+  }
+}
+
+function resetBlade() {
+  bladeAnchorSmooth.reset();
+  sparks = [];
+  lastSparkMs = -Infinity;
+}
+
+const ARC_RESEED_MS = 50;
+const SPARK_EVERY_MS = 40;
+
+function drawBlade(frame: VideoFrame, t: number, step: BladeStep) {
+  const cfg = settings.jutsus.lightningBlade;
+  const { width, height } = canvas;
+  if (cfg.dim && step.dim > 0) {
+    ctx.fillStyle = `rgba(4, 8, 28, ${0.45 * step.dim})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+  shownBlade = { step, hand: false };
+  if (!step.hands) return;
+  const anchor = bladeAnchorSmooth.update(bladeAnchor(handPoints(frame, t), width, height), t);
+  shownBlade = { step, hand: anchor !== null };
+  if (anchor && step.power > 0) {
+    ctx.save();
+    if (cfg.faceLight) {
+      ctx.globalCompositeOperation = "screen";
+      const light = ctx.createRadialGradient(anchor.x, anchor.y, 0, anchor.x, anchor.y, anchor.r * 6);
+      light.addColorStop(0, `rgba(110, 180, 255, ${0.35 * step.power})`);
+      light.addColorStop(1, "rgba(110, 180, 255, 0)");
+      ctx.fillStyle = light;
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.globalCompositeOperation = "lighter";
+    // While charging it sputters: arcs show on some frames only, more often as it builds.
+    if (step.power >= 1 || Math.random() < step.power * 2) drawArcs(anchor, t, step.power);
+    const flicker = 0.85 + 0.15 * Math.sin(t / 23);
+    const radius = anchor.r * 1.2 * step.power;
+    const core = ctx.createRadialGradient(anchor.x, anchor.y, 0, anchor.x, anchor.y, radius);
+    core.addColorStop(0, `rgba(255, 255, 255, ${flicker})`);
+    core.addColorStop(0.35, `rgba(150, 210, 255, ${0.8 * flicker})`);
+    core.addColorStop(1, "rgba(60, 140, 255, 0)");
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(anchor.x, anchor.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  if (cfg.sparks) drawSparks(anchor, t, step.power);
+}
+
+function drawArcs(anchor: Anchor, t: number, power: number) {
+  const arcs = handArcs({ ...anchor, r: anchor.r * (0.5 + 0.5 * power) }, Math.floor(t / ARC_RESEED_MS));
+  ctx.lineJoin = "round";
+  for (const [width, color] of [
+    [anchor.r * 0.22, "rgba(70, 150, 255, 0.35)"],
+    [anchor.r * 0.06, "rgba(235, 245, 255, 0.95)"],
+  ] as const) {
+    ctx.lineWidth = Math.max(1, width);
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    for (const arc of arcs) {
+      ctx.moveTo(arc[0].x, arc[0].y);
+      for (let i = 1; i < arc.length; i++) ctx.lineTo(arc[i].x, arc[i].y);
+    }
+    ctx.stroke();
+  }
+}
+
+function drawSparks(anchor: Anchor | null, t: number, power: number) {
+  if (anchor && power >= 1 && t - lastSparkMs >= SPARK_EVERY_MS) {
+    for (const spark of spawnSparks(anchor, 2, Math.random)) sparks.push({ spark, born: t });
+    lastSparkMs = t;
+  }
+  if (!sparks.length) return;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  const alive: typeof sparks = [];
+  for (const s of sparks) {
+    const f = sparkFrame(s.spark, t - s.born);
+    if (!f) continue;
+    alive.push(s);
+    ctx.fillStyle = `rgba(190, 225, 255, ${f.alpha})`;
+    ctx.fillRect(f.x - 2, f.y - 2, 4, 4);
+  }
+  sparks = alive;
+  ctx.restore();
 }
 
 // Built during CHARGING so the shader compile and the atlas do not stall the first crow frame.
@@ -858,6 +983,12 @@ function runSigner(frame: VideoFrame) {
   signer.postMessage({ id: pendingSignId, pixels } satisfies SignerRequest, [pixels]);
 }
 
+const CUES: Record<JutsuId, [SoundCue, SoundCue]> = {
+  crowVanish: ["vanish", "reappear"],
+  shadowClones: ["clones", "clonesPop"],
+  lightningBlade: ["blade", "bladeEnd"],
+};
+
 function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
     canvas.width = frame.displayWidth;
@@ -867,6 +998,7 @@ function draw(frame: VideoFrame, t: number) {
     feathers = null;
     boltOrigins = null;
     resetClones();
+    resetBlade();
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -881,6 +1013,7 @@ function draw(frame: VideoFrame, t: number) {
   latched = activeJutsu(latched, lastState as VanishState, settings.jutsu);
   const effect = applyJutsu(effects.update(state, t), settings.jutsus.crowVanish);
   const step = clones.update(state, t);
+  const bladeStep = blade.update(state, t);
   if (state !== lastState) {
     dissolveLock.reset();
     smoothBuf = undefined;
@@ -891,11 +1024,15 @@ function draw(frame: VideoFrame, t: number) {
       matchedGain = [0, 0, 0];
     }
     if (state === "IDLE" || state === "CHARGING") eyeFocus = [];
-    if (state === "IDLE") resetClones();
+    if (state === "IDLE") {
+      resetClones();
+      resetBlade();
+    }
     const volume = cueVolume(settings.sound);
     if (volume !== null && (state === "VANISH" || state === "REAPPEAR")) {
       const appear = state === "VANISH";
-      const cue: SoundCue = latched === "shadowClones" ? (appear ? "clones" : "clonesPop") : appear ? "vanish" : "reappear";
+      const cue = CUES[latched][appear ? 0 : 1];
+      log(`cue ${cue} (${latched}, ${state})`);
       send({ type: "cue", cue, volume });
     }
   }
@@ -903,6 +1040,8 @@ function draw(frame: VideoFrame, t: number) {
   if (latched === "shadowClones") {
     drawClones(frame, t, step);
     drawPuffs(step);
+  } else if (latched === "lightningBlade") {
+    drawBlade(frame, t, bladeStep);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }
@@ -933,10 +1072,15 @@ function drawDebug(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`VANISHCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : ""}${state}${sealed ? "  SEAL" : ""}${hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : ""}${state}${sealed ? "  SEAL" : ""}${latched !== "crowVanish" || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
+  if (latched === "lightningBlade") {
+    const b = shownBlade;
+    ctx.fillText(`power ${(b?.step.power ?? 0).toFixed(2)}  dim ${(b?.step.dim ?? 0).toFixed(2)}  hand ${b?.hand ? "Y" : "N"}  model ${handLandmarker ? "on" : "off"}`, 40, 200);
+    return;
+  }
   ctx.fillText(
     `glow ${effect.glow.toFixed(2)}  vanish ${effect.vanish.toFixed(2)}  face ${effect.face ? "Y" : "N"}  seg ${effect.segmenter ? "Y" : "N"}`,
     40,
@@ -947,10 +1091,11 @@ function drawDebug(state: VanishState, sealed: boolean, effect: Effect) {
 function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, ${shownFps} fps`);
     signMs = [];
     segMs = [];
     faceMs = [];
+    handMs = [];
     crowMs = [];
     atmosphereMs = [];
     cloneMs = [];
@@ -998,7 +1143,7 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 let soundFiles: Promise<[SoundCue, ArrayBuffer][]> | null = null;
 const loadSoundFiles = () =>
   Promise.all(
-    (["vanish", "reappear", "clones", "clonesPop"] as const).map((cue) =>
+    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd"] as const).map((cue) =>
       fetch(`sounds/${cue}.mp3`)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null)

@@ -8,7 +8,7 @@ describe("crowSoundPlan", () => {
     const count = (cue: "vanish" | "reappear", kind: string) => crowSoundPlan(cue, Math.random).filter((e) => e.kind === kind).length;
     expect([count("vanish", "caw"), count("vanish", "flap")]).toEqual([4, 14]);
     expect([count("reappear", "caw"), count("reappear", "flap")]).toEqual([2, 10]);
-    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5 });
+    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4 });
   });
 
   it("gives caws 0.25 to 0.4 s, 600 to 900 Hz and gain 0.3 to 0.45", () => {
@@ -49,5 +49,28 @@ describe("clone smoke poof", () => {
     for (const cue of ["clones", "clonesPop"] as const) {
       expect(crowSoundPlan(cue, Math.random)).toEqual([{ at: 0, kind: "flap", duration: 0.35, pitch: 0, gain: 0.6 }]);
     }
+  });
+});
+
+describe("lightning blade crackle", () => {
+  it("is 30 short high bursts over 1.5 s when it ignites", () => {
+    let seed = 11;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+    const plan = crowSoundPlan("blade", rand);
+    expect(plan).toHaveLength(30);
+    for (const e of plan) {
+      expect(e.kind).toBe("crackle");
+      expect(e.at).toBeGreaterThanOrEqual(0);
+      expect(e.at + e.duration).toBeLessThanOrEqual(1.5);
+      expect(e.duration).toBeGreaterThanOrEqual(0.02);
+      expect(e.duration).toBeLessThanOrEqual(0.06);
+      expect(e.gain).toBeGreaterThanOrEqual(0.2);
+      expect(e.gain).toBeLessThanOrEqual(0.4);
+    }
+    expect(plan.map((e) => e.at)).toEqual([...plan.map((e) => e.at)].sort((a, b) => a - b));
+  });
+
+  it("is one 0.4 s crackle when it ends", () => {
+    expect(crowSoundPlan("bladeEnd", Math.random)).toEqual([{ at: 0, kind: "crackle", duration: 0.4, pitch: 0, gain: 0.5 }]);
   });
 });
