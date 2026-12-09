@@ -1,11 +1,17 @@
-import { crowSoundPlan, type SoundCue, type SoundEvent } from "../core/crowSound";
+import { SOUND_WINDOW_S, type SoundCue, type SoundEvent } from "../core/crowSound";
 import type { Pipeline } from "./hook";
 
 const RESUME_TIMEOUT_MS = 300;
 // Playback level of the user's sound files, tuned by ear in a call.
 const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1 };
 
-export type MicMix = Pipeline & { play(cue: SoundCue, volume: number, localSink: string | null): void; load(cue: SoundCue, bytes: ArrayBuffer): void };
+// play takes the synthesized plan from the caller, so every mix plays the same one, and returns the cue's
+// length in seconds; effectLevel is the RMS of the effect bus over the last ~43 ms, 0 to 1.
+export type MicMix = Pipeline & {
+  play(cue: SoundCue, volume: number, local: { sink: string; gain: number } | null, plan: SoundEvent[]): number;
+  load(cue: SoundCue, bytes: ArrayBuffer): void;
+  effectLevel(): number;
+};
 
 // Mic -> destination, plus the crow sounds -> destination. A context that is not running would
 // send silence, so the caller gets null and keeps the raw mic.
@@ -14,6 +20,7 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
   let dest: MediaStreamAudioDestinationNode;
   let fx: GainNode;
   let noise: AudioBuffer;
+  let meter: AnalyserNode;
   try {
     await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, RESUME_TIMEOUT_MS))]);
     if (ctx.state !== "running") {
@@ -26,6 +33,9 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
     fx = ctx.createGain();
     fx.connect(dest);
     noise = noiseBuffer(ctx);
+    meter = ctx.createAnalyser();
+    meter.fftSize = 2048;
+    fx.connect(meter);
   } catch (err) {
     void ctx.close();
     throw err;
@@ -52,16 +62,25 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
         (err) => ctx.state !== "closed" && console.warn(`[vanishcam] sounds/${cue}.mp3 could not be decoded`, err),
       );
     },
-    play(cue, volume, localSink) {
+    effectLevel() {
+      const samples = new Float32Array(meter.fftSize);
+      meter.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const v of samples) sum += v * v;
+      return Math.sqrt(sum / samples.length);
+    },
+    play(cue, volume, local, plan) {
       const start = ctx.currentTime + 0.02;
       const out = ctx.createGain();
       out.gain.value = volume;
       out.connect(fx);
-      if (localSink !== null) {
+      if (local) {
         // Follows the speaker picked in Meet, so a headset gets the sound rather than the laptop speakers.
         const sinkCtx = ctx as AudioContext & { sinkId?: string; setSinkId?(id: string): Promise<void> };
-        if (sinkCtx.setSinkId && sinkCtx.sinkId !== localSink) sinkCtx.setSinkId(localSink).catch((err) => console.warn("[vanishcam] local sound output not switched", err));
-        out.connect(ctx.destination);
+        if (sinkCtx.setSinkId && sinkCtx.sinkId !== local.sink) sinkCtx.setSinkId(local.sink).catch((err) => console.warn("[vanishcam] local sound output not switched", err));
+        const match = ctx.createGain();
+        match.gain.value = local.gain;
+        out.connect(match).connect(ctx.destination);
       }
       const file = files[cue];
       if (file) {
@@ -71,9 +90,10 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
         level.gain.value = FILE_GAIN[cue];
         src.connect(level).connect(out);
         src.start(start);
-        return;
+        return file.duration;
       }
-      for (const e of crowSoundPlan(cue, Math.random)) (e.kind === "caw" ? caw : e.kind === "crackle" ? crackle : flap)(ctx, out, noise, e, start + e.at);
+      for (const e of plan) (e.kind === "caw" ? caw : e.kind === "crackle" ? crackle : flap)(ctx, out, noise, e, start + e.at);
+      return SOUND_WINDOW_S[cue];
     },
     close() {
       void ctx.close();

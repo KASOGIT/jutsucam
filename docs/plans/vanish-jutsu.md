@@ -284,3 +284,13 @@ The jutsu sounds go into the mic only, so the user never heard them. Developer p
 - The cue message carries `monitor`. The page plays the cue on its speakers through the first mic mix only (Meet holds two mixes; playing locally in both would double it), at the same volume as the call.
 - Off, or sound off: nothing plays locally.
 - Local playback follows the speaker picked in Meet (the `sinkId` of Meet's audio elements, set on the mix's AudioContext). With the mic off in Meet there is no mix, so nothing plays locally; the popup hint says so.
+
+## Matched local volume (2026-12-09)
+
+The developer wants the local copy at the level the call hears ("a little gap is ok, do at best"). Both copies leave at the same digital level, but Meet processes the mic it sends (its own noise cancellation and level control run on the raw mic stream our mix feeds), so the call can get the effect quieter or louder.
+
+- The page records Meet's RTCPeerConnections (constructor proxied, behaviour unchanged). Over each locally played cue it measures `sent` = the RMS level of the outbound audio `media-source`, from the `totalAudioEnergy` / `totalSamplesDuration` deltas between the cue's start and end (the loudest connection wins), and `effect` = the RMS of the effect bus (analyser windows read every 50 ms over the same span). Both mixes play the same sound plan, so either one's level stands for what is sent.
+- `matchGain(sent, effect, prev)`: effect below 0.01 (nothing measurable) or sent below 0.001 (muted mic): `prev` unchanged. Otherwise the new gain = 0.5 prev + 0.5 (sent / effect), clamped to [0.1, 1]. Capped at 1: the call never gets the effect louder than it leaves the mix, and a higher ratio means voice or the local copy leaking into the mic; the cap also stops that leak from feeding back.
+- Revised after review (2026-12-09): the first version compared 100 ms samples of `audioLevel` with instant analyser peaks, unaligned in time, with different random plans per mix, and allowed gains up to 2.
+- The local copy plays at volume x gain; the gain starts at 1 and adapts after each cue (in memory, per page). The console logs it after each cue.
+- Not covered: the listener's own speaker volume, and any processing on Meet's servers.

@@ -2,7 +2,9 @@ import { createFrameRelay } from "../core/frameRelay";
 import { connectEngine } from "./engineClient";
 import { installHook, type Pipeline } from "./hook";
 import { createMicMix, type MicMix } from "./micMix";
-import { localPlays } from "../core/localSound";
+import { localPlays, matchGain } from "../core/localSound";
+import { crowSoundPlan } from "../core/crowSound";
+import { sentEnergy, sentLevel, watchPeerConnections } from "./rtcLevel";
 import type { SoundCue } from "../core/crowSound";
 
 declare const MediaStreamTrackProcessor: {
@@ -20,6 +22,34 @@ const soundFiles = new Map<SoundCue, ArrayBuffer>();
 
 // The speaker picked in Meet's settings: Meet sets it on its own audio elements. "" is the system default.
 const meetSink = () => [...document.querySelectorAll("audio")].find((a) => a.sinkId)?.sinkId ?? "";
+
+// The local copy's gain, matched after each cue to the level Meet sends for the same effect.
+let localGain = 1;
+let calibrating = false;
+const SAMPLE_MS = 50;
+
+async function calibrate(mix: MicMix, seconds: number) {
+  if (calibrating) return;
+  calibrating = true;
+  try {
+    const before = await sentEnergy();
+    const end = performance.now() + seconds * 1000;
+    let squares = 0;
+    let reads = 0;
+    while (performance.now() < end) {
+      await new Promise((r) => setTimeout(r, SAMPLE_MS));
+      squares += mix.effectLevel() ** 2;
+      reads++;
+    }
+    const sent = sentLevel(before, await sentEnergy());
+    const effect = reads ? Math.sqrt(squares / reads) : 0;
+    const prev = localGain;
+    if (sent !== null) localGain = matchGain(sent, effect, localGain);
+    console.info(`[vanishcam] local sound gain ${prev.toFixed(2)} -> ${localGain.toFixed(2)} (sent ${sent?.toFixed(3) ?? "none"}, effect ${effect.toFixed(3)})`);
+  } finally {
+    calibrating = false;
+  }
+}
 
 async function createAudioPipeline(raw: MediaStreamTrack): Promise<Pipeline | null> {
   const mix = await createMicMix(raw);
@@ -71,7 +101,11 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
     onCue(cue, volume, monitor) {
       console.info(`[vanishcam] cue ${cue} at volume ${volume} to ${mixes.size} mic mix(es), file ${soundFiles.has(cue) ? "yes" : "no"}, local ${monitor ? "on" : "off"}`);
       const local = localPlays(mixes.size, monitor);
-      [...mixes].forEach((mix, i) => mix.play(cue, volume, local[i] ? meetSink() : null));
+      const plan = crowSoundPlan(cue, Math.random);
+      [...mixes].forEach((mix, i) => {
+        const seconds = mix.play(cue, volume, local[i] ? { sink: meetSink(), gain: localGain } : null, plan);
+        if (local[i]) void calibrate(mix, seconds);
+      });
     },
     onFail(err) {
       console.error("[vanishcam] engine failed, falling back to the raw camera", err);
@@ -125,6 +159,7 @@ WebAssembly.compile(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x
 );
 
 if (typeof MediaStreamTrackProcessor === "function" && typeof MediaStreamTrackGenerator === "function") {
+  watchPeerConnections();
   installHook(navigator.mediaDevices, {
     createPipeline: createEnginePipeline,
     createStream: (tracks) => new MediaStream(tracks),
