@@ -8,7 +8,7 @@ describe("crowSoundPlan", () => {
     const count = (cue: "vanish" | "reappear", kind: string) => crowSoundPlan(cue, Math.random).filter((e) => e.kind === kind).length;
     expect([count("vanish", "caw"), count("vanish", "flap")]).toEqual([4, 14]);
     expect([count("reappear", "caw"), count("reappear", "flap")]).toEqual([2, 10]);
-    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5, fireballCharge: 1, fireball: 2.5, fireballEnd: 0.5, hologram: 0.8, hologramEnd: 0.3 });
+    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5, fireballCharge: 1, fireball: 2.5, fireballEnd: 0.5, hologram: 0.8, hologramEnd: 0.3, dustCubeCharge: 1, dustCube: 2.5, dustCubeEnd: 0.5 });
   });
 
   it("gives caws 0.25 to 0.4 s, 600 to 900 Hz and gain 0.3 to 0.45", () => {
@@ -74,6 +74,29 @@ describe("hologram", () => {
 
   it("ends on a short, quieter hum, with no static", () => {
     expect(crowSoundPlan("hologramEnd", Math.random)).toEqual([{ at: 0, kind: "rumble", duration: 0.3, pitch: 0, gain: 0.15 }]);
+  });
+});
+
+describe("dust cube", () => {
+  it("rumbles through the charge", () => {
+    expect(crowSoundPlan("dustCubeCharge", Math.random)).toEqual([{ at: 0, kind: "rumble", duration: 1, pitch: 0, gain: 0.4 }]);
+  });
+
+  it("whooshes as it extends, booms with the flash, then crumbles until the cue ends", () => {
+    const plan = crowSoundPlan("dustCube", Math.random);
+    expect(plan.filter((e) => e.kind === "flap")).toEqual([{ at: 0.3, kind: "flap", duration: 0.6, pitch: 0, gain: 0.5 }]);
+    expect(plan.filter((e) => e.kind === "rumble")).toEqual([{ at: 0.9, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.8 }]);
+    const crackles = plan.filter((e) => e.kind === "crackle");
+    expect(crackles).toHaveLength(30);
+    for (const e of crackles) {
+      expect(e.at).toBeGreaterThanOrEqual(1.1);
+      expect(e.at + e.duration).toBeLessThanOrEqual(2.5);
+    }
+    expect(plan.map((e) => e.at)).toEqual([...plan.map((e) => e.at)].sort((a, b) => a - b));
+  });
+
+  it("ends on a short low rumble", () => {
+    expect(crowSoundPlan("dustCubeEnd", Math.random)).toEqual([{ at: 0, kind: "rumble", duration: 0.5, pitch: 0, gain: 0.3 }]);
   });
 });
 
