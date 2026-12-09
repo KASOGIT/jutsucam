@@ -6,7 +6,7 @@ const defaults = {
   debugOverlay: false,
   consoleLogs: false,
   sound: { enabled: true, volume: 1, monitor: true },
-  jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true }, lightningBlade: { dim: true, faceLight: true, sparks: true } },
+  jutsus: { crowVanish: { crows: true, genjutsu: true, eyes: "mangekyo" }, shadowClones: { chakra: true, charm: false }, lightningBlade: { dim: true, faceLight: true, sparks: true } },
 };
 
 describe("readSettings", () => {
@@ -30,9 +30,13 @@ describe("readSettings", () => {
       debugOverlay: true,
       consoleLogs: true,
       sound: { enabled: false, volume: 0.4, monitor: false },
-      jutsus: { crowVanish: { crows: false, genjutsu: false, eyes: "none" }, shadowClones: { chakra: false }, lightningBlade: { dim: false, faceLight: true, sparks: false } },
+      jutsus: { crowVanish: { crows: false, genjutsu: false, eyes: "none" }, shadowClones: { chakra: false, charm: true }, lightningBlade: { dim: false, faceLight: true, sparks: false } },
     };
     expect(readSettings(stored)).toEqual(stored);
+  });
+
+  it("keeps charm mode off for settings stored before it existed", () => {
+    expect(readSettings({ jutsus: { shadowClones: { chakra: false } } }).jutsus.shadowClones).toEqual({ chakra: false, charm: false });
   });
 
   it("ignores the jutsu stored by the removed picker", () => {
@@ -60,6 +64,7 @@ describe("readSettings", () => {
     expect(readSettings({ sound: { monitor: "yes" } })).toEqual(defaults);
     expect(readSettings({ jutsus: { crowVanish: { crows: 0, genjutsu: "off", eyes: "rinnegan" } } })).toEqual(defaults);
     expect(readSettings({ jutsus: { shadowClones: { chakra: "yes" } } })).toEqual(defaults);
+    expect(readSettings({ jutsus: { shadowClones: { charm: "on" } } })).toEqual(defaults);
     expect(readSettings({ jutsus: { lightningBlade: { dim: 1, faceLight: null, sparks: "no" } } })).toEqual(defaults);
   });
 

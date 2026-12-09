@@ -4,6 +4,8 @@ import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
 
 export type Box = { x0: number; y0: number; x1: number; y1: number };
 export type CloneTransform = { dx: number; dy: number; scale: number; anchorX: number; anchorY: number };
+export type Rect = { cx: number; cy: number; w: number; h: number };
+export const cloneRect = (_box: Box, _clone: CloneTransform, _width: number, _height: number): Rect => ({ cx: 0, cy: 0, w: 0, h: 0 });
 export type CloneStep = { segmenter: boolean; alpha: number; chakra: number; puffMs: number | null };
 
 const SWAP_MS = 150;
