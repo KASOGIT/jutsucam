@@ -33,7 +33,7 @@ Pending the open questions below.
     - VANISHED: `false, true, null`.
     - REAPPEAR: `hidden` before 150 ms; `puffMs` as in VANISH.
   - `logLayout(box | null, width, height)` returns `{ x, y, w, h }` in pixels: `h = 0.7 × box height`, `w = 0.45 × h`, centred on the box, base on the box bottom. Null box: centred, base at the frame bottom, `h = 0.5 × height`. On 1000 × 500:
-    - box x 0.3 to 0.7, y 0.2 to 1: `{ 437.5, 220, 126, 280 }` (x = 500 − 63).
+    - box x 0.3 to 0.7, y 0.2 to 1: `{ 437, 220, 126, 280 }` (x = 500 − 63).
     - box x 0.6 to 0.9, y 0.4 to 0.9: `{ 710.625, 275, 78.75, 175 }`.
     - null: `{ 443.75, 250, 112.5, 250 }`.
 - Draw while hidden: matched plate, log, puffs. Puffs: 3 of 24 particles at 25, 50 and 75 % of box height, radius 0.6 × box width.
