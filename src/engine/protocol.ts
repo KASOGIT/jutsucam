@@ -19,6 +19,7 @@ export type EngineMessage =
   | { type: "probe"; frame?: VideoFrame; ok?: boolean }
   | { type: "mode"; mode: TransportMode }
   | { type: "log"; message: string }
+  | { type: "logs"; on: boolean }
   | { type: "cue"; cue: SoundCue; volume: number; monitor: boolean }
   | { type: "sound"; cue: SoundCue; bytes: ArrayBuffer }
   | { type: "error"; message: string };

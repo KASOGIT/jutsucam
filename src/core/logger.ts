@@ -1,5 +1,21 @@
 type Sink = Pick<Console, "info" | "warn" | "error">;
 
-export function createLogger(_prefix: string, _sink: Sink) {
-  return { setEnabled(_on: boolean) {}, info(..._args: unknown[]) {}, warn(..._args: unknown[]) {}, error(..._args: unknown[]) {} };
+// Info and warnings print only while the console logs setting is on (off until the engine says so);
+// errors always print.
+export function createLogger(prefix: string, sink: Sink) {
+  let enabled = false;
+  return {
+    setEnabled(on: boolean) {
+      enabled = on;
+    },
+    info(...args: unknown[]) {
+      if (enabled) sink.info(prefix, ...args);
+    },
+    warn(...args: unknown[]) {
+      if (enabled) sink.warn(prefix, ...args);
+    },
+    error(...args: unknown[]) {
+      sink.error(prefix, ...args);
+    },
+  };
 }

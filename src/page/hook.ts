@@ -1,3 +1,4 @@
+import { log } from "./log";
 export type Pipeline = { output: MediaStreamTrack; close(): void };
 export type HookDeps = {
   createPipeline(raw: MediaStreamTrack): Pipeline;
@@ -62,7 +63,7 @@ export function installHook(mediaDevices: MediaDevices, deps: HookDeps): void {
   // with browser processing, one raw for its own pipeline) and sends the call from either.
   const swapAudio = async (raw: MediaStreamTrack): Promise<MediaStreamTrack> => {
     const pipeline = await deps.createAudioPipeline!(raw).catch((err: unknown) => {
-      console.warn("[jutsucam] mic mix failed, sending the raw mic", err);
+      log.warn("mic mix failed, sending the raw mic", err);
       return null;
     });
     if (!pipeline) return raw;

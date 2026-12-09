@@ -33,7 +33,7 @@ export function readSettings(raw: unknown): Settings {
   const volume = typeof sound.volume === "number" && !Number.isNaN(sound.volume) ? Math.min(1, Math.max(0, sound.volume)) : d.sound.volume;
   return {
     debugOverlay: bool(stored.debugOverlay, d.debugOverlay),
-    consoleLogs: false,
+    consoleLogs: bool(stored.consoleLogs, d.consoleLogs),
     sound: { enabled: bool(sound.enabled, d.sound.enabled), volume, monitor: bool(sound.monitor, d.sound.monitor) },
     jutsus: {
       crowVanish: {

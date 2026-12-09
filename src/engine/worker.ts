@@ -218,7 +218,7 @@ function resetSession() {
 }
 
 const send = (msg: EngineMessage, transfer: Transferable[] = []) => port?.postMessage(msg, transfer);
-const log = (message: string) => send({ type: "log", message });
+const log = (message: string) => settings.consoleLogs && send({ type: "log", message });
 const fail = (err: unknown) => send({ type: "error", message: String(err) });
 
 function setPlate(next: Plate | null) {
@@ -1329,6 +1329,7 @@ function sendSoundFiles(to: MessagePort) {
 self.onmessage = (event: MessageEvent) => {
   if (event.data?.type === SETTINGS) {
     settings = event.data.settings;
+    send({ type: "logs", on: settings.consoleLogs });
     return;
   }
   if (event.data?.type === GESTURE_STATUS || event.data?.type === GESTURE_RECORD) {
@@ -1346,6 +1347,7 @@ self.onmessage = (event: MessageEvent) => {
   port.onmessage = onPortMessage;
   // A VideoFrame from another agent cluster cannot be deserialized here: tell the page to copy pixels.
   port.onmessageerror = () => send({ type: "probe", ok: false });
+  send({ type: "logs", on: settings.consoleLogs });
   log("worker connected");
   sendSoundFiles(port);
   if (!signer) startSigner();

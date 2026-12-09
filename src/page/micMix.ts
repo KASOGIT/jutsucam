@@ -1,5 +1,6 @@
 import { SOUND_WINDOW_S, type SoundCue, type SoundEvent } from "../core/crowSound";
 import type { Pipeline } from "./hook";
+import { log } from "./log";
 
 const RESUME_TIMEOUT_MS = 300;
 // Playback level of the user's sound files, tuned by ear in a call.
@@ -24,7 +25,7 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
   try {
     await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, RESUME_TIMEOUT_MS))]);
     if (ctx.state !== "running") {
-      console.warn(`[jutsucam] audio context ${ctx.state}, sending the raw mic`);
+      log.warn(`audio context ${ctx.state}, sending the raw mic`);
       void ctx.close();
       return null;
     }
@@ -43,8 +44,8 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
   // A context that stops later (OS audio session, device change) would mute the call: restart it.
   ctx.onstatechange = () => {
     if (ctx.state === "running" || ctx.state === "closed") return;
-    console.warn(`[jutsucam] audio context ${ctx.state}, resuming`);
-    ctx.resume().catch((err) => console.warn("[jutsucam] audio context did not resume", err));
+    log.warn(`audio context ${ctx.state}, resuming`);
+    ctx.resume().catch((err) => log.warn("audio context did not resume", err));
   };
 
   const files: Partial<Record<SoundCue, AudioBuffer>> = {};
@@ -59,7 +60,7 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
       // decodeAudioData detaches its input: decode a copy so every mix can use the same bytes.
       ctx.decodeAudioData(bytes.slice(0)).then(
         (buffer) => (files[cue] = buffer),
-        (err) => ctx.state !== "closed" && console.warn(`[jutsucam] sounds/${cue}.mp3 could not be decoded`, err),
+        (err) => ctx.state !== "closed" && log.warn(`sounds/${cue}.mp3 could not be decoded`, err),
       );
     },
     effectLevel() {
@@ -77,7 +78,7 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
       if (local) {
         // Follows the speaker picked in Meet, so a headset gets the sound rather than the laptop speakers.
         const sinkCtx = ctx as AudioContext & { sinkId?: string; setSinkId?(id: string): Promise<void> };
-        if (sinkCtx.setSinkId && sinkCtx.sinkId !== local.sink) sinkCtx.setSinkId(local.sink).catch((err) => console.warn("[jutsucam] local sound output not switched", err));
+        if (sinkCtx.setSinkId && sinkCtx.sinkId !== local.sink) sinkCtx.setSinkId(local.sink).catch((err) => log.warn("local sound output not switched", err));
         const match = ctx.createGain();
         match.gain.value = local.gain;
         out.connect(match).connect(ctx.destination);
