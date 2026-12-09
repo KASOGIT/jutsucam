@@ -70,7 +70,7 @@ Developer, 2026-12-09 (third round, adds to the second):
     - IDLE: all 0, hands false.
     - CHARGING: hands true, cube = ramp(e, 1000). CHARGING 500 gives cube 0.5.
     - VANISH: hands false, throw = ramp(e, 600), boom = ramp(e - 600, 300), flash = 0 before 600 then 1 - ramp(e - 600, 200), dust = ramp(e - 900, 1400), cube = 1 - dust, void 1. VANISH 300 gives throw 0.5; 750 gives boom 0.5; 700 gives flash 0.5; 1600 gives dust 0.5.
-    - VANISHED: cube 0, throw 1, boom 1, flash 0, dust 1, room = ramp(e, 800), void = 1 - room. VANISHED 400 gives room 0.5.
+    - VANISHED: cube 0, throw 1, boom 1, flash 0, dust 1, room = ramp(e, 800), void 1 until room reaches 1, then 0 (the room fades in over the full void, so the person never shows through; developer, 2026-12-09). VANISHED 400 gives room 0.5 and void 1.
     - REAPPEAR: throw 1, boom 1, dust 1, void 0; before 600 ms cube = ramp(e, 500) and room 1; from 600 ms cube 0, room 0, flash = 1 - ramp(e - 600, 150), shatter = ramp(e - 600, 1000). REAPPEAR 250 gives cube 0.5; 1100 gives shatter 0.5.
   - `cubeTarget(anchor, width, height): Anchor`: x = anchor.x clamped to [0.3w, 0.7w], y = anchor.y - 0.15h clamped to [0.35h, 0.65h], r = 0.42h (half side). 800x600 from (400, 450) gives (400, 360, 252).
   - `throwAnchor(from, to, u)`: x, y and r eased from `from` to `to` by 1 - (1 - u)^3. u 0 gives from, u 1 gives to, u 0.5 is 0.875 of the way.

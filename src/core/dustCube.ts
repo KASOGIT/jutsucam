@@ -72,7 +72,8 @@ export function createDustCubeController() {
         }
         case "VANISHED": {
           const room = ramp(e, ROOM_MS);
-          return { ...held, room, void: 1 - room };
+          // The room fades in over the full void: a void fading out under it would let the person show through.
+          return { ...held, room, void: room < 1 ? 1 : 0 };
         }
         case "REAPPEAR":
           if (e < SHATTER_AT) return { ...held, cube: ramp(e, REFORM_MS), room: 1 };

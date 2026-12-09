@@ -59,8 +59,9 @@ describe("createDustCubeController", () => {
     expect(vanish(2300).cube).toBe(0);
   });
 
-  it("fades the void into the empty room over 800 ms of VANISHED, then holds it", () => {
-    expect(at([["VANISHED", 0], ["VANISHED", 400]])).toEqual({ hands: false, cube: 0, throw: 1, boom: 1, flash: 0, dust: 1, void: 0.5, room: 0.5, shatter: 0 });
+  it("fades the empty room in over the full void in 800 ms of VANISHED, so the person never shows, then holds it", () => {
+    expect(at([["VANISHED", 0], ["VANISHED", 400]])).toEqual({ hands: false, cube: 0, throw: 1, boom: 1, flash: 0, dust: 1, void: 1, room: 0.5, shatter: 0 });
+    expect(at([["VANISHED", 0], ["VANISHED", 799]]).void).toBe(1);
     expect(at([["VANISHED", 0], ["VANISHED", 800]])).toMatchObject({ void: 0, room: 1 });
     expect(at([["VANISHED", 0], ["VANISHED", 60000]])).toMatchObject({ void: 0, room: 1 });
   });
