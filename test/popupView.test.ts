@@ -45,23 +45,23 @@ describe("jutsuStatus", () => {
 });
 
 describe("readEngineStatus", () => {
-  it("reads the gestures and photo flag the engine last stored", () => {
-    expect(readEngineStatus({ gestures: { crowVanish: { samples: 30, hands: 2 }, lightningBlade: { samples: 20, hands: 1 } }, plate: true })).toEqual({
+  it("reads the gestures and photo flag the engine stored, each under its own key", () => {
+    expect(readEngineStatus({ crowVanish: { samples: 30, hands: 2 }, lightningBlade: { samples: 20, hands: 1 } }, true)).toEqual({
       gestures: { crowVanish: { hands: 2 }, lightningBlade: { hands: 1 } },
       plate: true,
     });
-    expect(readEngineStatus({ gestures: {}, plate: false })).toEqual({ gestures: {}, plate: false });
+    expect(readEngineStatus({}, false)).toEqual({ gestures: {}, plate: false });
   });
 
-  it("is null when nothing usable is stored", () => {
-    expect(readEngineStatus(undefined)).toBeNull();
-    expect(readEngineStatus("x")).toBeNull();
-    expect(readEngineStatus({ gestures: {} })).toBeNull();
-    expect(readEngineStatus({ plate: true })).toBeNull();
+  it("keeps each part unknown (null) when nothing usable is stored for it", () => {
+    expect(readEngineStatus(undefined, undefined)).toEqual({ gestures: null, plate: null });
+    expect(readEngineStatus("x", "yes")).toEqual({ gestures: null, plate: null });
+    expect(readEngineStatus(undefined, true)).toEqual({ gestures: null, plate: true });
+    expect(readEngineStatus({}, undefined)).toEqual({ gestures: {}, plate: null });
   });
 
   it("drops unknown jutsus and entries without a 1 or 2 hand count", () => {
-    const raw = { gestures: { rasengan: { hands: 2 }, shadowClones: { hands: 3 }, crowVanish: { hands: "2" }, lightningBlade: { hands: 2 } }, plate: true };
-    expect(readEngineStatus(raw)).toEqual({ gestures: { lightningBlade: { hands: 2 } }, plate: true });
+    const raw = { rasengan: { hands: 2 }, shadowClones: { hands: 3 }, crowVanish: { hands: "2" }, lightningBlade: { hands: 2 } };
+    expect(readEngineStatus(raw, true)).toEqual({ gestures: { lightningBlade: { hands: 2 } }, plate: true });
   });
 });
