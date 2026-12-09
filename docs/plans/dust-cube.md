@@ -83,9 +83,9 @@ Developer, 2026-12-09 (third round, adds to the second):
 - Worker: its own `createBladeAnchor`; the anchor is read only during CHARGING and frozen. The spin freezes when the throw ends, so the dust outline matches the cube. The void layer is drawn at grid size, with no cutout. A `dustMs` / `dustLite` timer at 8 ms; lite mode draws 150 motes, 8 sparkles and no glow.
 - Sounds:
   - Developer, 2026-12-09 (second pass): no electric sound (no crackles, no buzz); something charging and growing, a flash at the explosion, a ninja-style return. Original sounds only, never a copy of a show's audio; the user may drop their own files in `sounds/`.
-  - Synth kinds: `charge` (a swelling rush: band-passed noise whose band sweeps from 2 x `pitch` to 8 x `pitch` over a soft sine sweeping from `pitch` to 2 x `pitch`, louder as it grows), `bang` (a bright high-passed flash over a broadband burst and a falling thump), `glass` (a ringing ping at `pitch` with an inharmonic partial).
+  - Synth kinds: `charge` (a swelling rush: band-passed noise whose band sweeps from 2 x `pitch` to 8 x `pitch` over a soft sine sweeping from `pitch` to 2 x `pitch`, louder as it grows), `flash` (a light, bright flash: high-passed noise and a soft high ping falling from 2400 to 1200 Hz, no low boom; developer: no "poof" at the explosion), `glass` (a ringing ping at `pitch` with an inharmonic partial).
   - `dustCubeCharge` (1 s): charge `{at 0, duration 1, pitch 110, gain 0.35}`.
-  - `dustCube` (2.5 s): charge `{at 0, duration 0.6, pitch 220, gain 0.45}`, bang `{at 0.6, duration 0.7, gain 1}`, a dust flap `{at 0.9, duration 1.4, gain 0.25}`. No crackle.
+  - `dustCube` (2.5 s): charge `{at 0, duration 0.6, pitch 220, gain 0.45}`, flash `{at 0.6, duration 0.5, gain 0.7}`, a dust flap `{at 0.9, duration 1.4, gain 0.25}`. No crackle.
   - `dustCubeEnd` (1.6 s): charge `{at 0, duration 0.6, pitch 165, gain 0.3}` as the cube reforms; at 0.6 s a puff flap `{at 0.6, duration 0.35, gain 0.6}`, 16 glass pings from 0.6 to 1.5 s (pitch 1800 to 4800 Hz, 0.3 to 0.6 s each), a dust flap `{at 0.75, duration 0.8, gain 0.25}`. No crackle.
 
 ## Test plan

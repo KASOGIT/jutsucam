@@ -84,11 +84,11 @@ describe("dust cube", () => {
     expect(crowSoundPlan("dustCubeCharge", Math.random)).toEqual([{ at: 0, kind: "charge", duration: 1, pitch: 110, gain: 0.35 }]);
   });
 
-  it("keeps growing as the cube flies, flashes at 0.6 s, then hisses to dust, with no crackle", () => {
+  it("keeps growing as the cube flies, a light flash at 0.6 s (no boom), then hisses to dust, with no crackle", () => {
     const plan = crowSoundPlan("dustCube", Math.random);
     expect(plan).toEqual([
       { at: 0, kind: "charge", duration: 0.6, pitch: 220, gain: 0.45 },
-      { at: 0.6, kind: "bang", duration: 0.7, pitch: 0, gain: 1 },
+      { at: 0.6, kind: "flash", duration: 0.5, pitch: 0, gain: 0.7 },
       { at: 0.9, kind: "flap", duration: 1.4, pitch: 0, gain: 0.25 },
     ]);
   });
