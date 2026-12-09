@@ -367,7 +367,7 @@ function resetBlade() {
 const ARC_RESEED_MS = 50;
 const SPARK_EVERY_MS = 40;
 
-function drawBlade(t: number, step: BladeStep, hands: NormalizedLandmark[][]) {
+function drawBlade(t: number, step: BladeStep, hands: NormalizedLandmark[][], gesture: boolean) {
   const cfg = settings.jutsus.lightningBlade;
   const { width, height } = canvas;
   if (cfg.dim && step.dim > 0) {
@@ -380,7 +380,7 @@ function drawBlade(t: number, step: BladeStep, hands: NormalizedLandmark[][]) {
     bladeHands.reset();
     return;
   }
-  const anchor = bladeAnchorSmooth.update(bladeHands.update(hands, width, height, t), t);
+  const anchor = bladeAnchorSmooth.update(bladeHands.update(hands, width, height, t, gesture), t);
   shownBlade = { step, hand: anchor !== null };
   if (anchor && step.power > 0) {
     ctx.save();
@@ -1174,7 +1174,7 @@ function draw(frame: VideoFrame, t: number) {
     drawClones(frame, t, step);
     drawPuffs(step);
   } else if (latched === "lightningBlade") {
-    drawBlade(t, bladeStep, hands);
+    drawBlade(t, bladeStep, hands, gesture !== null);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }

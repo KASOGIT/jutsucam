@@ -142,7 +142,7 @@ export function createBladeAnchor() {
   let clasped = true;
   let aloneSinceMs: number | null = null;
   return {
-    update(hands: Point[][], width: number, height: number, tMs: number, _gesture: boolean): Anchor | null {
+    update(hands: Point[][], width: number, height: number, tMs: number, gesture: boolean): Anchor | null {
       if (hands.length === 0) return null;
       if (hands.length === 1) {
         if (!clasped) return bladeAnchor(hands, width, height);
@@ -154,7 +154,8 @@ export function createBladeAnchor() {
       aloneSinceMs = null;
       const [a, b] = hands.slice(0, 2).map((hand) => bladeAnchor([hand], width, height)!);
       const apart = Math.hypot(a.x - b.x, a.y - b.y) / ((a.r + b.r) / 2);
-      clasped = clasped ? apart <= PARTED : apart <= CLASPED;
+      // A held recorded gesture (the ending seal) counts as clasped: palms of a real clasp can read far apart.
+      clasped = gesture || (clasped ? apart <= PARTED : apart <= CLASPED);
       if (!clasped) return bladeAnchor(hands, width, height);
       return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, r: (a.r + b.r) / 2 };
     },
