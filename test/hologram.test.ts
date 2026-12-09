@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bandPhase, createHologramController, edgeBand } from "../src/core/hologram";
+import { cloudSpots, createHologramController, edgeBand, landmarkBox, smoothBox } from "../src/core/hologram";
 import { autoEndMs } from "../src/core/fireball";
 
 describe("createHologramController", () => {
@@ -45,13 +45,49 @@ describe("autoEndMs", () => {
   });
 });
 
-describe("bandPhase", () => {
-  it("drifts slowly, once every 8 s, from 0 up to but never reaching 1", () => {
-    expect(bandPhase(0)).toBe(0);
-    expect(bandPhase(2000)).toBeCloseTo(0.25, 6);
-    expect(bandPhase(10000)).toBeCloseTo(0.25, 6);
-    expect(bandPhase(7999)).toBeLessThan(1);
-    expect(bandPhase(8000)).toBe(0);
+describe("smoothBox", () => {
+  const a = { x0: 0, y0: 0, x1: 1, y1: 1 };
+  const b = { x0: 0.4, y0: 0.8, x1: 0.6, y1: 0.2 };
+  it("takes the new box when there is no previous one", () => {
+    expect(smoothBox(null, b, 0.25)).toEqual(b);
+  });
+  it("moves each side a share k of the way to the new box", () => {
+    const m = smoothBox(a, b, 0.25);
+    expect(m.x0).toBeCloseTo(0.1, 9);
+    expect(m.y0).toBeCloseTo(0.2, 9);
+    expect(m.x1).toBeCloseTo(0.9, 9);
+    expect(m.y1).toBeCloseTo(0.8, 9);
+  });
+  it("holds with k 0 and jumps with k 1", () => {
+    expect(smoothBox(a, b, 0)).toEqual(a);
+    expect(smoothBox(a, b, 1)).toEqual(b);
+  });
+});
+
+describe("landmarkBox", () => {
+  it("bounds the points", () => {
+    expect(landmarkBox([{ x: 0.5, y: 0.2 }, { x: 0.3, y: 0.6 }, { x: 0.4, y: 0.4 }])).toEqual({ x0: 0.3, y0: 0.2, x1: 0.5, y1: 0.6 });
+  });
+  it("is null with no points", () => {
+    expect(landmarkBox([])).toBeNull();
+  });
+});
+
+describe("cloudSpots", () => {
+  it("puts one cloud on the chest to one side and one lower on the other, sized to the face", () => {
+    // Face 100 px wide (0.4 to 0.5 of 1000), chin at 0.3 of 1000.
+    const [chest, low] = cloudSpots({ x0: 0.4, y0: 0.1, x1: 0.5, y1: 0.3 }, 1000, 1000);
+    expect(chest.x).toBeCloseTo(450 + 90, 6);
+    expect(chest.y).toBeCloseTo(300 + 110, 6);
+    expect(chest.size).toBeCloseTo(90, 6);
+    expect(low.x).toBeCloseTo(450 - 110, 6);
+    expect(low.y).toBeCloseTo(300 + 240, 6);
+    expect(low.size).toBeCloseTo(80, 6);
+  });
+  it("scales with the frame width, not its height", () => {
+    const [chest] = cloudSpots({ x0: 0.4, y0: 0.1, x1: 0.5, y1: 0.3 }, 2000, 1000);
+    expect(chest.size).toBeCloseTo(180, 6);
+    expect(chest.y).toBeCloseTo(300 + 220, 6);
   });
 });
 

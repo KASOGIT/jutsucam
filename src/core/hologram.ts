@@ -1,10 +1,12 @@
+import type { Point } from "./blade";
+import type { Box } from "./clones";
 import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
 
+export type Spot = { x: number; y: number; size: number };
 export type HologramStep = { level: number; segmenter: boolean; face: boolean };
 
 // The projection forms over the charge, holds until a gesture ends it, and cuts out early in REAPPEAR.
 export const FADE_OUT_MS = 300;
-const BAND_PERIOD_MS = 8000;
 // How far, in mask pixels, a spike of the edge can reach out from the person.
 const MAX_SPIKE = 4;
 
@@ -28,8 +30,17 @@ export function createHologramController() {
   };
 }
 
-// Where the rainbow colors are in their slow sideways drift, from 0 to just under 1.
-export const bandPhase = (tMs: number): number => (tMs % BAND_PERIOD_MS) / BAND_PERIOD_MS;
+export function smoothBox(prev: Box | null, next: Box, k: number): Box {
+  return next;
+}
+
+export function landmarkBox(points: Point[]): Box | null {
+  return null;
+}
+
+export function cloudSpots(face: Box, width: number, height: number): Spot[] {
+  return [{ x: 0, y: 0, size: 0 }, { x: 0, y: 0, size: 0 }];
+}
 
 function hash(x: number, y: number, seed: number): number {
   let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 2147483647)) | 0;
