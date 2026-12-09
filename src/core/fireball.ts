@@ -93,3 +93,12 @@ export function emberFrame(ember: Ember, ageMs: number): { x: number; y: number;
     alpha: u,
   };
 }
+
+export type Aim = { x: number; y: number; turn: number };
+export type CastMode = "camera" | "side";
+
+export const headAim = (_landmarks: { x: number; y: number; z: number }[] | null, _width: number, _height: number): Aim | null => ({ x: NaN, y: NaN, turn: NaN });
+
+export const castMode = (_aim: Aim | null): CastMode => "camera";
+
+export const breathFire = (mouth: Anchor, _aim: Point, _width: number, _height: number, _u: number): { tip: Point; ball: Anchor } => ({ tip: mouth, ball: mouth });

@@ -23,6 +23,8 @@ A1, B1 with B2 as fallback, C1, M1. About 2 days.
 ## Decision
 2026-12-09, developer: A1, B1 (B2 fallback), C1 (at the camera), M1 (ends by itself after 3 s of burn), and a low rumble during the charge.
 
+2026-12-09, after the first hand test ("works"), developer: the fire leaves the mouth as a stream in the direction the head points and swells into a ball at its end (reference: a character breathing a stream that ends in a ball). The direction follows the head through the cast and burn. A face turned less than the threshold keeps the C1 effect (at the camera, frame filled). Sideways, the person stays visible beside the ball. See "Sideways cast" in the Spec.
+
 ## Spec
 - `JutsuId` gains `"fireball"`, label "Fireball". `canStart("fireball")` returns `ready.face`.
 - Timings: arm 150, charge 1000, VANISH (cast) 2500, VANISHED (burn) ends by itself at 3000 (M1) or by a gesture after release and 1000 ms hold, REAPPEAR (fade) 2000.
@@ -40,6 +42,13 @@ A1, B1 with B2 as fallback, C1, M1. About 2 days.
 - Budget: segmenter off; face model in CHARGING only; hands as today.
 - Sound: cue `fireball` on VANISH, window 2.5 s: noise roar bursts at 0, 0.6 and 1.2 s (0.9 s each, gains 0.4, 0.6, 0.5) plus 20 crackles. Cue `fireballEnd`: POOF, window 0.5 s.
 - Charge sound: cue `fireballCharge`, played when the fireball enters CHARGING (the only cue on that edge; the worker gains a CHARGING trigger for jutsus that define one). Window 1.0 s: a new `kind: "rumble"` in `micMix.ts`, low-passed noise with the cutoff sweeping 200 to 800 Hz and gain ramping 0 to 0.5 over 1.0 s. If the charge is cancelled, the rumble simply ends with its 1 s window. `sounds/fireballCharge.mp3` may override.
+
+### Sideways cast
+- `headAim(landmarks, width, height): { x, y, turn } | null`: the face normal, `cross(p454 - p234, p152 - p10)` in pixels (x·width, y·height, z·width), turned to point at the camera (negative z), normalized. `turn = hypot(nx, ny)` (sine of the angle off the camera axis); `(x, y)` is `(nx, ny)` normalized, `(0, 0)` when `turn` is 0. Null under 478 points.
+- `castMode(aim): "camera" | "side"`: `"side"` when `aim` is not null and `turn >= 0.35`, read once on the VANISH edge from the smoothed aim.
+- `breathFire(mouth, aim, width, height, u): { tip, ball }`: `reach = 0.4·hypot(width, height)`, `e = 1 - (1 - u)²`, `tip = mouth + aim·reach·e`, `ball = { tip, r: r0 + (0.35·height - r0)·u² }` with `r0 = 0.5·mouth.r`.
+- Controller: `face` is true in CHARGING, VANISH and VANISHED (it was CHARGING only). In camera mode the worker stops running the face model after the charge; in side mode it keeps the mouth and the aim (smoothed) following the head.
+- Draw, side mode: a tapered flame stream (blobs from 0.3·mouth.r at the mouth to 0.5·ball.r at the tip) and the ball (`drawFire`) at the tip; VANISH uses `u = flight`, VANISHED and REAPPEAR `u = 1`; REAPPEAR fades both with `burn`; the end puffs rise from the ball; no frame haze.
 
 ## Test plan
 - Controller: VANISH at 750 gives flight 0.5; 1499 burn 0; 1500 burn 1. REAPPEAR 300 burn 0.5; 600 burn 0; 1000 smoke 0.5; puffMs at 699, none at 700.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoEndMs, createFireballController, emberFrame, fireballBall, launchPoint, mouthAnchor } from "../src/core/fireball";
+import { autoEndMs, breathFire, castMode, createFireballController, emberFrame, fireballBall, headAim, launchPoint, mouthAnchor } from "../src/core/fireball";
 import type { VanishState } from "../src/core/vanishStateMachine";
 
 // Enter `state` at 1000, then read the step `elapsed` ms later.
@@ -21,16 +21,16 @@ describe("createFireballController", () => {
     expect(stepAt("CHARGING", 1400).charge).toBe(1);
   });
 
-  it("flies the ball for 1.5 s with the face model off, then burns", () => {
-    expect(stepAt("VANISH", 0)).toEqual({ face: false, charge: 0, flight: 0, burn: 0, smoke: 0, puffMs: null });
+  it("flies the ball for 1.5 s, the face model following the head, then burns", () => {
+    expect(stepAt("VANISH", 0)).toEqual({ face: true, charge: 0, flight: 0, burn: 0, smoke: 0, puffMs: null });
     expect(stepAt("VANISH", 750).flight).toBe(0.5);
     expect(stepAt("VANISH", 1499).burn).toBe(0);
-    expect(stepAt("VANISH", 1500)).toEqual({ face: false, charge: 0, flight: 1, burn: 1, smoke: 0, puffMs: null });
+    expect(stepAt("VANISH", 1500)).toEqual({ face: true, charge: 0, flight: 1, burn: 1, smoke: 0, puffMs: null });
     expect(stepAt("VANISH", 2400).flight).toBe(1);
   });
 
   it("keeps the frame burning in VANISHED", () => {
-    expect(stepAt("VANISHED", 2000)).toEqual({ face: false, charge: 0, flight: 1, burn: 1, smoke: 0, puffMs: null });
+    expect(stepAt("VANISHED", 2000)).toEqual({ face: true, charge: 0, flight: 1, burn: 1, smoke: 0, puffMs: null });
   });
 
   it("fades the fire in 600 ms and the smoke in 2 s, with puffs for the first 700 ms", () => {
@@ -117,5 +117,78 @@ describe("emberFrame", () => {
     expect(emberFrame(ember, 499)).not.toBeNull();
     expect(emberFrame(ember, 500)).toBeNull();
     expect(emberFrame(ember, -1)).toBeNull();
+  });
+});
+
+// A face on a 1000x1000 frame: cheeks 234 / 454 across, forehead 10 and chin 152 down; z per point.
+const mesh = (z: { 234?: number; 454?: number; 10?: number; 152?: number } = {}, n = 478) => {
+  const points = Array.from({ length: n }, () => ({ x: 0, y: 0, z: 0 }));
+  points[234] = { x: 0.4, y: 0.5, z: z[234] ?? 0 };
+  points[454] = { x: 0.6, y: 0.5, z: z[454] ?? 0 };
+  points[10] = { x: 0.5, y: 0.35, z: z[10] ?? 0 };
+  points[152] = { x: 0.5, y: 0.65, z: z[152] ?? 0 };
+  return points;
+};
+
+describe("headAim", () => {
+  it("has no side to it for a face straight at the camera", () => {
+    const a = headAim(mesh(), 1000, 1000)!;
+    expect(a.turn).toBeCloseTo(0, 6);
+    expect(Math.abs(a.x)).toBeCloseTo(0, 6);
+    expect(Math.abs(a.y)).toBeCloseTo(0, 6);
+  });
+
+  it("points to the image left when the face's left cheek (454) comes forward", () => {
+    const a = headAim(mesh({ 234: 0.1, 454: -0.1 }), 1000, 1000)!;
+    expect(a.x).toBeCloseTo(-1, 6);
+    expect(a.y).toBeCloseTo(0, 6);
+    expect(a.turn).toBeCloseTo(Math.SQRT1_2, 4);
+  });
+
+  it("points up when the chin comes forward", () => {
+    const a = headAim(mesh({ 10: 0.1, 152: -0.1 }), 1000, 1000)!;
+    expect(a.x).toBeCloseTo(0, 6);
+    expect(a.y).toBeCloseTo(-1, 6);
+    expect(a.turn).toBeCloseTo(0.5547, 4);
+  });
+
+  it("is null without a full mesh", () => {
+    expect(headAim(null, 1000, 1000)).toBeNull();
+    expect(headAim(mesh({}, 477), 1000, 1000)).toBeNull();
+  });
+});
+
+describe("castMode", () => {
+  it("casts sideways from a turn of 0.35, at the camera below it or with no face", () => {
+    expect(castMode(null)).toBe("camera");
+    expect(castMode({ x: 1, y: 0, turn: 0.34 })).toBe("camera");
+    expect(castMode({ x: 1, y: 0, turn: 0.35 })).toBe("side");
+    expect(castMode({ x: -1, y: 0, turn: 0.9 })).toBe("side");
+  });
+});
+
+describe("breathFire", () => {
+  const mouth = { x: 500, y: 300, r: 40 };
+  const left = { x: -1, y: 0 };
+  const reach = 0.4 * Math.hypot(1000, 600);
+
+  it("starts at the mouth with a small ball", () => {
+    const f = breathFire(mouth, left, 1000, 600, 0);
+    expect(f.tip).toEqual({ x: 500, y: 300 });
+    expect(f.ball).toEqual({ x: 500, y: 300, r: 20 });
+  });
+
+  it("shoots out fast and swells late", () => {
+    const f = breathFire(mouth, left, 1000, 600, 0.5);
+    expect(f.tip.x).toBeCloseTo(500 - 0.75 * reach, 6);
+    expect(f.tip.y).toBeCloseTo(300, 6);
+    expect(f.ball.r).toBeCloseTo(67.5, 6);
+  });
+
+  it("ends 0.4 of the diagonal away, the ball 0.35 of the frame height", () => {
+    const f = breathFire(mouth, { x: 0, y: -1 }, 1000, 600, 1);
+    expect(f.tip.x).toBeCloseTo(500, 6);
+    expect(f.tip.y).toBeCloseTo(300 - reach, 6);
+    expect(f.ball).toEqual({ x: f.tip.x, y: f.tip.y, r: 210 });
   });
 });
