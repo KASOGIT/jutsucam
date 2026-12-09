@@ -1,8 +1,6 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import manifest from "../src/manifest.json";
 import { isCallSite, siteMatches } from "../src/core/callSites";
-
-const manifest = JSON.parse(readFileSync(new URL("../src/manifest.json", import.meta.url), "utf8"));
 
 describe("isCallSite", () => {
   it.each(["https://meet.google.com", "https://discord.com"])("accepts %s", (origin) => {
@@ -31,8 +29,8 @@ describe("siteMatches", () => {
 
   it("is what the manifest injects into and exposes the engine to", () => {
     const lists = [
-      ...manifest.content_scripts.map((c: { matches: string[] }) => c.matches),
-      ...manifest.web_accessible_resources.map((w: { matches: string[] }) => w.matches),
+      ...manifest.content_scripts.map((c) => c.matches),
+      ...manifest.web_accessible_resources.map((w) => w.matches),
     ];
     expect(lists).toHaveLength(3);
     for (const matches of lists) expect(matches).toEqual(siteMatches());
