@@ -177,6 +177,8 @@ function resetSession() {
   dropRecording("camera restarted");
   gestures = newGestureDetector();
   candidate = null;
+  // Another Meet tab may have recorded while this camera was off.
+  gestureStore.load().then(setRecordings, (err) => log(`gestures not loaded: ${err}`));
   // A capture asked for in the previous session must not grab the first frame of the next one.
   for (const id of pendingCaptures) replyPlate(id, null);
   pendingCaptures = [];
@@ -1111,7 +1113,8 @@ function draw(frame: VideoFrame, t: number) {
     capturePlate(pendingCaptures);
     pendingCaptures = [];
   }
-  runSigner(frame);
+  // A recorded crow vanish gesture replaces the seal, so the sign model is not run.
+  if (!templates.crowVanish) runSigner(frame);
   // One hand model run per frame, shared by the blade, the recorder and the gestures; in IDLE, with
   // nothing else needing it, the gestures alone run it at most every 100 ms (the grace covers the rest).
   const idle = lastState === "IDLE";
@@ -1123,9 +1126,7 @@ function draw(frame: VideoFrame, t: number) {
   const distances = runHands ? trackGestures(hands, t) : null;
   const gesture = gestures.update(distances, t);
   // The seal and the gestures are ignored while one is recorded, so the pose starts nothing.
-  // A recorded crow vanish gesture replaces the Tiger seal, which then neither starts nor ends anything.
-  const tiger = seal.update(freshSign, t) && !templates.crowVanish;
-  const pick = pickSeal(lastState as VanishState, tiger, gesture);
+  const pick = pickSeal(lastState as VanishState, seal.update(freshSign, t), gesture, templates.crowVanish !== undefined);
   freshSign = null;
   // A candidate that changed this frame restarts the arm hold, so a seal cannot arm another jutsu.
   const stable = !idle || pick.candidate === candidate;
@@ -1225,7 +1226,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : ""}${state}${sealed ? "  SEAL" : ""}${latched !== "crowVanish" || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
-  ctx.fillText(shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
+  ctx.fillText(templates.crowVanish ? "sign replaced by gesture" : shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
   drawGestureDebug();
   if (latched === "lightningBlade") {
     const b = shownBlade;
