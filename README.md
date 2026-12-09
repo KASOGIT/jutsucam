@@ -9,6 +9,7 @@ Chrome extension that turns hand gestures into effects on your Google Meet camer
 | Crow vanish | Tiger seal, or your own recorded gesture | Red eyes, a burst of crows, then the empty room. The same gesture brings you back. |
 | Shadow clones | Recorded gesture | Copies of you appear around you. |
 | Lightning blade | Recorded gesture | Lightning gathers between your hands, then follows your raised hand. |
+| Substitution | Recorded gesture | A puff of smoke, and a log drops in where you were sitting. The same gesture brings you back. |
 
 | Crow vanish | Shadow clones | Lightning blade |
 |---|---|---|
@@ -31,12 +32,12 @@ npm run build
 
 1. Join a Meet call with your camera on.
 2. Open the extension popup.
-   - **Room**: take a photo of the empty room. Crow vanish needs it.
+   - **Room**: take a photo of the empty room. Crow vanish and substitution need it.
    - **Jutsus**: record a gesture for each jutsu. The popup counts down 3 seconds, then records for 2 seconds.
    - **Settings**: sound, volume, debug overlay.
 3. Make the gesture. Make it again to end the effect.
 
-Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3` or `bladeEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
+Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3` or `substitutionEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
 
 ## Develop
 

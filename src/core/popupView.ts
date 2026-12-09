@@ -16,18 +16,19 @@ export function nextTab(index: number, key: string, count: number): number | nul
   }
 }
 
-// The line under a jutsu's name: how it is started, and for crow vanish whether the room photo is missing.
+// The line under a jutsu's name: how it is started, and for the jutsus that show the empty room whether its photo is missing.
 // Empty until the engine answers (null).
 export function jutsuStatus(jutsu: RecordedJutsu, recorded: Partial<Record<RecordedJutsu, { hands: number }>> | null, hasPlate: boolean): string {
   if (!recorded) return "";
   const info = recorded[jutsu];
   const trigger = info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}` : jutsu === "crowVanish" ? "Tiger seal" : "not recorded";
-  return jutsu === "crowVanish" && !hasPlate ? `${trigger}, needs room photo` : trigger;
+  const needsPlate = jutsu === "crowVanish" || jutsu === "substitution";
+  return needsPlate && !hasPlate ? `${trigger}, needs room photo` : trigger;
 }
 
 export type EngineStatus = { gestures: Partial<Record<RecordedJutsu, { hands: number }>> | null; plate: boolean | null };
 
-const JUTSUS: RecordedJutsu[] = ["crowVanish", "shadowClones", "lightningBlade"];
+const JUTSUS: RecordedJutsu[] = ["crowVanish", "shadowClones", "lightningBlade", "substitution"];
 
 // What the engine last stored in chrome.storage.local, so the popup shows it with no Meet tab open.
 // Each part is null when nothing usable is stored for it.

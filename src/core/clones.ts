@@ -22,7 +22,15 @@ export function activeJutsu(latched: JutsuId, state: VanishState, selected: Juts
 export type Ready = { plate: boolean; segmenter: boolean; hands: boolean };
 
 export function canStart(jutsu: JutsuId, ready: Ready): boolean {
-  return jutsu === "crowVanish" ? ready.plate : jutsu === "shadowClones" ? ready.segmenter : ready.hands;
+  switch (jutsu) {
+    case "crowVanish":
+    case "substitution":
+      return ready.plate;
+    case "shadowClones":
+      return ready.segmenter;
+    case "lightningBlade":
+      return ready.hands;
+  }
 }
 
 export function createCloneController() {

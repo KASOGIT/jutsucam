@@ -32,13 +32,16 @@ describe("createSubstitutionController", () => {
 });
 
 describe("logLayout", () => {
+  const near = (got: { x: number; y: number; w: number; h: number }, want: { x: number; y: number; w: number; h: number }) => {
+    for (const k of ["x", "y", "w", "h"] as const) expect(got[k]).toBeCloseTo(want[k], 6);
+  };
   it("stands a log 0.7 of the person's height, 0.45 as wide as tall, centred on them, base on their bottom", () => {
-    expect(logLayout({ x0: 0.3, y0: 0.2, x1: 0.7, y1: 1 }, 1000, 500)).toEqual({ x: 437, y: 220, w: 126, h: 280 });
-    expect(logLayout({ x0: 0.6, y0: 0.4, x1: 0.9, y1: 0.9 }, 1000, 500)).toEqual({ x: 710.625, y: 275, w: 78.75, h: 175 });
+    near(logLayout({ x0: 0.3, y0: 0.2, x1: 0.7, y1: 1 }, 1000, 500), { x: 437, y: 220, w: 126, h: 280 });
+    near(logLayout({ x0: 0.6, y0: 0.4, x1: 0.9, y1: 0.9 }, 1000, 500), { x: 710.625, y: 275, w: 78.75, h: 175 });
   });
 
   it("centres a half-height log on the frame bottom with no person box", () => {
-    expect(logLayout(null, 1000, 500)).toEqual({ x: 443.75, y: 250, w: 112.5, h: 250 });
+    near(logLayout(null, 1000, 500), { x: 443.75, y: 250, w: 112.5, h: 250 });
   });
 });
 

@@ -9,7 +9,7 @@ export type RecordStep = { done: false } | { done: true; samples: Sample[] } | {
 
 const POINTS = 21;
 const PALM = [0, 5, 9, 13, 17];
-const RECORDED: RecordedJutsu[] = ["crowVanish", "shadowClones", "lightningBlade"];
+const RECORDED: RecordedJutsu[] = ["crowVanish", "shadowClones", "lightningBlade", "substitution"];
 
 // A pose as 42 values per hand: x scaled by the frame aspect (so the shape is the one in pixels),
 // centred on the mean palm centre of the hands and scaled by the mean wrist to landmark 9 distance.
