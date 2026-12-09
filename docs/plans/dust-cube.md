@@ -82,9 +82,10 @@ Developer, 2026-12-09 (third round, adds to the second):
   - `dustTimes(path, w, h, center, noise, out?)`: each path pixel's distance from the center over the farthest path pixel's, blended with noise; Infinity outside.
 - Worker: its own `createBladeAnchor`; the anchor is read only during CHARGING and frozen. The spin freezes when the throw ends, so the dust outline matches the cube. The void layer is drawn at grid size, with no cutout. A `dustMs` / `dustLite` timer at 8 ms; lite mode draws 150 motes, 8 sparkles and no glow.
 - Sounds:
-  - `dustCubeCharge`: a rumble, 1 s.
-  - `dustCube` (2.5 s): a whoosh at 0 s (the throw), a boom at 0.6 s, 30 crackles from 0.9 to 2.3 s.
-  - `dustCubeEnd` (1.6 s): a soft rumble at 0 s as the cube reforms, then the break at 0.6 s: a knock, a whoosh and 24 crackles from 0.6 to 1.4 s.
+  - Developer, 2026-12-09: energy growing while the cube grows, a flash bang at the explosion, glass with dust on the return. Three new synth kinds: `charge` (a tone sweeping from `pitch` to 3 × `pitch`, louder as it rises), `bang` (an instant broadband burst over a falling low thump), `glass` (a bright ping at `pitch` with an inharmonic partial, fast decay).
+  - `dustCubeCharge` (1 s): charge `{at 0, duration 1, pitch 110, gain 0.35}`.
+  - `dustCube` (2.5 s): charge `{at 0, duration 0.6, pitch 330, gain 0.45}` (the growth goes on as the cube flies), bang `{at 0.6, duration 0.6, gain 1}`, a dust hiss flap `{at 0.9, duration 1.4, gain 0.25}`, 30 crackles from 0.9 to 2.3 s.
+  - `dustCubeEnd` (1.6 s): charge `{at 0, duration 0.6, pitch 220, gain 0.3}` as the cube reforms, then the break at 0.6 s: 16 glass pings from 0.6 to 1.3 s, pitch 1800 to 5400 Hz; a dust flap `{at 0.6, duration 0.9, gain 0.3}`; 24 crackles from 0.6 to 1.4 s.
 
 ## Test plan
 `test/dustCube.test.ts` covers:
