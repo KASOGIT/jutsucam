@@ -12,6 +12,7 @@ Chrome extension that turns hand gestures into effects on your camera in Google 
 | Substitution | Recorded gesture | A puff of smoke, and a log drops in where you were sitting. The same gesture brings you back. |
 | Fireball | Recorded gesture | Fire gathers at your mouth, then a jet of flame shoots the way your head points. The fireball at its tip breaks off and bursts at the edge of the frame; face the camera and it bursts on the screen. Ends by itself in smoke. |
 | Hologram | Recorded gesture | You turn into a quiet, hollow projection: a dark silhouette with a jagged outline split into green and rainbow, deep rainbow colors rising from below, white cloud emblems on the body, violet ringed eyes, the room dimmed. Stays until any gesture ends it. |
+| Dust cube | Recorded gesture (empty room captured) | A glass cube with a white core forms between your hands, circled by glowing arcs and sparkles. It flies at the screen and lands around you, its core bursts in a white flash, and you crumble to dust, leaving the empty room. Recast the gesture: the cube reforms and shatters into glass pieces, and you are back. |
 
 | Crow vanish | Shadow clones |
 |---|---|
@@ -20,8 +21,8 @@ Chrome extension that turns hand gestures into effects on your camera in Google 
 | <img src="docs/media/lightning-blade.gif" alt="Lightning blade: lightning between the hands, then in the raised hand"> | <img src="docs/media/substitution.gif" alt="Substitution: a puff of smoke, then a log where the user sat"> |
 | **Fireball** | **Shadow clones, charm mode** |
 | <img src="docs/media/fireball.gif" alt="Fireball: fire gathers at the mouth, then a fireball bursts on the screen"> | <img src="docs/media/charm-clones.gif" alt="Charm mode: pink clones in cloud wisps with hearts popping around them"> |
-| **Hologram** | |
-| <img src="docs/media/hologram.gif" alt="Hologram: a dark silhouette with a glowing rainbow outline, violet ringed eyes and a cloud emblem"> | |
+| **Hologram** | **Dust cube** |
+| <img src="docs/media/hologram.gif" alt="Hologram: a dark silhouette with a glowing rainbow outline, violet ringed eyes and a cloud emblem"> | <img src="docs/media/dust-cube.gif" alt="Dust cube: a glass cube closes around the user, who turns to dust, then reappears as the cube shatters"> |
 
 <img src="docs/media/popup.png" width="320" alt="JutsuCam popup: Jutsus tab with Crow vanish open">
 
@@ -57,7 +58,7 @@ Keep the same folder and do not remove the extension: your recorded gestures, ro
    - **Settings**: sound, volume, debug overlay.
 3. Make the gesture. Make it again to end the effect (the fireball ends by itself).
 
-Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3`, `fireballEnd.mp3`, `hologram.mp3` or `hologramEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
+Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3`, `fireballEnd.mp3`, `hologram.mp3`, `hologramEnd.mp3`, `dustCubeCharge.mp3`, `dustCube.mp3` or `dustCubeEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
 
 ## Develop
 

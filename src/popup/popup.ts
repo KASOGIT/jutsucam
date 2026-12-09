@@ -183,6 +183,7 @@ const gestureRows: { jutsu: RecordedJutsu; label: string; status: HTMLElement; b
   { jutsu: "substitution", label: "Substitution", status: $("substitution-status"), button: $<HTMLButtonElement>("record-substitution") },
   { jutsu: "fireball", label: "Fireball", status: $("fireball-status"), button: $<HTMLButtonElement>("record-fireball") },
   { jutsu: "hologram", label: "Hologram", status: $("hologram-status"), button: $<HTMLButtonElement>("record-hologram") },
+  { jutsu: "dustCube", label: "Dust cube", status: $("dustCube-status"), button: $<HTMLButtonElement>("record-dustCube") },
 ];
 
 function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?: RecordedJutsu, delayMs = 0): Promise<GestureReply | null> {

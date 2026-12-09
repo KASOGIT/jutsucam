@@ -4,7 +4,7 @@ import { log } from "./log";
 
 const RESUME_TIMEOUT_MS = 300;
 // Playback level of the user's sound files, tuned by ear in a call.
-const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1, substitution: 1, substitutionEnd: 1, fireballCharge: 1, fireball: 1, fireballEnd: 1, hologram: 1, hologramEnd: 1 };
+const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1, substitution: 1, substitutionEnd: 1, fireballCharge: 1, fireball: 1, fireballEnd: 1, hologram: 1, hologramEnd: 1, dustCubeCharge: 1, dustCube: 1, dustCubeEnd: 1 };
 
 // play takes the synthesized plan from the caller, so every mix plays the same one, and returns the cue's
 // length in seconds; effectLevel is the RMS of the effect bus over the last ~43 ms, 0 to 1.
@@ -93,13 +93,84 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
         src.start(start);
         return file.duration;
       }
-      for (const e of plan) (e.kind === "caw" ? caw : e.kind === "crackle" ? crackle : e.kind === "knock" ? knock : e.kind === "rumble" ? rumble : flap)(ctx, out, noise, e, start + e.at);
+      for (const e of plan) VOICES[e.kind](ctx, out, noise, e, start + e.at);
       return SOUND_WINDOW_S[cue];
     },
     close() {
       void ctx.close();
     },
   };
+}
+
+type Voice = (ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) => void;
+
+// Something charging and growing: a rush of band-passed noise whose band climbs from 2 x to 8 x pitch, over a
+// soft sine climbing from pitch to 2 x pitch, both swelling to the end with a short release.
+function charge(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
+  const end = at + e.duration;
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, at);
+  env.gain.exponentialRampToValueAtTime(e.gain, end - 0.04);
+  env.gain.linearRampToValueAtTime(0.0001, end);
+  env.connect(out);
+  const band = ctx.createBiquadFilter();
+  band.type = "bandpass";
+  band.Q.value = 3;
+  band.frequency.setValueAtTime(e.pitch * 2, at);
+  band.frequency.exponentialRampToValueAtTime(e.pitch * 8, end);
+  band.connect(env);
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.loop = true;
+  src.connect(band);
+  src.start(at);
+  src.stop(end);
+  const tone = ctx.createOscillator();
+  tone.frequency.setValueAtTime(e.pitch, at);
+  tone.frequency.exponentialRampToValueAtTime(e.pitch * 2, end);
+  const toneLevel = ctx.createGain();
+  toneLevel.gain.value = 0.25;
+  tone.connect(toneLevel).connect(env);
+  tone.start(at);
+  tone.stop(end);
+}
+
+// A light flash: bright high-passed noise with an instant attack and a soft high ping falling from 2400 to
+// 1200 Hz, with no low end.
+function flash(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
+  const end = at + e.duration;
+  const env = envelope(ctx, out, at, e, 0.003);
+  const high = ctx.createBiquadFilter();
+  high.type = "highpass";
+  high.frequency.value = 3000;
+  high.connect(env);
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.connect(high);
+  src.start(at, Math.random() * (1 - e.duration));
+  src.stop(end);
+  const ping = ctx.createOscillator();
+  ping.frequency.setValueAtTime(2400, at);
+  ping.frequency.exponentialRampToValueAtTime(1200, end);
+  const pingLevel = ctx.createGain();
+  pingLevel.gain.value = 0.3;
+  ping.connect(pingLevel).connect(env);
+  ping.start(at);
+  ping.stop(end);
+}
+
+// A glass piece: a ringing ping at pitch with an inharmonic partial at 2.76 x.
+function glass(ctx: AudioContext, out: AudioNode, _noise: AudioBuffer, e: SoundEvent, at: number) {
+  const env = envelope(ctx, out, at, e, 0.002);
+  for (const [ratio, level] of [[1, 1], [2.76, 0.4]]) {
+    const osc = ctx.createOscillator();
+    osc.frequency.value = e.pitch * ratio;
+    const g = ctx.createGain();
+    g.gain.value = level;
+    osc.connect(g).connect(env);
+    osc.start(at);
+    osc.stop(at + e.duration);
+  }
 }
 
 function noiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -143,7 +214,7 @@ function caw(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEven
   hiss.stop(at + e.duration);
 }
 
-// A wing beat: a short low-passed noise whoosh.
+// A wing beat, or dust hissing: a low-passed noise whoosh.
 function flap(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
   const env = envelope(ctx, out, at, e, 0.04);
   const low = ctx.createBiquadFilter();
@@ -152,8 +223,10 @@ function flap(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEve
   low.connect(env);
   const src = ctx.createBufferSource();
   src.buffer = noise;
+  // The noise buffer lasts 1 s: a longer whoosh (the dust hiss) loops it.
+  src.loop = true;
   src.connect(low);
-  src.start(at, Math.random() * (1 - e.duration));
+  src.start(at, Math.random() * Math.max(0, 1 - e.duration));
   src.stop(at + e.duration);
 }
 
@@ -211,3 +284,5 @@ function rumble(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundE
   src.start(at);
   src.stop(at + e.duration);
 }
+
+const VOICES: Record<SoundEvent["kind"], Voice> = { caw, flap, crackle, knock, rumble, charge, flash, glass };
