@@ -65,6 +65,11 @@ export type PlateCommand = typeof PLATE_STATUS | typeof PLATE_CAPTURE;
 export const SETTINGS = "vanishcam-settings";
 export type PlateRequest = { type: PlateCommand; id: number };
 export type PlateWorkerReply = { type: "plate"; id: number; reply: PlateReply | null };
+// The engine's recordings and photo live in its own storage, which the popup cannot reach: the worker
+// sends each part when it changes and engine.ts mirrors it into chrome.storage.local. Separate keys, so a
+// tab whose photo is stale cannot overwrite it when it only reports its gestures, and the reverse.
+export const ENGINE_GESTURES_KEY = "engineGestures";
+export const ENGINE_PLATE_KEY = "enginePlate";
 
 // Recorded gestures: the popup asks for their status or records one from the live camera.
 export const GESTURE_STATUS = "vanishcam-gesture-status";
@@ -76,3 +81,4 @@ export type GestureReply = { recorded: Partial<Record<RecordedJutsu, GestureInfo
 // taken during the countdown fires nothing.
 export type GestureRequest = { type: GestureCommand; id: number; jutsu?: RecordedJutsu; delayMs?: number };
 export type GestureWorkerReply = { type: "gesture"; id: number; reply: GestureReply | null };
+export type StatusWorkerMessage = { type: "status"; gestures?: GestureReply["recorded"]; plate?: boolean };

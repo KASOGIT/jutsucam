@@ -17,7 +17,7 @@ export const initialPanel: PanelState = { phase: "idle", remaining: 0, hasPlate:
 
 const COUNTDOWN = 3;
 const NO_ENGINE: PanelMessage = { kind: "error", text: "Open a Meet call with the camera on." };
-const NO_PLATE: PanelMessage = { kind: "warn", text: "No plate yet: the seal does nothing until you capture the empty room." };
+const NO_PLATE: PanelMessage = { kind: "warn", text: "No empty-room photo yet: crow vanish needs one." };
 
 // Toolbar popup: a 3 s countdown lets the user step out of frame, then the engine captures the plate.
 export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
@@ -38,7 +38,7 @@ export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
       const idle = { ...state, phase: "idle" as const, remaining: 0 };
       if (!reply) return { ...idle, message: NO_ENGINE };
       if (reply.error) return { ...idle, message: { kind: "error", text: reply.error } };
-      return { ...idle, hasPlate: true, preview: reply.preview, message: { kind: "success", text: "Plate saved." } };
+      return { ...idle, hasPlate: true, preview: reply.preview, message: { kind: "success", text: "Photo saved." } };
     }
   }
 }

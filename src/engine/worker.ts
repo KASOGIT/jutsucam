@@ -18,7 +18,7 @@ import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
-import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply } from "./protocol";
+import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
 import { CROW_FLOATS, createCrowRenderer } from "./crowRenderer";
@@ -223,6 +223,7 @@ const fail = (err: unknown) => send({ type: "error", message: String(err) });
 
 function setPlate(next: Plate | null) {
   plate = next;
+  self.postMessage({ type: "status", plate: next !== null } satisfies StatusWorkerMessage);
   plateCanvas = null;
   plateBase = null;
   resetPlateMatch();
@@ -945,6 +946,7 @@ function setRecordings(next: Recordings) {
   for (const [jutsu, samples] of Object.entries(next) as [RecordedJutsu, NonNullable<Recordings[RecordedJutsu]>][]) {
     templates[jutsu] = samples.map((x) => normalizePose(x.hands, x.aspect)!);
   }
+  self.postMessage({ type: "status", gestures: gestureInfo() } satisfies StatusWorkerMessage);
 }
 
 function gestureInfo(): GestureReply["recorded"] {
