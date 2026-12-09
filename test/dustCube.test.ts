@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { aimCorner, convexHull, cornerPoint, createDustCubeController, CUBE_EDGES, dustAlpha, dustTimes, moteFrame, pathMask, pointDirection, prismVertices, spawnMotes } from "../src/core/dustCube";
+import { convexHull, createDustCubeController, CUBE_EDGES, cubeTarget, cubeVertices, dustAlpha, dustTimes, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../src/core/dustCube";
 import { autoEndMs } from "../src/core/fireball";
 
-// Timeline from the plan: charge 1000; VANISH aim 0-300, extend 300-900, flash 900-1100, dust 1100-2500;
+// Timeline from the plan: charge 1000; VANISH throw 0-600, boom 600-900, flash 600-800, dust 900-2300;
 // REAPPEAR fades the void by 1200.
 describe("createDustCubeController", () => {
   const at = (path: [string, number][]) => {
@@ -11,60 +11,53 @@ describe("createDustCubeController", () => {
     for (const [state, t] of path) step = c.update(state as never, t);
     return step;
   };
+  const vanish = (e: number) => at([["VANISH", 0], ["VANISH", e]]);
 
   it("is off and runs no model when idle", () => {
-    expect(at([])).toEqual({ hands: false, segmenter: false, cube: 0, aim: false, extend: 0, flash: 0, dust: 0, void: 0 });
+    expect(at([])).toEqual({ hands: false, cube: 0, throw: 0, boom: 0, flash: 0, dust: 0, void: 0 });
   });
 
   it("grows the cube between the hands over the 1 s charge", () => {
     expect(at([["CHARGING", 0]]).cube).toBe(0);
     const mid = at([["CHARGING", 0], ["CHARGING", 500]]);
-    expect(mid.cube).toBeCloseTo(0.5, 6);
-    expect(mid.hands).toBe(true);
-    expect(mid.segmenter).toBe(true);
-    expect(mid.extend).toBe(0);
+    expect(mid).toEqual({ hands: true, cube: 0.5, throw: 0, boom: 0, flash: 0, dust: 0, void: 0 });
     expect(at([["CHARGING", 0], ["CHARGING", 1000]]).cube).toBe(1);
   });
 
-  it("aims for the first 300 ms of VANISH with the hands, then lets them go", () => {
-    const aim = at([["VANISH", 0], ["VANISH", 299]]);
-    expect(aim.aim).toBe(true);
-    expect(aim.hands).toBe(true);
-    expect(aim.extend).toBe(0);
-    const after = at([["VANISH", 0], ["VANISH", 300]]);
-    expect(after.aim).toBe(false);
-    expect(after.hands).toBe(false);
+  it("throws the cube over the first 600 ms of VANISH, without the hands", () => {
+    expect(vanish(0).throw).toBe(0);
+    expect(vanish(300).throw).toBeCloseTo(0.5, 6);
+    expect(vanish(600).throw).toBe(1);
+    expect(vanish(300).hands).toBe(false);
+    expect(vanish(300).cube).toBe(1);
+    expect(vanish(300).void).toBe(1);
   });
 
-  it("extends from 300 to 900 ms, flashes from 900 to 1100 ms, then turns to dust until 2500 ms", () => {
-    expect(at([["VANISH", 0], ["VANISH", 600]]).extend).toBeCloseTo(0.5, 6);
-    expect(at([["VANISH", 0], ["VANISH", 900]]).extend).toBe(1);
-    expect(at([["VANISH", 0], ["VANISH", 899]]).flash).toBe(0);
-    expect(at([["VANISH", 0], ["VANISH", 900]]).flash).toBe(1);
-    expect(at([["VANISH", 0], ["VANISH", 1000]]).flash).toBeCloseTo(0.5, 6);
-    expect(at([["VANISH", 0], ["VANISH", 1100]]).flash).toBe(0);
-    expect(at([["VANISH", 0], ["VANISH", 1100]]).dust).toBe(0);
-    expect(at([["VANISH", 0], ["VANISH", 1800]]).dust).toBeCloseTo(0.5, 6);
-    expect(at([["VANISH", 0], ["VANISH", 2500]]).dust).toBe(1);
-    const v = at([["VANISH", 0], ["VANISH", 1800]]);
-    expect(v.cube).toBe(1);
-    expect(v.void).toBe(1);
-    expect(v.segmenter).toBe(true);
+  it("booms from 600 to 900 ms with a flash fading from 600 to 800 ms", () => {
+    expect(vanish(599).boom).toBe(0);
+    expect(vanish(750).boom).toBeCloseTo(0.5, 6);
+    expect(vanish(900).boom).toBe(1);
+    expect(vanish(599).flash).toBe(0);
+    expect(vanish(600).flash).toBe(1);
+    expect(vanish(700).flash).toBeCloseTo(0.5, 6);
+    expect(vanish(800).flash).toBe(0);
+  });
+
+  it("turns to dust from 900 to 2300 ms while the edges fade", () => {
+    expect(vanish(900).dust).toBe(0);
+    expect(vanish(1600).dust).toBeCloseTo(0.5, 6);
+    expect(vanish(1600).cube).toBeCloseTo(0.5, 6);
+    expect(vanish(2300).dust).toBe(1);
+    expect(vanish(2300).cube).toBe(0);
   });
 
   it("holds the void through VANISHED", () => {
-    expect(at([["VANISHED", 0], ["VANISHED", 500]])).toEqual({ hands: false, segmenter: true, cube: 1, aim: false, extend: 1, flash: 0, dust: 1, void: 1 });
+    expect(at([["VANISHED", 0], ["VANISHED", 500]])).toEqual({ hands: false, cube: 0, throw: 1, boom: 1, flash: 0, dust: 1, void: 1 });
   });
 
-  it("fades the void and the prism by 1200 ms of REAPPEAR, then stops the segmenter", () => {
-    const mid = at([["REAPPEAR", 0], ["REAPPEAR", 600]]);
-    expect(mid.void).toBeCloseTo(0.5, 6);
-    expect(mid.cube).toBeCloseTo(0.5, 6);
-    expect(mid.segmenter).toBe(true);
-    const done = at([["REAPPEAR", 0], ["REAPPEAR", 1200]]);
-    expect(done.void).toBe(0);
-    expect(done.cube).toBe(0);
-    expect(done.segmenter).toBe(false);
+  it("fades the void by 1200 ms of REAPPEAR", () => {
+    expect(at([["REAPPEAR", 0], ["REAPPEAR", 600]]).void).toBeCloseTo(0.5, 6);
+    expect(at([["REAPPEAR", 0], ["REAPPEAR", 1200]])).toEqual({ hands: false, cube: 0, throw: 1, boom: 1, flash: 0, dust: 1, void: 0 });
   });
 });
 
@@ -76,75 +69,41 @@ describe("autoEndMs", () => {
   });
 });
 
-// A hand: wrist (0) and middle knuckle (9) set, the rest at the wrist.
-const hand = (wrist: [number, number], knuckle: [number, number]) => {
-  const points = Array.from({ length: 21 }, () => ({ x: wrist[0], y: wrist[1] }));
-  points[9] = { x: knuckle[0], y: knuckle[1] };
-  return points;
-};
-
-describe("pointDirection", () => {
-  it("is straight up when both hands point up", () => {
-    const d = pointDirection([hand([0.4, 0.6], [0.4, 0.5]), hand([0.6, 0.6], [0.6, 0.5])], 800, 600)!;
-    expect(d.x).toBeCloseTo(0, 6);
-    expect(d.y).toBeCloseTo(-1, 6);
+describe("cubeTarget", () => {
+  it("centres the cube on the person above the hands, enclosing head and torso", () => {
+    const t = cubeTarget({ x: 400, y: 450, r: 30 }, 800, 600);
+    expect(t.x).toBeCloseTo(400, 6);
+    expect(t.y).toBeCloseTo(360, 6);
+    expect(t.r).toBeCloseTo(252, 6);
   });
 
-  it("follows one hand, in pixels, as a unit vector", () => {
-    const d = pointDirection([hand([0.5, 0.5], [0.6, 0.5])], 800, 600)!;
-    expect(d.x).toBeCloseTo(1, 6);
-    expect(d.y).toBeCloseTo(0, 6);
-  });
-
-  it("is null with opposed hands or none", () => {
-    expect(pointDirection([hand([0.4, 0.5], [0.4, 0.4]), hand([0.6, 0.5], [0.6, 0.6])], 800, 600)).toBeNull();
-    expect(pointDirection([], 800, 600)).toBeNull();
+  it("keeps the centre inside the middle of the frame", () => {
+    const low = cubeTarget({ x: 10, y: 600, r: 30 }, 800, 600);
+    expect(low.x).toBeCloseTo(240, 6);
+    expect(low.y).toBeCloseTo(390, 6);
+    const high = cubeTarget({ x: 790, y: 0, r: 30 }, 800, 600);
+    expect(high.x).toBeCloseTo(560, 6);
+    expect(high.y).toBeCloseTo(210, 6);
   });
 });
 
-describe("aimCorner", () => {
-  const W = 800;
-  const H = 600;
-  it("places the corners on the frame", () => {
-    expect(cornerPoint("topLeft", W, H)).toEqual({ x: 0, y: 0 });
-    expect(cornerPoint("topRight", W, H)).toEqual({ x: W, y: 0 });
-    expect(cornerPoint("bottomLeft", W, H)).toEqual({ x: 0, y: H });
-    expect(cornerPoint("bottomRight", W, H)).toEqual({ x: W, y: H });
-  });
-
-  it("picks the corner the direction points at", () => {
-    const from = { x: 400, y: 450 };
-    const s = Math.SQRT1_2;
-    expect(aimCorner(from, { x: -s, y: -s }, W, H, null)).toBe("topLeft");
-    expect(aimCorner(from, { x: s, y: -s }, W, H, null)).toBe("topRight");
-    expect(aimCorner({ x: 400, y: 300 }, { x: -s, y: s }, W, H, null)).toBe("bottomLeft");
-    expect(aimCorner({ x: 400, y: 300 }, { x: s, y: s }, W, H, null)).toBe("bottomRight");
-  });
-
-  it("keeps the last corner unless another wins by more than 0.1", () => {
-    // From the centre, the top corners differ in cosine by 1.6 sin(tilt) for a direction tilted right of up.
-    const from = { x: 400, y: 300 };
-    const tilted = (diff: number) => {
-      const sin = diff / 1.6;
-      return { x: sin, y: -Math.sqrt(1 - sin * sin) };
-    };
-    expect(aimCorner(from, tilted(0.05), W, H, "topLeft")).toBe("topLeft");
-    expect(aimCorner(from, tilted(0.15), W, H, "topLeft")).toBe("topRight");
-  });
-
-  it("with no direction keeps the last corner, else takes the top corner farthest from the hands", () => {
-    expect(aimCorner({ x: 200, y: 400 }, null, W, H, "bottomLeft")).toBe("bottomLeft");
-    expect(aimCorner({ x: 200, y: 400 }, null, W, H, null)).toBe("topRight");
-    expect(aimCorner({ x: 600, y: 400 }, null, W, H, null)).toBe("topLeft");
+describe("throwAnchor", () => {
+  const from = { x: 100, y: 500, r: 20 };
+  const to = { x: 500, y: 100, r: 220 };
+  it("starts at the hands, ends at the target, and eases out", () => {
+    expect(throwAnchor(from, to, 0)).toEqual(from);
+    expect(throwAnchor(from, to, 1)).toEqual(to);
+    const mid = throwAnchor(from, to, 0.5);
+    expect(mid.x).toBeCloseTo(450, 6);
+    expect(mid.y).toBeCloseTo(150, 6);
+    expect(mid.r).toBeCloseTo(195, 6);
   });
 });
 
-describe("prismVertices", () => {
-  const anchor = { x: 400, y: 400, r: 40 };
-  const corner = { x: 800, y: 0 };
-
+describe("cubeVertices", () => {
+  const c = { x: 400, y: 300, r: 50 };
   it("gives 8 vertices joined by 12 edges, 3 at each vertex", () => {
-    expect(prismVertices(anchor, corner, 0.5, 0)).toHaveLength(8);
+    expect(cubeVertices(c, 0)).toHaveLength(8);
     expect(CUBE_EDGES).toHaveLength(12);
     const degree = new Array(8).fill(0);
     for (const [a, b] of CUBE_EDGES) {
@@ -155,22 +114,35 @@ describe("prismVertices", () => {
     expect(degree).toEqual([3, 3, 3, 3, 3, 3, 3, 3]);
   });
 
-  const centre = (points: { x: number; y: number }[]) => ({ x: points.reduce((s, p) => s + p.x, 0) / points.length, y: points.reduce((s, p) => s + p.y, 0) / points.length });
-
-  it("keeps the near face on the hands", () => {
-    for (const u of [0, 0.5, 1]) {
-      const near = centre(prismVertices(anchor, corner, u, 0.3).slice(0, 4));
-      expect(near.x).toBeCloseTo(400, 6);
-      expect(near.y).toBeCloseTo(400, 6);
+  it("is centred on the anchor, within a half diagonal, and turns with the spin", () => {
+    for (const spin of [0, 0.7, 2]) {
+      const v = cubeVertices(c, spin);
+      expect(v.reduce((s, p) => s + p.x, 0) / 8).toBeCloseTo(400, 6);
+      expect(v.reduce((s, p) => s + p.y, 0) / 8).toBeCloseTo(300, 6);
+      for (const p of v) expect(Math.hypot(p.x - 400, p.y - 300)).toBeLessThanOrEqual(50 * Math.sqrt(3) + 1e-6);
     }
+    expect(cubeVertices(c, 0.7)).not.toEqual(cubeVertices(c, 0));
   });
 
-  it("puts the far face at the hands at u 0 and centred on the corner at u 1", () => {
-    const start = centre(prismVertices(anchor, corner, 0, 0).slice(4));
-    expect(Math.hypot(start.x - 400, start.y - 400)).toBeLessThanOrEqual(anchor.r);
-    const end = centre(prismVertices(anchor, corner, 1, 0).slice(4));
-    expect(end.x).toBeCloseTo(800, 6);
-    expect(end.y).toBeCloseTo(0, 6);
+  it("is a solid outline: its hull covers the centre", () => {
+    const mask = pathMask(convexHull(cubeVertices({ x: 5, y: 5, r: 3 }, 0.4)), 10, 10);
+    expect(mask[5 * 10 + 5]).toBe(1);
+    expect(mask[0]).toBe(0);
+  });
+});
+
+describe("sparkleFrame", () => {
+  it("is deterministic and stays in range", () => {
+    expect(sparkleFrame(3, 1234)).toEqual(sparkleFrame(3, 1234));
+    expect(sparkleFrame(3, 1234)).not.toEqual(sparkleFrame(4, 1234));
+    for (let i = 0; i < 24; i++) for (const t of [0, 250, 999, 5000]) {
+      const f = sparkleFrame(i, t);
+      expect(f.radius).toBeGreaterThanOrEqual(1.2);
+      expect(f.radius).toBeLessThanOrEqual(1.9);
+      expect(f.alpha).toBeGreaterThanOrEqual(0);
+      expect(f.alpha).toBeLessThanOrEqual(1);
+      expect(Number.isFinite(f.angle)).toBe(true);
+    }
   });
 });
 
@@ -218,40 +190,42 @@ describe("pathMask", () => {
 
 describe("dustTimes and dustAlpha", () => {
   const mask = pathMask(square, W, H);
-  const from = { x: 2, y: 4 };
-  const to = { x: 6, y: 4 };
+  const centre = { x: 4, y: 4 };
 
-  it("turns to dust from the hands toward the corner, never outside the path", () => {
-    const times = dustTimes(mask, W, H, from, to, 0);
-    expect(at(times, 2, 4)).toBeLessThan(at(times, 4, 4));
-    expect(at(times, 4, 4)).toBeLessThan(at(times, 5, 4));
+  it("turns to dust from the middle outward, never outside the cube", () => {
+    const times = dustTimes(mask, W, H, centre, 0);
+    expect(at(times, 3, 3)).toBeLessThan(at(times, 4, 2));
+    expect(at(times, 3, 3)).toBeLessThan(at(times, 2, 2));
     expect(at(times, 0, 0)).toBe(Infinity);
   });
 
-  it("keeps every time inside the path between 0 and 1, with noise", () => {
-    const times = dustTimes(mask, W, H, from, to, 0.3);
-    for (let i = 0; i < times.length; i++) if (mask[i]) {
-      expect(times[i]).toBeGreaterThanOrEqual(0);
-      expect(times[i]).toBeLessThanOrEqual(1);
+  it("keeps every time inside the cube between 0 and 1, with noise, the farthest pixel at 1", () => {
+    for (const noise of [0, 0.3]) {
+      const times = dustTimes(mask, W, H, centre, noise);
+      for (let i = 0; i < times.length; i++) if (mask[i]) {
+        expect(times[i]).toBeGreaterThanOrEqual(0);
+        expect(times[i]).toBeLessThanOrEqual(1);
+      }
     }
+    expect(Math.max(...Array.from(dustTimes(mask, W, H, centre, 0)).filter(Number.isFinite))).toBeCloseTo(1, 6);
   });
 
-  it("shows nothing at the start and the whole path at the end", () => {
-    const times = dustTimes(mask, W, H, from, to, 0.3);
+  it("shows nothing at the start and the whole cube at the end", () => {
+    const times = dustTimes(mask, W, H, centre, 0.3);
     expect(Array.from(dustAlpha(times, 0)).every((v) => v === 0)).toBe(true);
     const full = dustAlpha(times, 1);
     for (let i = 0; i < full.length; i++) expect(full[i]).toBe(mask[i] ? 255 : 0);
   });
 
-  it("covers the near half of the path before the far half", () => {
-    const half = dustAlpha(dustTimes(mask, W, H, from, to, 0), 0.5);
-    expect(at(half, 2, 4)).toBe(255);
-    expect(at(half, 5, 4)).toBe(0);
+  it("covers the middle before the corners", () => {
+    const half = dustAlpha(dustTimes(mask, W, H, centre, 0), 0.5);
+    expect(at(half, 3, 3)).toBe(255);
+    expect(at(half, 2, 2)).toBe(0);
   });
 });
 
 describe("motes", () => {
-  const times = dustTimes(pathMask(square, W, H), W, H, { x: 2, y: 4 }, { x: 6, y: 4 }, 0);
+  const times = dustTimes(pathMask(square, W, H), W, H, { x: 4, y: 4 }, 0);
 
   it("spawns the count asked, each on a pixel of the path, timed with the dust there", () => {
     let i = 0;

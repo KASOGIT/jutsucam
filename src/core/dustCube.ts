@@ -1,131 +1,46 @@
 import type { Anchor, Point } from "./blade";
-import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
+import { type VanishState } from "./vanishStateMachine";
 
-export type Corner = "topLeft" | "topRight" | "bottomLeft" | "bottomRight";
-export type DustCubeStep = { hands: boolean; segmenter: boolean; cube: number; aim: boolean; extend: number; flash: number; dust: number; void: number };
+export type DustCubeStep = { hands: boolean; cube: number; throw: number; boom: number; flash: number; dust: number; void: number };
 // A mote of dust in mask-normalised coordinates (0 to 1); `at` is the dust progress at which it breaks off.
 export type Mote = { x: number; y: number; at: number; vx: number; vy: number };
 export type MoteFrame = { x: number; y: number; alpha: number };
+export type Sparkle = { angle: number; radius: number; alpha: number };
 
-// Inside the 2.5 s VANISH: aim, the prism extends to the corner, a flash, then the path turns to dust.
-const AIM_MS = 300;
-const EXTEND_MS = 600;
-const FLASH_MS = 200;
 export const DUST_MS = 1400;
-const FLASH_AT = AIM_MS + EXTEND_MS;
-const DUST_AT = FLASH_AT + FLASH_MS;
-const RETURN_MS = 1200;
 export const MOTE_MS = 900;
-// A corner must beat the current one by this much cosine to take over the aim.
-const AIM_HYSTERESIS = 0.1;
-// Opposed hands cancel out: below this share of their mean length the direction is unreadable.
-const MIN_AGREEMENT = 0.25;
-// The cube's half side as a share of the hand size, and how much the far face widens at the corner.
-const CUBE_HALF = 0.9;
-const WIDEN = 2.5;
-// The share of a pixel's dust time given to noise, and the soft edge of the dust front.
 const DUST_SOFT = 0.08;
-const WRIST = 0;
-const KNUCKLE = 9;
-
-const ramp = (elapsed: number, duration: number) => Math.min(1, Math.max(0, elapsed / duration));
 
 export function createDustCubeController() {
-  let state: VanishState = "IDLE";
-  let enteredMs = 0;
   return {
-    update(next: VanishState, tMs: number): DustCubeStep {
-      if (next !== state) {
-        state = next;
-        enteredMs = tMs;
-      }
-      const e = tMs - enteredMs;
-      const off = { hands: false, segmenter: false, cube: 0, aim: false, extend: 0, flash: 0, dust: 0, void: 0 };
-      const held = { ...off, segmenter: true, cube: 1, extend: 1, dust: 1, void: 1 };
-      switch (state) {
-        case "IDLE":
-          return off;
-        case "CHARGING":
-          return { ...off, hands: true, segmenter: true, cube: ramp(e, CHARGE_MS) };
-        case "VANISH":
-          return {
-            ...off,
-            hands: e < AIM_MS,
-            segmenter: true,
-            cube: 1,
-            aim: e < AIM_MS,
-            extend: ramp(e - AIM_MS, EXTEND_MS),
-            flash: e < FLASH_AT ? 0 : 1 - ramp(e - FLASH_AT, FLASH_MS),
-            dust: ramp(e - DUST_AT, DUST_MS),
-            void: 1,
-          };
-        case "VANISHED":
-          return held;
-        case "REAPPEAR": {
-          const fade = 1 - ramp(e, RETURN_MS);
-          return { ...held, segmenter: fade > 0, cube: fade, void: fade };
-        }
-      }
+    update(_next: VanishState, _tMs: number): DustCubeStep {
+      return { hands: false, cube: 0, throw: 0, boom: 0, flash: 0, dust: 0, void: 0 };
     },
   };
 }
 
-// Unit mean of wrist-to-knuckle over the hands seen, in pixels; null when none, or when they disagree.
-export function pointDirection(hands: Point[][], width: number, height: number): Point | null {
-  let x = 0, y = 0, lengths = 0;
-  for (const h of hands) {
-    const dx = (h[KNUCKLE].x - h[WRIST].x) * width;
-    const dy = (h[KNUCKLE].y - h[WRIST].y) * height;
-    x += dx;
-    y += dy;
-    lengths += Math.hypot(dx, dy);
-  }
-  const length = Math.hypot(x, y);
-  if (!hands.length || length === 0 || length < MIN_AGREEMENT * lengths) return null;
-  return { x: x / length, y: y / length };
+export function cubeTarget(anchor: Anchor, _width: number, _height: number): Anchor {
+  return anchor;
 }
 
-export function cornerPoint(corner: Corner, width: number, height: number): Point {
-  return { x: corner.endsWith("Right") ? width : 0, y: corner.startsWith("bottom") ? height : 0 };
+export function throwAnchor(from: Anchor, _to: Anchor, _u: number): Anchor {
+  return from;
 }
 
-const CORNERS: Corner[] = ["topLeft", "topRight", "bottomLeft", "bottomRight"];
-
-// The corner whose direction from the hands best matches dir, sticky by a margin; with no dir, the last
-// corner, else the top corner on the far side of the hands.
-export function aimCorner(from: Point, dir: Point | null, width: number, height: number, last: Corner | null): Corner {
-  if (!dir) return last ?? (from.x < width / 2 ? "topRight" : "topLeft");
-  const cosine = (c: Corner) => {
-    const p = cornerPoint(c, width, height);
-    const dx = p.x - from.x;
-    const dy = p.y - from.y;
-    const length = Math.hypot(dx, dy) || 1;
-    return (dx * dir.x + dy * dir.y) / length;
-  };
-  const best = CORNERS.reduce((a, b) => (cosine(b) > cosine(a) ? b : a));
-  return last && cosine(best) - cosine(last) <= AIM_HYSTERESIS ? last : best;
+export function cubeVertices(center: Anchor, _spin: number): Point[] {
+  return Array.from({ length: 8 }, () => ({ x: center.x, y: center.y }));
 }
 
-// Vertices 0-3 are the near face, 4-7 the far face in the same order.
+export function sparkleFrame(_i: number, _tMs: number): Sparkle {
+  return { angle: 0, radius: 0, alpha: 0 };
+}
+
+// Vertices 0-3 are the front ring, 4-7 the back ring in the same order.
 export const CUBE_EDGES: [number, number][] = [
   [0, 1], [1, 2], [2, 3], [3, 0],
   [4, 5], [5, 6], [6, 7], [7, 4],
   [0, 4], [1, 5], [2, 6], [3, 7],
 ];
-
-// The cube between the hands stretched into a prism: the near face stays on the hands; the far face starts
-// one cube depth up and to the right (an oblique view) and slides to the corner by u, widening as it goes.
-export function prismVertices(anchor: Anchor, corner: Point, u: number, roll: number): Point[] {
-  const half = anchor.r * CUBE_HALF;
-  const cos = Math.cos(roll);
-  const sin = Math.sin(roll);
-  const square = (cx: number, cy: number, s: number) =>
-    [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => ({ x: cx + (a * cos - b * sin) * s, y: cy + (a * sin + b * cos) * s }));
-  const depth = half * 0.5;
-  const fx = anchor.x + depth * (1 - u) + (corner.x - anchor.x) * u;
-  const fy = anchor.y - depth * (1 - u) + (corner.y - anchor.y) * u;
-  return [...square(anchor.x, anchor.y, half), ...square(fx, fy, half * (1 + (WIDEN - 1) * u))];
-}
 
 // Monotone chain; clockwise on screen (y down). pathMask accepts either winding.
 export function convexHull(points: Point[]): Point[] {
@@ -180,24 +95,9 @@ function hash(x: number, y: number): number {
   return (h >>> 0) / 4294967296;
 }
 
-// When each pixel of the path turns to dust, 0 to 1: its place along the line from the hands to the corner,
-// blended with noise so the front crumbles. Outside the path, never (Infinity).
-export function dustTimes(path: Float32Array, width: number, height: number, from: Point, to: Point, noise: number, out?: Float32Array): Float32Array {
+export function dustTimes(path: Float32Array, width: number, height: number, _center: Point, _noise: number, out?: Float32Array): Float32Array {
   const times = out && out.length === width * height ? out : new Float32Array(width * height);
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const length2 = dx * dx + dy * dy || 1;
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = y * width + x;
-      if (!path[i]) {
-        times[i] = Infinity;
-        continue;
-      }
-      const along = Math.min(1, Math.max(0, ((x + 0.5 - from.x) * dx + (y + 0.5 - from.y) * dy) / length2));
-      times[i] = along * (1 - noise) + hash(x, y) * noise;
-    }
-  }
+  for (let i = 0; i < times.length; i++) times[i] = path[i] ? 0 : Infinity;
   return times;
 }
 

@@ -36,59 +36,62 @@ Fixed by the developer (2026-12-09):
 Prism G1 aimed in an S2 window, dust technique c, a dark void after a white flash. The person cutout stays composited on top for the whole effect.
 
 ## Decision
-Developer, 2026-12-09:
-- The recommendation: prism G1, dust technique c.
-- The aim is read in a 300 ms window right after the charge (S2), so all 4 corners can be reached.
-- With no direction read, the cube goes to the top corner farthest from the hands: `aimCorner` with a null dir and no last corner.
-- After a 200 ms white flash, the path is filled with a dark void.
+Developer, 2026-12-09 (first round, superseded):
+- Prism G1, dust technique c, aim read 300 ms after the charge, top far corner by default, 200 ms flash then a dark void.
+
+Developer, 2026-12-09 (second round, after the first live build; replaces the first round):
+- No aim and no prism. The cube is thrown like the fireball but stays a cube: it flies from the hands to the screen and grows until the person is in its middle.
+- Its middle then explodes in a white flash, and everything inside the cube, the person included, crumbles to dust over a dark void. The person comes back when the void fades.
+- Look: white glass with pale pink edges and a big white core (the anime reference frames). While charging, glowing arcs orbit the cube and sparkles drift around it (the live-action reference frames), in the same white and pink.
+- The segmenter is no longer needed: the person goes with the room, so nothing is cut out.
 
 ## Spec
-- Look, from the developer's reference (2026-12-09):
-  - **Cube in the hands:** a clear glass cube with pale white faces at low alpha. The edges are thin and bright white, and the faces nearest the camera are a little brighter. At its center a bright white glowing core (a radial gradient, white at the center to 0) grows with the charge.
-  - **Extended prism:** a long translucent box in pale cyan-white (about `rgb(220, 240, 255)`, faces at 0.25 to 0.35 alpha) with soft, slightly blurred edges. A bright white streak runs along its axis from the hands to the corner, brightest near the hands and fading toward the far end. The far end looks rounded and soft rather than sharp.
-  - All of it is drawn with `lighter` over the frame, and the person stays visible through the cube.
-- New jutsu `dustCube`, label "Dust cube". `canStart` needs hands and the segmenter. `autoEndMs("dustCube")` = 800.
+- Look:
+  - **Cube:** a clear glass cube seen at a tilt, faces `rgba(255, 240, 248)` at 0.06 to 0.12 alpha, thin edges near white with a pink tint (`rgb(255, 225, 240)`) and a pink glow while small. A bright white radial core sits at its center, growing with the charge.
+  - **Charge extras:** two thin glowing arcs orbit the cube on tilted ellipses, and about 24 small sparkles drift around it, all in white and pink under `lighter`.
+  - **Boom:** a white cloudy ball (overlapping radial gradients) fills the cube, plus a full-frame flash.
+  - **Dust:** inside the cube's outline the frame crumbles from the middle outward into white motes over a dark void; the cube's edges fade as it crumbles.
+- `dustCube`, label "Dust cube". `canStart` needs hands only. `autoEndMs("dustCube")` = 800.
 - Timeline:
-  - CHARGING 1000 ms: a small glowing translucent white cube grows between the hands, scale 0 to 1.
+  - CHARGING 1000 ms: the cube grows between the hands, scale 0 to 1, with the arcs and sparkles.
   - VANISH 2500 ms:
-    - aim 0 to 300 ms;
-    - extend 300 to 900 ms: the far face reaches the corner;
-    - flash 900 to 1100 ms;
-    - dust 1100 to 2500 ms.
+    - throw 0 to 600 ms: the cube flies from the hands to the person's middle and grows to enclose head and torso (ease-out);
+    - boom from 600 ms: the white ball grows by 900 ms; the flash fades from 1 at 600 to 0 at 800 ms;
+    - dust 900 to 2300 ms;
+    - the edges fade with the dust.
   - VANISHED: 800 ms, the void holds.
-  - REAPPEAR 2000 ms: the void fades over the live frame by 1200 ms, and the prism fades out with it.
+  - REAPPEAR 2000 ms: the void fades over the live frame by 1200 ms.
 - `src/core/dustCube.ts`:
-  - `createDustCubeController().update(state, tMs)` returns `{ hands, segmenter, cube, aim, extend, flash, dust, void }`. Examples: CHARGING 500 gives cube 0.5; VANISH 299 gives aim true; VANISH 600 gives extend 0.5; VANISH 1800 gives dust 0.5; REAPPEAR 600 gives void 0.5.
-  - `pointDirection(hands, width, height): Point | null` is the unit mean of wrist 0 to knuckle 9 over the hands seen. Both hands pointing up give `{0, -1}`; opposed hands give null.
-  - `aimCorner(from, dir, width, height, last): Corner` picks the corner with the highest cosine, and keeps `last` unless another corner wins by more than 0.1. For example, 800x600 from (400, 450) with dir (-1, -1) gives topLeft.
-  - `prismVertices(anchor, corner, u, roll)` returns 8 points. `CUBE_EDGES` lists 12 edges, 3 per vertex. At u 1 the far face is centered on the corner.
-  - `convexHull(points)` returns the hull.
-  - `pathMask(hull, w, h, out?)` gives 1 inside and 0 outside.
-  - `dustTimes(path, w, h, from, to, noise, out?)`: when each mask pixel turns to dust, sweeping from the hands to the corner with noise.
-  - `dustAlpha(times, s, out?)` gives 0 outside the hull and 255 inside at s 1.
-  - `spawnMotes(times, w, h, count, rand)` spawns the motes, and `moteFrame(mote, ageMs)` returns null after a mote's life.
-- Worker:
-  - Its own `createBladeAnchor` instance; the prism drawn as glowing edges plus translucent faces under `lighter`.
-  - The void and dust drawn on one layer, with the person cut out on top (the `cutOut` compositing).
-  - A `dustMs` / `dustLite` timer at 8 ms.
+  - `createDustCubeController().update(state, tMs)` returns `{ hands, cube, throw, boom, flash, dust, void }`.
+    - IDLE: all 0, hands false.
+    - CHARGING: hands true, cube = ramp(e, 1000). CHARGING 500 gives cube 0.5.
+    - VANISH: hands false, throw = ramp(e, 600), boom = ramp(e - 600, 300), flash = 0 before 600 then 1 - ramp(e - 600, 200), dust = ramp(e - 900, 1400), cube = 1 - dust, void 1. VANISH 300 gives throw 0.5; 750 gives boom 0.5; 700 gives flash 0.5; 1600 gives dust 0.5.
+    - VANISHED: cube 0, throw 1, boom 1, flash 0, dust 1, void 1.
+    - REAPPEAR: as VANISHED with void = 1 - ramp(e, 1200). REAPPEAR 600 gives void 0.5.
+  - `cubeTarget(anchor, width, height): Anchor`: x = anchor.x clamped to [0.3w, 0.7w], y = anchor.y - 0.15h clamped to [0.35h, 0.65h], r = 0.42h (half side). 800x600 from (400, 450) gives (400, 360, 252).
+  - `throwAnchor(from, to, u)`: x, y and r eased from `from` to `to` by 1 - (1 - u)^3. u 0 gives from, u 1 gives to, u 0.5 is 0.875 of the way.
+  - `cubeVertices(center, spin)`: 8 projected points of a cube of half side r, tilted forward and turned by spin; 0-3 the front ring, 4-7 the back ring, so `CUBE_EDGES` (12 edges, 3 per vertex) still applies. Their mean is the center; each is within r times the square root of 3 of it.
+  - `sparkleFrame(i, tMs)`: `{ angle, radius, alpha }`, deterministic, radius in [1.2, 1.9] (share of the cube's half side), alpha in [0, 1].
+  - `convexHull`, `pathMask`, `dustAlpha`, `spawnMotes` and `moteFrame` stay.
+  - `dustTimes(path, w, h, center, noise, out?)`: each path pixel's distance from the center over the farthest path pixel's, blended with noise; Infinity outside.
+- Worker: its own `createBladeAnchor`; the anchor is read only during CHARGING and frozen. The spin freezes when the throw ends, so the dust outline matches the cube. The void layer is drawn at grid size, with no cutout. A `dustMs` / `dustLite` timer at 8 ms; lite mode draws 150 motes, 8 sparkles and no glow.
 - Sounds:
   - `dustCubeCharge`: a rumble, 1 s.
-  - `dustCube` (2.5 s): a whoosh at 0.3 s, a boom at 0.9 s, 30 crackles from 1.1 to 2.5 s.
+  - `dustCube` (2.5 s): a whoosh at 0 s (the throw), a boom at 0.6 s, 30 crackles from 0.9 to 2.3 s.
   - `dustCubeEnd`: a rumble, 0.5 s.
 
 ## Test plan
 `test/dustCube.test.ts` covers:
-- the controller at each phase boundary, including 0, 1 ms before each boundary and 1 ms after;
-- `pointDirection`: up, opposed, one hand, none;
-- `aimCorner`: each of the 4 corners, hysteresis kept at a 0.05 margin and switched at 0.15, null dir keeps last;
-- `prismVertices`: 8 points, the edge graph degree 3, the far face at the corner at u 1 and at the hands at u 0;
-- `convexHull` of a square with an inner point;
-- `pathMask` inside, outside and on the border;
-- `dustTimes` ordered from the hands to the corner;
-- `dustAlpha` at s 0 and s 1;
-- `moteFrame` before and after its life.
+- the controller at each phase boundary;
+- `cubeTarget` with its example and its clamps;
+- `throwAnchor` at u 0, 0.5 and 1;
+- `cubeVertices`: 8 points, edge degree 3, mean at the center, distance bound, and spin changing the points;
+- `sparkleFrame`: deterministic and in range;
+- `convexHull`, `pathMask` (as before);
+- `dustTimes` from the middle outward, Infinity outside;
+- `dustAlpha` at s 0 and 1, motes.
 
-Extended tests: `canStart`, `RECORDED`, `JUTSUS`, `autoEndMs`, and the sound windows and plans.
+Extended tests: `canStart` (hands only), `autoEndMs`, and the sound plan timings.
 
 ## Open questions
 None.
