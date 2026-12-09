@@ -1065,7 +1065,17 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
+// Meet mirrors the self view, so the debug text is drawn mirrored to read correctly for the developer
+// (the other participants see it reversed; it is a developer tool).
 function drawDebug(state: VanishState, sealed: boolean, effect: Effect) {
+  ctx.save();
+  ctx.translate(canvas.width, 0);
+  ctx.scale(-1, 1);
+  drawDebugText(state, sealed, effect);
+  ctx.restore();
+}
+
+function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   const { height } = canvas;
   ctx.font = "bold 48px sans-serif";
   ctx.fillStyle = "white";
