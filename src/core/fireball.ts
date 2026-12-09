@@ -77,8 +77,10 @@ export const launchPoint = (last: Anchor | null, width: number, height: number):
 // as the ball coming at the camera, and the centre drifts in step with it.
 export function fireballBall(origin: Anchor, width: number, height: number, u: number): Anchor {
   const r1 = END_RADIUS * Math.hypot(width, height);
-  const r = origin.r * Math.pow(r1 / origin.r, u);
-  const k = (r - origin.r) / (r1 - origin.r);
+  // A degenerate mouth (zero width) would make the growth NaN.
+  const r0 = Math.max(1, origin.r);
+  const r = r0 * Math.pow(r1 / r0, u);
+  const k = (r - r0) / (r1 - r0);
   return { x: origin.x + (width / 2 - origin.x) * k, y: origin.y + (height / 2 - origin.y) * k, r };
 }
 

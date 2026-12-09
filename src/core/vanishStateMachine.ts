@@ -51,10 +51,11 @@ export function createVanishStateMachine(deps: { canArm: () => boolean; autoEndM
         case "VANISH":
           if (tMs - enteredMs >= VANISH_MS) enter("VANISHED", tMs, seal);
           break;
-        case "VANISHED":
+        case "VANISHED": {
           const auto = deps.autoEndMs?.() ?? null;
           if ((released && heldFor(seal, tMs) >= REAPPEAR_HOLD_MS) || (auto !== null && tMs - enteredMs >= auto)) enter("REAPPEAR", tMs, seal);
           break;
+        }
         case "REAPPEAR":
           if (tMs - enteredMs >= REAPPEAR_MS) enter("IDLE", tMs, seal);
           break;

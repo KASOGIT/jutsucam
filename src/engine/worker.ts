@@ -217,6 +217,8 @@ function resetSession() {
   blade = createBladeController();
   resetBlade();
   resetFireball();
+  // A slow machine stays on gradients for the whole camera session, not just the fireball that tripped it.
+  fireLite = false;
   latched = "crowVanish";
   resetClones();
   fps = createFpsCounter();
@@ -987,7 +989,6 @@ function resetFireball() {
   embers = [];
   lastEmberMs = -Infinity;
   firePuffs = null;
-  fireLite = false;
 }
 
 const EMBER_EVERY_MS = 30;
@@ -1007,14 +1008,15 @@ function drawFireball(frame: VideoFrame, t: number, step: FireballStep) {
   if (step.charge > 0) drawFireCharge(origin, t, step.charge);
   drawEmbers(t);
   if (step.burn > 0) drawFire(fireballBall(origin, width, height, 1), t, step.burn);
-  else if (step.flight > 0) drawFire(fireballBall(origin, width, height, step.flight), t, 1);
+  // flight stays 1 through the fade: the ball is drawn only while still flying.
+  else if (step.flight > 0 && step.flight < 1) drawFire(fireballBall(origin, width, height, step.flight), t, 1);
   if (step.smoke > 0) {
     ctx.globalCompositeOperation = "source-over";
     ctx.fillStyle = `rgba(60, 56, 52, ${0.35 * step.smoke})`;
     ctx.fillRect(0, 0, width, height);
   }
   ctx.restore();
-  if (step.charge > 0 || step.flight > 0) fireMs.push(performance.now() - start);
+  if (step.flight > 0) fireMs.push(performance.now() - start);
   if (step.puffMs === null) {
     firePuffs = null;
     return;
@@ -1358,8 +1360,7 @@ function draw(frame: VideoFrame, t: number) {
     resetClones();
     resetBlade();
     subPuffs = null;
-    embers = [];
-    firePuffs = null;
+    resetFireball();
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);

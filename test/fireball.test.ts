@@ -98,6 +98,11 @@ describe("fireballBall", () => {
   it("grows geometrically and drifts to the centre in step with its size", () => close(fireballBall(origin, 800, 600, 0.5), { x: 200, y: 200, r: 375 }));
 
   it("ends centred, covering the frame", () => close(fireballBall(origin, 800, 600, 1), { x: 400, y: 300, r: 750 }));
+
+  it("stays finite from a zero-size mouth", () => {
+    const b = fireballBall({ x: 100, y: 150, r: 0 }, 800, 600, 0.5);
+    expect([b.x, b.y, b.r].every(Number.isFinite)).toBe(true);
+  });
 });
 
 describe("emberFrame", () => {
