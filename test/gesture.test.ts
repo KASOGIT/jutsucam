@@ -102,7 +102,7 @@ describe("createCountHistory", () => {
     const h = createCountHistory(5000);
     [2, 2, 1, 0, 2].forEach((n, i) => h.push(n, i * 100));
     expect(h.longestOff(2, 400)).toBe(200);
-    expect(h.longestOff(1, 400)).toBe(400);
+    expect(h.longestOff(1, 400)).toBe(200);
   });
 
   it("counts a stretch still running up to now", () => {

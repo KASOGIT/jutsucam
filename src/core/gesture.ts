@@ -94,6 +94,28 @@ export function readRecordings(raw: unknown): Recordings {
   return out;
 }
 
-export function createCountHistory(_windowMs: number) {
-  return { push(_count: number, _tMs: number) {}, longestOff: (_count: number, _tMs: number) => -1 };
+// The live hand count over the last windowMs: longestOff gives the longest stretch (ms) where it was not
+// `count`, so the gesture grace can be set above the tracker's dropouts on a held pose.
+export function createCountHistory(windowMs: number) {
+  let samples: { count: number; t: number }[] = [];
+  return {
+    push(count: number, tMs: number) {
+      samples.push({ count, t: tMs });
+      samples = samples.filter((s) => s.t >= tMs - windowMs);
+    },
+    longestOff(count: number, tMs: number): number {
+      const from = tMs - windowMs;
+      let best = 0;
+      let start: number | null = null;
+      for (const s of samples) {
+        if (s.t < from) continue;
+        if (s.count !== count) start ??= s.t;
+        else if (start !== null) {
+          best = Math.max(best, s.t - start);
+          start = null;
+        }
+      }
+      return start === null ? best : Math.max(best, tMs - start);
+    },
+  };
 }
