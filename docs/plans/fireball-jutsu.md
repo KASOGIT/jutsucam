@@ -45,9 +45,9 @@ A1, B1 with B2 as fallback, C1, M1. About 2 days.
 
 ### Sideways cast
 - `headAim(landmarks, width, height): { x, y, turn } | null`: the face normal, `cross(p454 - p234, p152 - p10)` in pixels (x·width, y·height, z·width), turned to point at the camera (negative z), normalized. `turn = hypot(nx, ny)` (sine of the angle off the camera axis); `(x, y)` is `(nx, ny)` normalized, `(0, 0)` when `turn` is 0. Null under 478 points.
-- `castMode(aim): "camera" | "side"`: `"side"` when `aim` is not null and `turn >= 0.35`, read once on the VANISH edge from the smoothed aim.
-- `breathFire(mouth, aim, width, height, u): { tip, ball }`: `reach = 0.4·hypot(width, height)`, `e = 1 - (1 - u)²`, `tip = mouth + aim·reach·e`, `ball = { tip, r: r0 + (0.35·height - r0)·u² }` with `r0 = 0.5·mouth.r`.
-- Controller: `face` is true in CHARGING, VANISH and VANISHED (it was CHARGING only). In camera mode the worker stops running the face model after the charge; in side mode it keeps the mouth and the aim (smoothed) following the head.
+- `castMode(aim): "camera" | "side"`: `"side"` when `aim` is not null and the yaw part `turn·|x| >= 0.35`, read once on the VANISH edge from the smoothed aim. Pitch alone never casts sideways (a laptop camera below the eyes reads as a head tilted up).
+- `breathFire(mouth, aim, width, height, u): { tip, ball }`: `reach = 0.4·hypot(width, height)`, `e = 1 - (1 - u)²`, `tip = mouth + aim·reach·e`, clamped inside the frame (the ball may still spill past the edge), `ball = { tip, r: r0 + (0.35·height - r0)·u² }` with `r0 = 0.5·mouth.r`.
+- Controller: `face` is true in CHARGING, VANISH and VANISHED (it was CHARGING only). While `turn < 0.1` the worker keeps the last direction (a near-zero normal has no reliable direction). With the gradients-only fallback the stream draws a quarter of its blobs. In camera mode the worker stops running the face model after the charge; in side mode it keeps the mouth and the aim (smoothed) following the head.
 - Draw, side mode: a tapered flame stream (blobs from 0.3·mouth.r at the mouth to 0.5·ball.r at the tip) and the ball (`drawFire`) at the tip; VANISH uses `u = flight`, VANISHED and REAPPEAR `u = 1`; REAPPEAR fades both with `burn`; the end puffs rise from the ball; no frame haze.
 
 ## Test plan

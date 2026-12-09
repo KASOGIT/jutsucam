@@ -118,12 +118,14 @@ export function headAim(landmarks: { x: number; y: number; z: number }[] | null,
   return side === 0 ? { x: 0, y: 0, turn } : { x: n.x / side, y: n.y / side, turn };
 }
 
-export const castMode = (aim: Aim | null): CastMode => (aim !== null && aim.turn >= SIDE_TURN ? "side" : "camera");
+// Yaw only: a laptop camera below the eyes reads as a head tilted up, which must not cast sideways.
+export const castMode = (aim: Aim | null): CastMode => (aim !== null && aim.turn * Math.abs(aim.x) >= SIDE_TURN ? "side" : "camera");
 
 // The stream shoots out fast (ease out) while the ball at its tip swells late (ease in).
 export function breathFire(mouth: Anchor, aim: Point, width: number, height: number, u: number): { tip: Point; ball: Anchor } {
   const reach = REACH * Math.hypot(width, height) * (1 - (1 - u) ** 2);
-  const tip = { x: mouth.x + aim.x * reach, y: mouth.y + aim.y * reach };
+  const clamp = (v: number, max: number) => Math.min(max, Math.max(0, v));
+  const tip = { x: clamp(mouth.x + aim.x * reach, width), y: clamp(mouth.y + aim.y * reach, height) };
   const r0 = 0.5 * mouth.r;
   return { tip, ball: { ...tip, r: r0 + (SIDE_BALL * height - r0) * u * u } };
 }

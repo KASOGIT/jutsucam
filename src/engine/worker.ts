@@ -1048,11 +1048,14 @@ function drawFireball(frame: VideoFrame, t: number, step: FireballStep) {
 }
 
 const AIM_EASE = 0.3;
+const AIM_MIN_TURN = 0.1;
 
-// Eases toward the new aim so the stream sweeps instead of jittering; keeps the last one when the face is lost.
+// Eases toward the new aim so the stream sweeps instead of jittering; keeps the last one when the face is lost,
+// and keeps the last direction when facing the camera (a near-zero normal points nowhere reliable).
 function smoothAim(last: Aim | null, next: Aim | null): Aim | null {
   if (!next) return last;
   if (!last) return next;
+  if (next.turn < AIM_MIN_TURN) return { ...last, turn: last.turn + (next.turn - last.turn) * AIM_EASE };
   const x = last.x + (next.x - last.x) * AIM_EASE;
   const y = last.y + (next.y - last.y) * AIM_EASE;
   const len = Math.hypot(x, y);
@@ -1069,7 +1072,8 @@ function drawStream(mouth: Anchor, ball: Anchor, t: number, alpha: number) {
   const dy = ball.y - mouth.y;
   const len = Math.hypot(dx, dy) || 1;
   const s = t / 1000;
-  for (let i = 0; i < STREAM_BLOBS; i++) {
+  // Gradients-only fallback: a quarter of the blobs, still reading as a stream.
+  for (let i = 0; i < STREAM_BLOBS; i += fireLite ? 4 : 1) {
     const f = i / (STREAM_BLOBS - 1);
     const wave = Math.sin(s * 9 + i * 0.9) * 0.15 * (0.3 * mouth.r + f * 0.2 * ball.r);
     const x = mouth.x + dx * f - (dy / len) * wave;

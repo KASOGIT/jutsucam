@@ -159,11 +159,17 @@ describe("headAim", () => {
 });
 
 describe("castMode", () => {
-  it("casts sideways from a turn of 0.35, at the camera below it or with no face", () => {
+  it("casts sideways from a yaw of 0.35, at the camera below it or with no face", () => {
     expect(castMode(null)).toBe("camera");
     expect(castMode({ x: 1, y: 0, turn: 0.34 })).toBe("camera");
     expect(castMode({ x: 1, y: 0, turn: 0.35 })).toBe("side");
     expect(castMode({ x: -1, y: 0, turn: 0.9 })).toBe("side");
+  });
+
+  it("never casts sideways from pitch alone", () => {
+    expect(castMode({ x: 0, y: -1, turn: 0.9 })).toBe("camera");
+    expect(castMode({ x: 0.5, y: -0.866, turn: 0.6 })).toBe("camera");
+    expect(castMode({ x: 0.6, y: -0.8, turn: 0.6 })).toBe("side");
   });
 });
 
@@ -186,9 +192,15 @@ describe("breathFire", () => {
   });
 
   it("ends 0.4 of the diagonal away, the ball 0.35 of the frame height", () => {
-    const f = breathFire(mouth, { x: 0, y: -1 }, 1000, 600, 1);
-    expect(f.tip.x).toBeCloseTo(500, 6);
-    expect(f.tip.y).toBeCloseTo(300 - reach, 6);
+    const f = breathFire(mouth, left, 1000, 600, 1);
+    expect(f.tip.x).toBeCloseTo(500 - reach, 6);
+    expect(f.tip.y).toBeCloseTo(300, 6);
     expect(f.ball).toEqual({ x: f.tip.x, y: f.tip.y, r: 210 });
+  });
+
+  it("keeps the tip inside the frame", () => {
+    const f = breathFire(mouth, { x: 0, y: -1 }, 1000, 600, 1);
+    expect(f.tip).toEqual({ x: 500, y: 0 });
+    expect(f.ball).toEqual({ x: 500, y: 0, r: 210 });
   });
 });
