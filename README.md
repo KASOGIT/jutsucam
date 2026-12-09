@@ -1,3 +1,5 @@
+<img src="src/icons/icon128.png" width="96" alt="JutsuCam logo">
+
 # JutsuCam
 
 Chrome extension that turns hand gestures into effects on your Google Meet camera. Everything runs locally in the browser: no server, no virtual camera.

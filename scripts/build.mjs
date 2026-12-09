@@ -26,6 +26,7 @@ await copyFile("src/engine/engine.html", "dist/engine.html");
 await copyFile("src/popup/popup.html", "dist/popup.html");
 await copyFile("src/popup/popup.css", "dist/popup.css");
 await cp("src/styles", "dist/styles", { recursive: true });
+await cp("src/icons", "dist/icons", { recursive: true, filter: (f) => !f.endsWith(".svg") });
 await cp("fonts", "dist/fonts", { recursive: true });
 for (const f of ["vision_wasm_internal.js", "vision_wasm_internal.wasm"]) await copyFile(`${WASM}/${f}`, `dist/wasm/${f}`);
 await mkdir("dist/ort", { recursive: true });
