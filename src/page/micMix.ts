@@ -67,7 +67,7 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
         src.start(start);
         return;
       }
-      for (const e of crowSoundPlan(cue, Math.random)) (e.kind === "caw" ? caw : flap)(ctx, out, noise, e, start + e.at);
+      for (const e of crowSoundPlan(cue, Math.random)) (e.kind === "caw" ? caw : e.kind === "crackle" ? crackle : flap)(ctx, out, noise, e, start + e.at);
     },
     close() {
       void ctx.close();
@@ -126,6 +126,20 @@ function flap(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEve
   const src = ctx.createBufferSource();
   src.buffer = noise;
   src.connect(low);
+  src.start(at, Math.random() * (1 - e.duration));
+  src.stop(at + e.duration);
+}
+
+// An electric snap: high-passed noise with a near-instant attack.
+function crackle(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
+  const env = envelope(ctx, out, at, e, 0.002);
+  const high = ctx.createBiquadFilter();
+  high.type = "highpass";
+  high.frequency.value = 2500;
+  high.connect(env);
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.connect(high);
   src.start(at, Math.random() * (1 - e.duration));
   src.stop(at + e.duration);
 }
