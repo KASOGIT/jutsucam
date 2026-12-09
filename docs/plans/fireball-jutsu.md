@@ -21,7 +21,7 @@ A new recorded-gesture jutsu: fire gathers at the mouth (charge), a fireball is 
 A1, B1 with B2 as fallback, C1, M1. About 2 days.
 
 ## Decision
-Pending the open questions.
+2026-12-09, developer: A1, B1 (B2 fallback), C1 (at the camera), M1 (ends by itself after 3 s of burn), and a low rumble during the charge.
 
 ## Spec
 - `JutsuId` gains `"fireball"`, label "Fireball". `canStart("fireball")` returns `ready.face`.
@@ -38,7 +38,8 @@ Pending the open questions.
   - `emberFrame(ember, ageMs)`: life 500 ms, position `start + (mouth - start)·u²`, alpha `u`; null at 500 or later.
 - Draw: 3 gradient layers plus at most 150 blobs of radius at most 0.15·height; if `fire avg` exceeds 8 ms, gradients only. End smoke reuses `spawnPuff`.
 - Budget: segmenter off; face model in CHARGING only; hands as today.
-- Sound: cue `fireball` on VANISH, window 2.5 s: noise roar bursts at 0, 0.6 and 1.2 s (0.9 s each, gains 0.4, 0.6, 0.5) plus 20 crackles. Cue `fireballEnd`: POOF, window 0.5 s. Nothing during the charge.
+- Sound: cue `fireball` on VANISH, window 2.5 s: noise roar bursts at 0, 0.6 and 1.2 s (0.9 s each, gains 0.4, 0.6, 0.5) plus 20 crackles. Cue `fireballEnd`: POOF, window 0.5 s.
+- Charge sound: cue `fireballCharge`, played when the fireball enters CHARGING (the only cue on that edge; the worker gains a CHARGING trigger for jutsus that define one). Window 1.0 s: a new `kind: "rumble"` in `micMix.ts`, low-passed noise with the cutoff sweeping 200 to 800 Hz and gain ramping 0 to 0.5 over 1.0 s. If the charge is cancelled, the rumble simply ends with its 1 s window. `sounds/fireballCharge.mp3` may override.
 
 ## Test plan
 - Controller: VANISH at 750 gives flight 0.5; 1499 burn 0; 1500 burn 1. REAPPEAR 300 burn 0.5; 600 burn 0; 1000 smoke 0.5; puffMs at 699, none at 700.
@@ -46,9 +47,8 @@ Pending the open questions.
 - `fireballBall` on 800x600, origin `{ 100, 150, 187.5 }`: u 0 gives the origin; u 0.5 gives `{ 200, 200, 375 }`; u 1 gives `{ 400, 300, 750 }`.
 - `emberFrame`, mouth (500, 300), start (800, 300): age 250 gives (725, 300), alpha 0.5; age 500 null.
 - Machine with `autoEndMs` 3000, VANISHED entered at 3650: 6649 still VANISHED, 6650 REAPPEAR. Release at 3700 and a gesture from 4000: 4999 VANISHED, 5000 REAPPEAR. `autoEndMs` null: no change (existing tests stay green).
-- `canStart` (face only), `crowSound` window map, `gesture` RECORDED, `popupView` JUTSUS.
+- `canStart` (face only), `crowSound` window map and plans (`fireballCharge` is one rumble at 0 s, 1.0 s long; `fireball` has the 3 roars and 20 crackles inside 2.5 s), `gesture` RECORDED, `popupView` JUTSUS.
 - Hand checks in a call: `face avg` and `fire avg` in the debug overlay, 30 fps during the burn; glow on the lips with the hands near the mouth; the ball fills the frame only near the end of the flight; what the other side sees (video encoder blockiness on big fire).
 
 ## Open questions
-1. End: burns 3 s then ends by itself (M1, touches the shared state machine), or burns until you make the gesture again (M2, no change)?
-2. Shape: fireball comes at the camera and fills the frame (C1), or flies sideways off screen (C2, +half a day)?
+None.
