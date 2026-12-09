@@ -24,13 +24,14 @@ describe("cloneRect", () => {
 describe("cloudBands", () => {
   const rect = { cx: 200, cy: 300, w: 100, h: 400 };
 
-  it("lays three bands across the clone at 40, 62 and 84 % of its height, 1.3 of its width", () => {
+  // Below the chin: seated, the box runs from the top of the head to the frame bottom, the chin near 51 %.
+  it("lays three bands across the clone at 60, 76 and 92 % of its height, 1.3 of its width", () => {
     const bands = cloudBands(rect, 0);
     expect(bands).toHaveLength(3);
-    expect(bands.map((b) => b.y)).toEqual([100 + 160, 100 + 248, 100 + 336]);
+    [100 + 240, 100 + 304, 100 + 368].forEach((y, i) => expect(bands[i].y).toBeCloseTo(y, 6));
     for (const b of bands) {
       expect(b.width).toBeCloseTo(130, 6);
-      expect(b.puffR).toBeCloseTo(28, 6);
+      expect(b.puffR).toBeCloseTo(22, 6);
     }
   });
 
