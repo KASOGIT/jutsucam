@@ -1,0 +1,59 @@
+# JutsuCam
+
+Chrome extension that turns hand gestures into effects on your Google Meet camera. Everything runs locally in the browser: no server, no virtual camera.
+
+| Jutsu | Trigger | Effect |
+|---|---|---|
+| Crow vanish | Tiger seal, or your own recorded gesture | Red eyes, a burst of crows, then the empty room. The same gesture brings you back. |
+| Shadow clones | Recorded gesture | Copies of you appear around you. |
+| Lightning blade | Recorded gesture | Lightning gathers between your hands, then follows your raised hand. |
+
+## Install
+
+Requires Node.js and Chrome.
+
+```sh
+npm install
+npm run build
+```
+
+`npm run build` downloads the models and font into `models/` and `fonts/` (each checked against a sha256), then bundles the extension into `dist/`. In `chrome://extensions`, turn on Developer mode, click "Load unpacked" and pick `dist/`.
+
+## Use
+
+1. Join a Meet call with your camera on.
+2. Open the extension popup.
+   - **Room**: take a photo of the empty room. Crow vanish needs it.
+   - **Jutsus**: record a gesture for each jutsu. The popup counts down 3 seconds, then records for 2 seconds.
+   - **Settings**: sound, volume, debug overlay.
+3. Make the gesture. Make it again to end the effect.
+
+Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3` or `bladeEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
+
+## Develop
+
+```sh
+npx vitest run      # tests
+npx tsc --noEmit    # type-check
+```
+
+- `src/core/`: pure logic, unit-tested under Node.
+- `src/page/`: content scripts on meet.google.com that swap the camera track.
+- `src/engine/`: extension iframe and worker that run the models and draw the frames.
+- `src/popup/`: the popup.
+
+Design notes and decisions: `docs/plans/vanish-jutsu.md`.
+
+## Credits
+
+- Hand-sign model: [Kazuhito00/NARUTO-HandSignDetection](https://github.com/Kazuhito00/NARUTO-HandSignDetection) (MIT).
+- Hand, face and segmentation models: [MediaPipe](https://ai.google.dev/edge/mediapipe) (Apache-2.0).
+- Font: [Space Grotesk](https://github.com/floriankarsten/space-grotesk) (OFL).
+
+The models and the font are downloaded at build time, not stored in this repo.
+
+Fan project, not affiliated with or endorsed by the Naruto rights holders.
+
+## License
+
+MIT

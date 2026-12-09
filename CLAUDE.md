@@ -1,6 +1,6 @@
-# vanishcam
+# jutsucam
 
-Personal Chrome extension (MV3, loaded unpacked) that swaps the Google Meet camera feed for a processed one: hand seal, red eyes, crows, empty room. Plan and decisions: `docs/plans/vanish-jutsu.md`.
+Chrome extension (MV3, loaded unpacked, public on GitHub as KASOGIT/jutsucam, MIT) that swaps the Google Meet camera feed for a processed one: hand seal, red eyes, crows, empty room. Plan and decisions: `docs/plans/vanish-jutsu.md`.
 
 ## Commands
 - Test: `npx vitest run` (single file: `npx vitest run test/<file>.test.ts`)
@@ -12,7 +12,7 @@ Personal Chrome extension (MV3, loaded unpacked) that swaps the Google Meet came
 - `src/core/`: pure modules, no browser APIs, unit-tested under Node.
 - `src/page/`: content scripts on meet.google.com. `hook.main.ts` runs in the MAIN world (swaps the camera); `bridge.isolated.ts` injects the hidden engine iframe.
 - `src/engine/`: extension-origin iframe and its worker (MediaPipe, drawing). The page and the worker talk over a MessageChannel; frames travel as VideoFrames or pixel buffers (probed at connect).
-- Browser glue is checked by hand in a real call; console lines start with `[vanishcam]`.
+- Browser glue is checked by hand in a real call; console lines start with `[jutsucam]`.
 - `sounds/` is gitignored and optional: `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3` and `bladeEnd.mp3` there replace the generated sound for that cue (the user supplies them; never commit or download copyrighted audio).
 - `models/` and `fonts/` are gitignored: add a model or font by appending its URL and sha256 (and `dir` for a font) to `scripts/fetch-models.mjs`.
 - UI (`src/popup/`, `src/styles/`) follows the design lock in `.claude/rules/design.md`.
@@ -22,4 +22,4 @@ Personal Chrome extension (MV3, loaded unpacked) that swaps the Google Meet came
 
 ## Escalate
 - New dependencies beyond typescript, esbuild, vitest, @types/chrome, @mediapipe/tasks-vision, onnxruntime-web (approved 2026-12-08 for the Naruto hand-sign model).
-- Anything that publishes the extension.
+- Anything that publishes the extension (Chrome Web Store, releases). Pushing to the public GitHub repo needs the developer's OK too.

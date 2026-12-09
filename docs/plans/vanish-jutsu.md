@@ -32,7 +32,7 @@ Reproduce the Instagram effect (nicosmartworking, "Karasu Bunshin no Meeting"): 
 Follow-up answers, same day:
 - On engine failure, fall back to the raw camera.
 - The five dependencies are approved.
-- vanishcam gets its own git repo.
+- jutsucam gets its own git repo.
 - Crow and feather sprites are drawn procedurally, so there is no asset licence to check.
 
 ## Constraints (Chrome)

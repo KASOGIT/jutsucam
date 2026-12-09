@@ -5,7 +5,7 @@ const STORE = "plates";
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open("vanishcam", 1);
+    const req = indexedDB.open("jutsucam", 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

@@ -45,7 +45,7 @@ async function calibrate(mix: MicMix, seconds: number) {
     const effect = reads ? Math.sqrt(squares / reads) : 0;
     const prev = localGain;
     if (sent !== null) localGain = matchGain(sent, effect, localGain);
-    console.info(`[vanishcam] local sound gain ${prev.toFixed(2)} -> ${localGain.toFixed(2)} (sent ${sent?.toFixed(3) ?? "none"}, effect ${effect.toFixed(3)})`);
+    console.info(`[jutsucam] local sound gain ${prev.toFixed(2)} -> ${localGain.toFixed(2)} (sent ${sent?.toFixed(3) ?? "none"}, effect ${effect.toFixed(3)})`);
   } finally {
     calibrating = false;
   }
@@ -56,7 +56,7 @@ async function createAudioPipeline(raw: MediaStreamTrack): Promise<Pipeline | nu
   if (!mix) return null;
   mixes.add(mix);
   for (const [cue, bytes] of soundFiles) mix.load(cue, bytes);
-  console.info("[vanishcam] mic mix on");
+  console.info("[jutsucam] mic mix on");
   return {
     output: mix.output,
     close() {
@@ -88,7 +88,7 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
       latest = frame;
       if (now - statsStartMs >= STATS_EVERY_MS) {
         const fps = (processed * 1000) / (now - statsStartMs);
-        console.info(`[vanishcam] processed ${fps.toFixed(1)} fps, round trip ${(roundTripMs / processed).toFixed(1)} ms`);
+        console.info(`[jutsucam] processed ${fps.toFixed(1)} fps, round trip ${(roundTripMs / processed).toFixed(1)} ms`);
         statsStartMs = now;
         processed = 0;
         roundTripMs = 0;
@@ -99,7 +99,7 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
       for (const mix of mixes) mix.load(cue, bytes);
     },
     onCue(cue, volume, monitor) {
-      console.info(`[vanishcam] cue ${cue} at volume ${volume} to ${mixes.size} mic mix(es), file ${soundFiles.has(cue) ? "yes" : "no"}, local ${monitor ? "on" : "off"}`);
+      console.info(`[jutsucam] cue ${cue} at volume ${volume} to ${mixes.size} mic mix(es), file ${soundFiles.has(cue) ? "yes" : "no"}, local ${monitor ? "on" : "off"}`);
       const local = localPlays(mixes.size, monitor);
       const plan = crowSoundPlan(cue, Math.random);
       [...mixes].forEach((mix, i) => {
@@ -108,7 +108,7 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
       });
     },
     onFail(err) {
-      console.error("[vanishcam] engine failed, falling back to the raw camera", err);
+      console.error("[jutsucam] engine failed, falling back to the raw camera", err);
       relay.fail();
     },
   });
@@ -154,8 +154,8 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
 
 // M0 probe: Meet's CSP decides whether wasm could also run in the page itself.
 WebAssembly.compile(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])).then(
-  () => console.info("[vanishcam] wasm in page: allowed"),
-  (err) => console.info("[vanishcam] wasm in page: blocked", err),
+  () => console.info("[jutsucam] wasm in page: allowed"),
+  (err) => console.info("[jutsucam] wasm in page: blocked", err),
 );
 
 if (typeof MediaStreamTrackProcessor === "function" && typeof MediaStreamTrackGenerator === "function") {
@@ -166,5 +166,5 @@ if (typeof MediaStreamTrackProcessor === "function" && typeof MediaStreamTrackGe
     createAudioPipeline,
   });
 } else {
-  console.warn("[vanishcam] insertable streams unavailable, camera left untouched");
+  console.warn("[jutsucam] insertable streams unavailable, camera left untouched");
 }

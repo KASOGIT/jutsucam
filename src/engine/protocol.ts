@@ -1,8 +1,8 @@
 import type { SoundCue } from "../core/crowSound";
 import type { PlateReply } from "../core/capturePanel";
 import type { RecordedJutsu } from "../core/gesture";
-export const ENGINE_IFRAME_ID = "vanishcam-engine";
-export const CONNECT = "vanishcam-connect";
+export const ENGINE_IFRAME_ID = "jutsucam-engine";
+export const CONNECT = "jutsucam-connect";
 export const MEET_ORIGIN = "https://meet.google.com";
 
 
@@ -58,11 +58,11 @@ export type SignerReply =
   | { type: "error"; id: number; message: string };
 
 // Popup -> engine page (chrome.runtime) -> worker. A capture reply of null means this engine has no live camera.
-export const PLATE_STATUS = "vanishcam-plate-status";
-export const PLATE_CAPTURE = "vanishcam-plate-capture";
+export const PLATE_STATUS = "jutsucam-plate-status";
+export const PLATE_CAPTURE = "jutsucam-plate-capture";
 export type PlateCommand = typeof PLATE_STATUS | typeof PLATE_CAPTURE;
 // engine -> worker: the stored settings, sent at load and on every change.
-export const SETTINGS = "vanishcam-settings";
+export const SETTINGS = "jutsucam-settings";
 export type PlateRequest = { type: PlateCommand; id: number };
 export type PlateWorkerReply = { type: "plate"; id: number; reply: PlateReply | null };
 // The engine's recordings and photo live in its own storage, which the popup cannot reach: the worker
@@ -72,8 +72,8 @@ export const ENGINE_GESTURES_KEY = "engineGestures";
 export const ENGINE_PLATE_KEY = "enginePlate";
 
 // Recorded gestures: the popup asks for their status or records one from the live camera.
-export const GESTURE_STATUS = "vanishcam-gesture-status";
-export const GESTURE_RECORD = "vanishcam-gesture-record";
+export const GESTURE_STATUS = "jutsucam-gesture-status";
+export const GESTURE_RECORD = "jutsucam-gesture-record";
 export type GestureCommand = typeof GESTURE_STATUS | typeof GESTURE_RECORD;
 export type GestureInfo = { samples: number; hands: number };
 export type GestureReply = { recorded: Partial<Record<RecordedJutsu, GestureInfo>>; error?: string };
