@@ -141,6 +141,7 @@ const RECORD_TIMEOUT_MS = 4000;
 const COUNTDOWN_S = 3;
 const gestureMessage = $("gesture-message");
 const gestureRows: { jutsu: RecordedJutsu; label: string; status: HTMLElement; button: HTMLButtonElement }[] = [
+  { jutsu: "crowVanish", label: "Crow vanish", status: $("vanish-status"), button: $<HTMLButtonElement>("record-vanish") },
   { jutsu: "shadowClones", label: "Shadow clones", status: $("clones-status"), button: $<HTMLButtonElement>("record-clones") },
   { jutsu: "lightningBlade", label: "Lightning blade", status: $("blade-status"), button: $<HTMLButtonElement>("record-blade") },
 ];
@@ -154,7 +155,7 @@ function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?:
 function showGestureStatus(reply: GestureReply | null) {
   for (const row of gestureRows) {
     const info = reply?.recorded[row.jutsu];
-    row.status.textContent = !reply ? "" : info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}` : "not recorded";
+    row.status.textContent = !reply ? "" : info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}` : row.jutsu === "crowVanish" ? "Tiger seal" : "not recorded";
     row.button.textContent = info ? "Re-record" : "Record";
     row.button.setAttribute("aria-label", `${row.button.textContent} ${row.label.toLowerCase()}`);
   }

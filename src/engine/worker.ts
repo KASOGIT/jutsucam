@@ -956,7 +956,7 @@ async function onGestureRequest({ type, id, jutsu }: GestureRequest) {
   }
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
-  if (jutsu !== "shadowClones" && jutsu !== "lightningBlade") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
   recording = { id, jutsu, rec: createRecorder(RECORD_MS, RECORD_MIN_SAMPLES), lastMs: performance.now() };
@@ -1123,7 +1123,9 @@ function draw(frame: VideoFrame, t: number) {
   const distances = runHands ? trackGestures(hands, t) : null;
   const gesture = gestures.update(distances, t);
   // The seal and the gestures are ignored while one is recorded, so the pose starts nothing.
-  const pick = pickSeal(lastState as VanishState, seal.update(freshSign, t), gesture);
+  // A recorded crow vanish gesture replaces the Tiger seal, which then neither starts nor ends anything.
+  const tiger = seal.update(freshSign, t) && !templates.crowVanish;
+  const pick = pickSeal(lastState as VanishState, tiger, gesture);
   freshSign = null;
   // A candidate that changed this frame restarts the arm hold, so a seal cannot arm another jutsu.
   const stable = !idle || pick.candidate === candidate;
@@ -1187,7 +1189,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
-const JUTSU_SHORT: Record<RecordedJutsu, string> = { shadowClones: "clones", lightningBlade: "blade" };
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade" };
 
 // Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
 // distance to the live pose and the longest stretch in the last 5 s where the live count differed.
