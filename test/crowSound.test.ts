@@ -8,7 +8,7 @@ describe("crowSoundPlan", () => {
     const count = (cue: "vanish" | "reappear", kind: string) => crowSoundPlan(cue, Math.random).filter((e) => e.kind === kind).length;
     expect([count("vanish", "caw"), count("vanish", "flap")]).toEqual([4, 14]);
     expect([count("reappear", "caw"), count("reappear", "flap")]).toEqual([2, 10]);
-    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4 });
+    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5 });
   });
 
   it("gives caws 0.25 to 0.4 s, 600 to 900 Hz and gain 0.3 to 0.45", () => {
@@ -49,6 +49,21 @@ describe("clone smoke poof", () => {
     for (const cue of ["clones", "clonesPop"] as const) {
       expect(crowSoundPlan(cue, Math.random)).toEqual([{ at: 0, kind: "flap", duration: 0.35, pitch: 0, gain: 0.6 }]);
     }
+  });
+});
+
+describe("substitution", () => {
+  const poof = { at: 0, kind: "flap", duration: 0.35, pitch: 0, gain: 0.6 };
+  it("poofs, then knocks wood at 0.55 s and softer at 0.7 s as the log lands and bounces", () => {
+    expect(crowSoundPlan("substitution", Math.random)).toEqual([
+      poof,
+      { at: 0.55, kind: "knock", duration: 0.08, pitch: 0, gain: 0.6 },
+      { at: 0.7, kind: "knock", duration: 0.08, pitch: 0, gain: 0.3 },
+    ]);
+  });
+
+  it("only poofs on the return", () => {
+    expect(crowSoundPlan("substitutionEnd", Math.random)).toEqual([poof]);
   });
 });
 

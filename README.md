@@ -9,10 +9,13 @@ Chrome extension that turns hand gestures into effects on your Google Meet camer
 | Crow vanish | Tiger seal, or your own recorded gesture | Red eyes, a burst of crows, then the empty room. The same gesture brings you back. |
 | Shadow clones | Recorded gesture | Copies of you appear around you. |
 | Lightning blade | Recorded gesture | Lightning gathers between your hands, then follows your raised hand. |
+| Substitution | Recorded gesture | A puff of smoke, and a log drops in where you were sitting. The same gesture brings you back. |
 
-| Crow vanish | Shadow clones | Lightning blade |
-|---|---|---|
-| <img src="docs/media/crow-vanish.gif" alt="Crow vanish: red eyes, crows, then the empty room"> | <img src="docs/media/shadow-clones.gif" alt="Shadow clones: copies appear on each side"> | <img src="docs/media/lightning-blade.gif" alt="Lightning blade: lightning between the hands, then in the raised hand"> |
+| Crow vanish | Shadow clones |
+|---|---|
+| <img src="docs/media/crow-vanish.gif" alt="Crow vanish: red eyes, crows, then the empty room"> | <img src="docs/media/shadow-clones.gif" alt="Shadow clones: copies appear on each side"> |
+| **Lightning blade** | **Substitution** |
+| <img src="docs/media/lightning-blade.gif" alt="Lightning blade: lightning between the hands, then in the raised hand"> | <img src="docs/media/substitution.gif" alt="Substitution: a puff of smoke, then a log where the user sat"> |
 
 <img src="docs/media/popup.png" width="320" alt="JutsuCam popup: Jutsus tab with Crow vanish open">
 
@@ -21,22 +24,34 @@ Chrome extension that turns hand gestures into effects on your Google Meet camer
 Requires Node.js and Chrome.
 
 ```sh
+git clone https://github.com/KASOGIT/jutsucam.git
+cd jutsucam
 npm install
 npm run build
 ```
 
 `npm run build` downloads the models and font into `models/` and `fonts/` (each checked against a sha256), then bundles the extension into `dist/`. In `chrome://extensions`, turn on Developer mode, click "Load unpacked" and pick `dist/`.
 
+## Update
+
+```sh
+npm run update
+```
+
+It pulls the latest version, installs and rebuilds `dist/`. Then press the reload arrow on JutsuCam's card in `chrome://extensions` and reload your Meet tab.
+
+Keep the same folder and do not remove the extension: your recorded gestures, room photo and settings are kept across updates, and removing the extension deletes them.
+
 ## Use
 
 1. Join a Meet call with your camera on.
 2. Open the extension popup.
-   - **Room**: take a photo of the empty room. Crow vanish needs it.
+   - **Room**: take a photo of the empty room. Crow vanish and substitution need it.
    - **Jutsus**: record a gesture for each jutsu. The popup counts down 3 seconds, then records for 2 seconds.
    - **Settings**: sound, volume, debug overlay.
 3. Make the gesture. Make it again to end the effect.
 
-Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3` or `bladeEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
+Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3` or `substitutionEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
 
 ## Develop
 

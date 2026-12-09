@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/fetch-models.mjs && node scripts/build.mjs",
+    "update": "git pull && npm install && npm run build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "fetch-models": "node scripts/fetch-models.mjs"

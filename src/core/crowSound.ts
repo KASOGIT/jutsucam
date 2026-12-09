@@ -1,17 +1,23 @@
-export type SoundCue = "vanish" | "reappear" | "clones" | "clonesPop" | "blade" | "bladeEnd";
-export type SoundEvent = { at: number; kind: "caw" | "flap" | "crackle"; duration: number; pitch: number; gain: number };
+export type SoundCue = "vanish" | "reappear" | "clones" | "clonesPop" | "blade" | "bladeEnd" | "substitution" | "substitutionEnd";
+export type SoundEvent = { at: number; kind: "caw" | "flap" | "crackle" | "knock"; duration: number; pitch: number; gain: number };
 
-export const SOUND_WINDOW_S: Record<SoundCue, number> = { vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4 };
-const COUNTS: Record<SoundCue, { caws: number; flaps: number }> = { vanish: { caws: 4, flaps: 14 }, reappear: { caws: 2, flaps: 10 }, clones: { caws: 0, flaps: 0 }, clonesPop: { caws: 0, flaps: 0 }, blade: { caws: 0, flaps: 0 }, bladeEnd: { caws: 0, flaps: 0 } };
+export const SOUND_WINDOW_S: Record<SoundCue, number> = { vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5 };
+const COUNTS: Record<SoundCue, { caws: number; flaps: number }> = { vanish: { caws: 4, flaps: 14 }, reappear: { caws: 2, flaps: 10 }, clones: { caws: 0, flaps: 0 }, clonesPop: { caws: 0, flaps: 0 }, blade: { caws: 0, flaps: 0 }, bladeEnd: { caws: 0, flaps: 0 }, substitution: { caws: 0, flaps: 0 }, substitutionEnd: { caws: 0, flaps: 0 } };
 const FLAP_S = 0.12;
 // The clones' smoke: one long low noise burst.
 const BLADE_END: SoundEvent = { at: 0, kind: "crackle", duration: 0.4, pitch: 0, gain: 0.5 };
 const CRACKLES = 30;
 const POOF: SoundEvent = { at: 0, kind: "flap", duration: 0.35, pitch: 0, gain: 0.6 };
+// The log lands at 0.55 s and comes down from its bounce at 0.7 s (see logDrop).
+const KNOCKS: SoundEvent[] = [
+  { at: 0.55, kind: "knock", duration: 0.08, pitch: 0, gain: 0.6 },
+  { at: 0.7, kind: "knock", duration: 0.08, pitch: 0, gain: 0.3 },
+];
 
 // Times in seconds from the cue; every sound ends inside the cue's window.
 export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
-  if (cue === "clones" || cue === "clonesPop") return [POOF];
+  if (cue === "clones" || cue === "clonesPop" || cue === "substitutionEnd") return [POOF];
+  if (cue === "substitution") return [POOF, ...KNOCKS];
   if (cue === "bladeEnd") return [BLADE_END];
   if (cue === "blade") {
     const events: SoundEvent[] = [];

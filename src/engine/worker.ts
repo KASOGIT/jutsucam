@@ -10,6 +10,8 @@ import { applyJutsu, cueVolume, DEFAULT_SETTINGS, type JutsuId, type Settings } 
 import type { SoundCue } from "../core/crowSound";
 import { activeJutsu, canStart, cloneLayout, createCloneController, cutoutAlpha, personBox, pickDelayed, type Box, type CloneStep, type CloneTransform } from "../core/clones";
 import { puffFrame, spawnPuff, type PuffParticle } from "../core/smoke";
+import { createSubstitutionController, logDrop, logLayout, type SubstitutionStep } from "../core/substitution";
+import { drawLog } from "./logSprite";
 import { createFpsCounter, irisGlow } from "../core/glow";
 import { createTomoeSpin, pinwheelBlades, type SharinganEye, sharinganEyes, spinRate, TOMOE_RING, tomoePoints } from "../core/sharingan";
 import { blurAlpha, createDissolveLock, dilateMask, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../core/dissolve";
@@ -169,6 +171,15 @@ let personAt: Box | null = null;
 let layout: CloneTransform[] | null = null;
 let puffs: PuffParticle[][] | null = null;
 let cloneMs: number[] = [];
+// Substitution: the person box frozen at the end of the charge, its puffs, the cached log sprite.
+const substitution = createSubstitutionController();
+let subBox: Box | null = null;
+let subPuffs: PuffParticle[][] | null = null;
+let subHidden = false;
+let logSprite: OffscreenCanvas | null = null;
+// Set when the sprite threw: plate only until IDLE, so the error prints once.
+let logFailed = false;
+let stateSinceMs = 0;
 
 let lastState = "IDLE";
 let tomoeSpin = createTomoeSpin();
@@ -707,6 +718,20 @@ function segmentMask(frame: VideoFrame, t: number, use: (confidence: Float32Arra
   });
 }
 
+// Samples the live background against the plate, at most every everyMs, so the plate matches the room's light.
+function readGain(confidence: Float32Array, mask: { width: number; height: number }, everyMs: number) {
+  const now = performance.now();
+  if (segInput.width !== mask.width || segInput.height !== mask.height || now - gainReadMs < everyMs) return;
+  gainReadMs = now;
+  if (gainInput.width !== mask.width || gainInput.height !== mask.height) {
+    gainInput.width = mask.width;
+    gainInput.height = mask.height;
+  }
+  gainInputCtx.drawImage(segInput, 0, 0);
+  const live = gainInputCtx.getImageData(0, 0, mask.width, mask.height).data;
+  gainTracker.update(backgroundGain(live, plateAt(mask.width, mask.height), confidence));
+}
+
 // Fills maskCanvas with the part of the person the front has passed at s; false if the segmenter gave none.
 function segment(frame: VideoFrame, t: number, s: number): boolean {
   let masked = false;
@@ -715,17 +740,7 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
       maskCanvas.width = mask.width;
       maskCanvas.height = mask.height;
     }
-    const now = performance.now();
-    if (segInput.width === mask.width && segInput.height === mask.height && now - gainReadMs >= GAIN_REBUILD_MS) {
-      gainReadMs = now;
-      if (gainInput.width !== mask.width || gainInput.height !== mask.height) {
-        gainInput.width = mask.width;
-        gainInput.height = mask.height;
-      }
-      gainInputCtx.drawImage(segInput, 0, 0);
-      const live = gainInputCtx.getImageData(0, 0, mask.width, mask.height).data;
-      gainTracker.update(backgroundGain(live, plateAt(mask.width, mask.height), confidence));
-    }
+    readGain(confidence, mask, GAIN_REBUILD_MS);
     depthBuf = distanceInside(confidence, mask.width, mask.height, depthBuf);
     if (dissolveNoise?.length !== confidence.length) {
       dissolveNoise = noiseField(mask.width, mask.height, Math.random);
@@ -886,13 +901,16 @@ function drawPuffs(step: CloneStep) {
       return spawnPuff(x, y, (box.x1 - box.x0) * width * c.scale * 0.6, Math.random);
     });
   }
-  if (!puffs) return;
+  if (puffs) renderPuffs(puffs, step.puffMs);
+}
+
+function renderPuffs(groups: PuffParticle[][], puffMs: number) {
   ensureCrowRenderer();
   if (!crowRenderer) return;
   let count = 0;
-  for (const puff of puffs) {
+  for (const puff of groups) {
     for (const p of puff) {
-      const f = puffFrame(p, step.puffMs);
+      const f = puffFrame(p, puffMs);
       if (!f) continue;
       const o = count++ * CROW_FLOATS;
       crowData.set([f.x, f.y, f.size, f.heading, f.alpha, f.frame], o);
@@ -905,6 +923,69 @@ function drawPuffs(step: CloneStep) {
     logError(`crow render failed, smoke off: ${err}`);
     crowRenderer = null;
   }
+}
+
+const SUB_GAIN_MS = 100;
+const SUB_PUFF_AT = [0.25, 0.5, 0.75];
+
+// The person box (and the room light) is read during the charge; from the swap the matched plate
+// covers the frame and the log drops in where the person stood, under the smoke.
+function drawSubstitution(frame: VideoFrame, t: number, state: VanishState, step: SubstitutionStep) {
+  if (step.segmenter && segmenter) {
+    ensureCrowRenderer();
+    try {
+      segmentMask(frame, t, (confidence, mask) => {
+        subBox = personBox(confidence, mask.width, mask.height) ?? subBox;
+        if (hasPlate()) readGain(confidence, mask, SUB_GAIN_MS);
+      });
+    } catch (err) {
+      logError(`segmenter failed, substitution box off: ${err}`);
+      dispose(segmenter);
+      segmenter = null;
+    }
+  }
+  const { width, height } = canvas;
+  const rect = logLayout(subBox, width, height);
+  if (step.hidden && !subHidden) matchedAtMs = -Infinity;
+  subHidden = step.hidden;
+  if (step.hidden && hasPlate()) {
+    ctx.drawImage(matchedPlate(), 0, 0, width, height);
+    const pose = state === "VANISH" ? logDrop(t - stateSinceMs) : { dy: 0, angle: 0 };
+    if (pose) drawLogAt(rect, pose.dy, pose.angle);
+  }
+  if (step.puffMs === null) {
+    subPuffs = null;
+    return;
+  }
+  if (!subPuffs) {
+    const box = subBox ?? { x0: rect.x / width, y0: rect.y / height, x1: (rect.x + rect.w) / width, y1: (rect.y + rect.h) / height };
+    const cx = ((box.x0 + box.x1) / 2) * width;
+    const radius = (box.x1 - box.x0) * width * 0.6;
+    subPuffs = SUB_PUFF_AT.map((f) => spawnPuff(cx, (box.y0 + f * (box.y1 - box.y0)) * height, radius, Math.random));
+  }
+  renderPuffs(subPuffs, step.puffMs);
+}
+
+function drawLogAt(rect: { x: number; y: number; w: number; h: number }, dy: number, angle: number) {
+  if (logFailed) return;
+  const w = Math.max(1, Math.round(rect.w));
+  const h = Math.max(1, Math.round(rect.h));
+  try {
+    if (!logSprite || logSprite.width !== w || logSprite.height !== h) {
+      logSprite = new OffscreenCanvas(w, h);
+      drawLog(logSprite.getContext("2d")!, w, h);
+    }
+  } catch (err) {
+    logError(`log sprite failed, plate only: ${err}`);
+    logSprite = null;
+    logFailed = true;
+    return;
+  }
+  ctx.save();
+  ctx.translate(rect.x + rect.w / 2, rect.y + rect.h + dy * rect.h);
+  ctx.rotate((angle * Math.PI) / 180);
+  ctx.drawImage(logSprite, -rect.w / 2, -rect.h, rect.w, rect.h);
+  ctx.restore();
 }
 
 // out = frame + (plate - frame) * alpha, alpha the person mask cut by the dissolve front: the plate
@@ -968,7 +1049,7 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
   }
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
-  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
   const now = performance.now();
@@ -1106,6 +1187,7 @@ const CUES: Record<JutsuId, [SoundCue, SoundCue]> = {
   crowVanish: ["vanish", "reappear"],
   shadowClones: ["clones", "clonesPop"],
   lightningBlade: ["blade", "bladeEnd"],
+  substitution: ["substitution", "substitutionEnd"],
 };
 
 function draw(frame: VideoFrame, t: number) {
@@ -1118,6 +1200,7 @@ function draw(frame: VideoFrame, t: number) {
     boltOrigins = null;
     resetClones();
     resetBlade();
+    subPuffs = null;
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -1151,11 +1234,14 @@ function draw(frame: VideoFrame, t: number) {
   const effect = applyJutsu(effects.update(state, t), settings.jutsus.crowVanish);
   const step = clones.update(state, t);
   const bladeStep = blade.update(state, t);
+  const subStep = substitution.update(state, t);
   if (state !== lastState) {
+    stateSinceMs = t;
     dissolveLock.reset();
     smoothBuf = undefined;
     dissolveNoise = null;
-    if (state === "VANISHED") {
+    // The substitution's plate took its colour at the swap, with the segmenter off since: no second rebuild.
+    if (state === "VANISHED" && latched !== "substitution") {
       // The empty room takes its final color at once, small residual included, and keeps it.
       matchedAtMs = -Infinity;
       matchedGain = [0, 0, 0];
@@ -1164,6 +1250,9 @@ function draw(frame: VideoFrame, t: number) {
     if (state === "IDLE") {
       resetClones();
       resetBlade();
+      subBox = null;
+      subPuffs = null;
+      logFailed = false;
     }
     const volume = cueVolume(settings.sound);
     if (volume !== null && (state === "VANISH" || state === "REAPPEAR")) {
@@ -1179,6 +1268,8 @@ function draw(frame: VideoFrame, t: number) {
     drawPuffs(step);
   } else if (latched === "lightningBlade") {
     drawBlade(t, bladeStep, hands, gesture !== null);
+  } else if (latched === "substitution") {
+    drawSubstitution(frame, t, state, subStep);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }
@@ -1202,7 +1293,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
-const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade" };
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst" };
 
 // Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
 // distance to the live pose and the longest stretch in the last 5 s where the live count differed.
@@ -1235,7 +1326,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`JUTSUCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : ""}${state}${sealed ? "  SEAL" : ""}${latched !== "crowVanish" || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(templates.crowVanish ? "sign replaced by gesture" : shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
@@ -1307,7 +1398,7 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 let soundFiles: Promise<[SoundCue, ArrayBuffer][]> | null = null;
 const loadSoundFiles = () =>
   Promise.all(
-    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd"] as const).map((cue) =>
+    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd"] as const).map((cue) =>
       fetch(`sounds/${cue}.mp3`)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null)

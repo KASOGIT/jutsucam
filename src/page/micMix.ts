@@ -4,7 +4,7 @@ import { log } from "./log";
 
 const RESUME_TIMEOUT_MS = 300;
 // Playback level of the user's sound files, tuned by ear in a call.
-const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1 };
+const FILE_GAIN: Record<SoundCue, number> = { vanish: 0.5, reappear: 1, clones: 1, clonesPop: 1, blade: 1, bladeEnd: 1, substitution: 1, substitutionEnd: 1 };
 
 // play takes the synthesized plan from the caller, so every mix plays the same one, and returns the cue's
 // length in seconds; effectLevel is the RMS of the effect bus over the last ~43 ms, 0 to 1.
@@ -93,7 +93,7 @@ export async function createMicMix(raw: MediaStreamTrack): Promise<MicMix | null
         src.start(start);
         return file.duration;
       }
-      for (const e of plan) (e.kind === "caw" ? caw : e.kind === "crackle" ? crackle : flap)(ctx, out, noise, e, start + e.at);
+      for (const e of plan) (e.kind === "caw" ? caw : e.kind === "crackle" ? crackle : e.kind === "knock" ? knock : flap)(ctx, out, noise, e, start + e.at);
       return SOUND_WINDOW_S[cue];
     },
     close() {
@@ -155,6 +155,27 @@ function flap(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEve
   src.connect(low);
   src.start(at, Math.random() * (1 - e.duration));
   src.stop(at + e.duration);
+}
+
+// Wood hitting the floor: a band-passed noise click over a low thump, both gone in about 80 ms.
+function knock(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, e: SoundEvent, at: number) {
+  const env = envelope(ctx, out, at, e, 0.002);
+  const band = ctx.createBiquadFilter();
+  band.type = "bandpass";
+  band.frequency.value = 800;
+  band.Q.value = 4;
+  band.connect(env);
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.connect(band);
+  src.start(at, Math.random() * (1 - e.duration));
+  src.stop(at + e.duration);
+  const thump = ctx.createOscillator();
+  thump.frequency.setValueAtTime(180, at);
+  thump.frequency.exponentialRampToValueAtTime(90, at + e.duration);
+  thump.connect(env);
+  thump.start(at);
+  thump.stop(at + e.duration);
 }
 
 // An electric snap: high-passed noise with a near-instant attack.
