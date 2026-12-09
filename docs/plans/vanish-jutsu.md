@@ -294,3 +294,21 @@ The developer wants the local copy at the level the call hears ("a little gap is
 - Revised after review (2026-12-09): the first version compared 100 ms samples of `audioLevel` with instant analyser peaks, unaligned in time, with different random plans per mix, and allowed gains up to 2.
 - The local copy plays at volume x gain; the gain starts at 1 and adapts after each cue (in memory, per page). The console logs it after each cue.
 - Not covered: the listener's own speaker volume, and any processing on Meet's servers.
+
+## M9 Recorded gestures (2026-12-09)
+
+Decisions (developer):
+- Crow vanish keeps the seal (Tiger sign). Shadow clones and lightning blade each fire from a gesture the developer records (clones: both hands, index and middle crossed; chidori: hands clasped, fingers interlocked).
+- A gesture picks and fires its jutsu. The popup jutsu picker is removed: a jutsu without a recording cannot fire.
+- During an effect, any gesture (a recorded one or the seal) ends it.
+- When a recorded gesture and the seal match at once, the recorded gesture wins.
+
+Design (planner report, option A):
+- Popup "Record gesture" per recorded jutsu sends `{type: "gestureRecord", jutsu}` along the plate path (popup `ask` to engine.ts to worker), with its own 4 s timeout and a 3 s countdown before the 2 s capture, since both hands are busy.
+- The worker collects HandLandmarker results for 2000 ms: at least 5 frames with hands, else the reply is "no hands seen". It saves raw landmarks plus the frame aspect to IndexedDB (second key of the plate store) and loads them at start. Recording again replaces the jutsu's samples.
+- Pure core `src/core/gesture.ts`:
+  - `normalizePose(hands, aspect)`: x scaled by aspect, origin = mean of the palm centres (landmarks 0, 5, 9, 13, 17), scale = mean distance wrist to landmark 9; returns 42 values per hand, null with no hands. No rotation or handedness invariance (a gesture is held the way it was recorded).
+  - `poseDistance(a, b)`: RMS over points, minimum over both hand orders for two hands; Infinity when the hand counts differ.
+  - `createRecorder(durationMs, minSamples)`: collects samples, ends with the samples or "no hands seen".
+- M9a (probe, no firing): core, record path, popup buttons, overlay line with hand count and the best distance to each recording. The developer reads the distances on both poses, held and not held, to set the thresholds.
+- M9b: detector with enter / hold / grace like the seal, gesture picks the jutsu, any gesture ends the effect, picker removed, hand model throttled in IDLE.
