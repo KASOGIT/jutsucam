@@ -1,5 +1,6 @@
 import type { SoundCue } from "../core/crowSound";
 import type { PlateReply } from "../core/capturePanel";
+import type { RecordedJutsu } from "../core/gesture";
 export const ENGINE_IFRAME_ID = "vanishcam-engine";
 export const CONNECT = "vanishcam-connect";
 export const MEET_ORIGIN = "https://meet.google.com";
@@ -64,3 +65,12 @@ export type PlateCommand = typeof PLATE_STATUS | typeof PLATE_CAPTURE;
 export const SETTINGS = "vanishcam-settings";
 export type PlateRequest = { type: PlateCommand; id: number };
 export type PlateWorkerReply = { type: "plate"; id: number; reply: PlateReply | null };
+
+// Recorded gestures: the popup asks for their status or records one from the live camera.
+export const GESTURE_STATUS = "vanishcam-gesture-status";
+export const GESTURE_RECORD = "vanishcam-gesture-record";
+export type GestureCommand = typeof GESTURE_STATUS | typeof GESTURE_RECORD;
+export type GestureInfo = { samples: number; hands: number };
+export type GestureReply = { recorded: Partial<Record<RecordedJutsu, GestureInfo>>; error?: string };
+export type GestureRequest = { type: GestureCommand; id: number; jutsu?: RecordedJutsu };
+export type GestureWorkerReply = { type: "gesture"; id: number; reply: GestureReply | null };

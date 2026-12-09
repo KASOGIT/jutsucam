@@ -18,9 +18,8 @@
     <section class="section" aria-labelledby="effect-title">
       <h2 id="effect-title" class="section-title">Effect</h2>
       <p id="settings-error" class="message" data-kind="error" role="alert" hidden>Settings could not be read. Reopen the popup.</p>
-      <label class="row">Jutsu <select id="jutsu" class="select"></select></label>
       <fieldset class="jutsu" data-jutsu="crowVanish">
-        <legend class="visually-hidden">Crow vanish</legend>
+        <legend class="jutsu-title">Crow vanish</legend>
         <label class="row">Eyes
           <select id="eyes" class="select">
             <option value="mangekyo">Mangeky&#333;</option>
@@ -30,19 +29,33 @@
         </label>
         <label class="toggle"><input id="crows" type="checkbox" /> Crows and feathers</label>
         <label class="toggle"><input id="genjutsu" type="checkbox" /> Genjutsu (red tint, lightning)</label>
+        <p class="hint">Make the Tiger seal to vanish. Needs the empty-room photo.</p>
       </fieldset>
-      <fieldset class="jutsu" data-jutsu="shadowClones" hidden>
-        <legend class="visually-hidden">Shadow clones</legend>
+      <fieldset class="jutsu" data-jutsu="shadowClones">
+        <legend class="jutsu-title">Shadow clones</legend>
         <label class="toggle"><input id="chakra" type="checkbox" /> Chakra glow while charging</label>
-        <p class="hint">Two clones appear beside you in smoke. Make the seal again to dispel them. No empty-room photo needed.</p>
+        <p class="hint">Make your recorded clones gesture: two clones appear beside you in smoke.</p>
       </fieldset>
-      <fieldset class="jutsu" data-jutsu="lightningBlade" hidden>
-        <legend class="visually-hidden">Lightning blade</legend>
+      <fieldset class="jutsu" data-jutsu="lightningBlade">
+        <legend class="jutsu-title">Lightning blade</legend>
         <label class="toggle"><input id="blade-dim" type="checkbox" /> Darken the room</label>
         <label class="toggle"><input id="blade-light" type="checkbox" /> Blue light on you</label>
         <label class="toggle"><input id="blade-sparks" type="checkbox" /> Sparks</label>
-        <p class="hint">Raise a hand after the seal: lightning forms in it. Make the seal again to end it. No empty-room photo needed.</p>
+        <p class="hint">Make your recorded blade gesture, then raise a hand: lightning forms in it.</p>
       </fieldset>
+    </section>
+    <section class="section" aria-labelledby="gesture-title">
+      <h2 id="gesture-title" class="section-title">Gestures</h2>
+      <div class="gesture-row">
+        <span>Shadow clones <span id="clones-status" class="status"></span></span>
+        <button id="record-clones" class="secondary" type="button" aria-label="Record shadow clones" aria-describedby="gesture-hint">Record</button>
+      </div>
+      <div class="gesture-row">
+        <span>Lightning blade <span id="blade-status" class="status"></span></span>
+        <button id="record-blade" class="secondary" type="button" aria-label="Record lightning blade" aria-describedby="gesture-hint">Record</button>
+      </div>
+      <p id="gesture-message" class="message" role="status"></p>
+      <p id="gesture-hint" class="hint">In a Meet call with your camera on: a 3 s countdown, then hold the pose for 2 s. Clones and blade need a recording to start. During any jutsu, any gesture ends it.</p>
     </section>
     <section class="section" aria-labelledby="sound-title">
       <h2 id="sound-title" class="section-title">Sound</h2>

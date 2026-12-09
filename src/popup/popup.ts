@@ -1,6 +1,7 @@
 import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "../core/capturePanel";
-import { DEFAULT_SETTINGS, JUTSUS, readSettings, SETTINGS_KEY, type EyesStyle, type JutsuId, type Settings } from "../core/settings";
-import { PLATE_CAPTURE, PLATE_STATUS, type PlateCommand } from "../engine/protocol";
+import { DEFAULT_SETTINGS, readSettings, SETTINGS_KEY, type EyesStyle, type Settings } from "../core/settings";
+import { GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
+import type { RecordedJutsu } from "../core/gesture";
 
 const REPLY_TIMEOUT_MS = 2000;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -10,7 +11,6 @@ const countdown = $("countdown");
 const message = $("message");
 const button = $<HTMLButtonElement>("capture");
 const debug = $<HTMLInputElement>("debug");
-const jutsu = $<HTMLSelectElement>("jutsu");
 const eyes = $<HTMLSelectElement>("eyes");
 const crows = $<HTMLInputElement>("crows");
 const genjutsu = $<HTMLInputElement>("genjutsu");
@@ -23,7 +23,7 @@ const sound = $<HTMLInputElement>("sound");
 const volume = $<HTMLInputElement>("volume");
 const volumeValue = $<HTMLOutputElement>("volume-value");
 const settingsError = $("settings-error");
-const controls = [debug, jutsu, eyes, crows, genjutsu, chakra, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
+const controls = [debug, eyes, crows, genjutsu, chakra, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
 
 let state = initialPanel;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -64,14 +64,11 @@ button.addEventListener("click", () => dispatch({ type: "start" }));
 render();
 ask(PLATE_STATUS).then((reply) => dispatch({ type: "status", reply }));
 
-for (const { id, label } of JUTSUS) jutsu.add(new Option(label, id));
 
 let settings: Settings = DEFAULT_SETTINGS;
 
 function showSettings() {
   debug.checked = settings.debugOverlay;
-  jutsu.value = settings.jutsu;
-  for (const block of document.querySelectorAll<HTMLElement>("[data-jutsu]")) block.hidden = block.dataset.jutsu !== settings.jutsu;
   const crow = settings.jutsus.crowVanish;
   eyes.value = crow.eyes;
   crows.checked = crow.crows;
@@ -127,7 +124,6 @@ function load() {
 }
 load();
 debug.addEventListener("change", () => save({ ...settings, debugOverlay: debug.checked }));
-jutsu.addEventListener("change", () => save({ ...settings, jutsu: jutsu.value as JutsuId }));
 eyes.addEventListener("change", () => save(crowWith({ eyes: eyes.value as EyesStyle })));
 crows.addEventListener("change", () => save(crowWith({ crows: crows.checked })));
 genjutsu.addEventListener("change", () => save(crowWith({ genjutsu: genjutsu.checked })));
@@ -139,3 +135,55 @@ sound.addEventListener("change", () => save({ ...settings, sound: { ...settings.
 monitor.addEventListener("change", () => save({ ...settings, sound: { ...settings.sound, monitor: monitor.checked } }));
 volume.addEventListener("input", showVolume);
 volume.addEventListener("change", () => save({ ...settings, sound: { ...settings.sound, volume: Number(volume.value) / 100 } }));
+
+// Recorded gestures: a 3 s countdown in the popup, then the engine records 2 s and replies.
+const RECORD_TIMEOUT_MS = 4000;
+const COUNTDOWN_S = 3;
+const gestureMessage = $("gesture-message");
+const gestureRows: { jutsu: RecordedJutsu; label: string; status: HTMLElement; button: HTMLButtonElement }[] = [
+  { jutsu: "shadowClones", label: "Shadow clones", status: $("clones-status"), button: $<HTMLButtonElement>("record-clones") },
+  { jutsu: "lightningBlade", label: "Lightning blade", status: $("blade-status"), button: $<HTMLButtonElement>("record-blade") },
+];
+
+function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?: RecordedJutsu): Promise<GestureReply | null> {
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), type === GESTURE_RECORD ? RECORD_TIMEOUT_MS : REPLY_TIMEOUT_MS));
+  const reply = chrome.runtime.sendMessage({ type, jutsu }).then((r: GestureReply | undefined) => r ?? null, () => null);
+  return Promise.race([reply, timeout]);
+}
+
+function showGestureStatus(reply: GestureReply | null) {
+  for (const row of gestureRows) {
+    const info = reply?.recorded[row.jutsu];
+    row.status.textContent = !reply ? "" : info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}` : "not recorded";
+    row.button.textContent = info ? "Re-record" : "Record";
+    row.button.setAttribute("aria-label", `${row.button.textContent} ${row.label.toLowerCase()}`);
+  }
+}
+
+function showGestureMessage(text: string, kind: "warn" | "error" | "success" | "info") {
+  gestureMessage.textContent = text;
+  gestureMessage.dataset.kind = kind;
+}
+
+async function record(row: (typeof gestureRows)[number]) {
+  for (const r of gestureRows) r.button.disabled = true;
+  // The empty-room photo would catch the pose.
+  button.disabled = true;
+  for (let s = COUNTDOWN_S; s > 0; s--) {
+    showGestureMessage(`${row.label}: get in pose, ${s}`, "info");
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  showGestureMessage(`${row.label}: hold it...`, "info");
+  const reply = await askGesture(GESTURE_RECORD, row.jutsu);
+  if (!reply) showGestureMessage("Open a Meet call with your camera on.", "warn");
+  else if (reply.error) showGestureMessage(`${row.label}: ${reply.error}.`, "error");
+  else showGestureMessage(`${row.label} recorded.`, "success");
+  // A late reply may still have saved: ask again for what is stored.
+  showGestureStatus(reply ?? (await askGesture(GESTURE_STATUS)));
+  for (const r of gestureRows) r.button.disabled = false;
+  render();
+  row.button.focus();
+}
+
+for (const row of gestureRows) row.button.addEventListener("click", () => record(row));
+askGesture(GESTURE_STATUS).then(showGestureStatus);

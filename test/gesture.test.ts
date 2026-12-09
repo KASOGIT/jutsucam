@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import { createCountHistory, createRecorder, normalizePose, poseDistance, readRecordings, type Sample } from "../src/core/gesture";
+import type { Point } from "../src/core/blade";
+
+// A 21-point hand in pixels: wrist at the origin, landmark 9 at (0, -100), the others spread out.
+const BASE: Point[] = Array.from({ length: 21 }, (_, i) => (i === 0 ? { x: 0, y: 0 } : i === 9 ? { x: 0, y: -100 } : { x: (i % 5) * 15 - 30, y: -20 - i * 6 }));
+const OTHER: Point[] = BASE.map((p, i) => (i === 0 || i === 9 ? p : { x: -p.x * 1.5, y: p.y * 0.6 }));
+
+// Places a pixel hand at (dx, dy) scaled by s, in a w x h frame, as MediaPipe's 0 to 1 coordinates.
+const place = (hand: Point[], dx: number, dy: number, s: number, w: number, h: number) => hand.map((p) => ({ x: (dx + p.x * s) / w, y: (dy + p.y * s) / h }));
+
+describe("normalizePose", () => {
+  it("is null with no hands and has 42 values per hand", () => {
+    expect(normalizePose([], 16 / 9)).toBeNull();
+    expect(normalizePose([place(BASE, 800, 600, 1, 1600, 900)], 16 / 9)?.length).toBe(42);
+    expect(normalizePose([place(BASE, 600, 600, 1, 1600, 900), place(OTHER, 1000, 600, 1, 1600, 900)], 16 / 9)?.length).toBe(84);
+  });
+});
+
+describe("poseDistance", () => {
+  const pose = (hands: Point[][], w = 1600, h = 900) => normalizePose(hands, w / h)!;
+  const one = pose([place(BASE, 800, 600, 1, 1600, 900)]);
+  const two = pose([place(BASE, 600, 600, 1, 1600, 900), place(OTHER, 1000, 600, 1, 1600, 900)]);
+
+  it("is 0 for the same pose moved, scaled, or seen in another frame aspect", () => {
+    expect(poseDistance(one, pose([place(BASE, 300, 500, 1, 1600, 900)]))).toBeCloseTo(0, 6);
+    expect(poseDistance(one, pose([place(BASE, 800, 700, 2, 1600, 900)]))).toBeCloseTo(0, 6);
+    expect(poseDistance(one, pose([place(BASE, 600, 600, 1, 1200, 900)], 1200, 900))).toBeCloseTo(0, 6);
+    expect(poseDistance(two, pose([place(BASE, 500, 650, 1.5, 1600, 900), place(OTHER, 1100, 650, 1.5, 1600, 900)]))).toBeCloseTo(0, 6);
+  });
+
+  it("is 0 whichever hand the tracker lists first", () => {
+    expect(poseDistance(two, pose([place(OTHER, 1000, 600, 1, 1600, 900), place(BASE, 600, 600, 1, 1600, 900)]))).toBeCloseTo(0, 6);
+  });
+
+  it("grows with the difference between poses", () => {
+    const near = pose([place(BASE.map((p, i) => (i === 8 ? { x: p.x + 10, y: p.y } : p)), 800, 600, 1, 1600, 900)]);
+    const far = pose([place(OTHER, 800, 600, 1, 1600, 900)]);
+    expect(poseDistance(one, near)).toBeGreaterThan(0);
+    expect(poseDistance(one, far)).toBeGreaterThan(poseDistance(one, near));
+  });
+
+  it("is Infinity between one and two hands", () => {
+    expect(poseDistance(one, two)).toBe(Infinity);
+  });
+});
+
+describe("createRecorder", () => {
+  const hand = place(BASE, 800, 600, 1, 1600, 900);
+  const s = (n: number): Sample => ({ hands: Array.from({ length: n }, () => hand), aspect: 16 / 9 });
+  const run = (counts: number[]) => {
+    const rec = createRecorder(2000, 5);
+    counts.forEach((n, i) => rec.push(s(n), i * 100));
+    return rec.push(s(0), 2000);
+  };
+
+  it("is not done before the duration", () => {
+    const rec = createRecorder(2000, 5);
+    expect(rec.push(s(2), 0)).toEqual({ done: false });
+    expect(rec.push(s(2), 1999)).toEqual({ done: false });
+  });
+
+  it("ends at the duration with the frames that had hands", () => {
+    const out = run([2, 2, 0, 2, 2, 2, 2]);
+    expect(out).toMatchObject({ done: true });
+    expect("samples" in out && out.samples.length).toBe(6);
+  });
+
+  it("keeps the majority hand count, two hands on a tie", () => {
+    const most1 = run([1, 1, 1, 1, 1, 1, 2, 2, 2, 2]);
+    expect("samples" in most1 && most1.samples.every((x) => x.hands.length === 1) && most1.samples.length).toBe(6);
+    const tie = run([1, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
+    expect("samples" in tie && tie.samples.every((x) => x.hands.length === 2) && tie.samples.length).toBe(5);
+  });
+
+  it("reports no hands seen with fewer than 5 kept frames", () => {
+    expect(run([0, 0, 2, 2, 2, 2])).toEqual({ done: true, error: "no hands seen" });
+    expect(run([1, 1, 1, 1, 2, 2, 2, 2])).toEqual({ done: true, error: "no hands seen" });
+  });
+});
+
+describe("readRecordings", () => {
+  const hand = place(BASE, 800, 600, 1, 1600, 900);
+  const good = { hands: [hand], aspect: 16 / 9 };
+
+  it("keeps valid samples of the recorded jutsus", () => {
+    expect(readRecordings({ shadowClones: [good], lightningBlade: [good] })).toEqual({ shadowClones: [good], lightningBlade: [good] });
+  });
+
+  it("drops anything else", () => {
+    expect(readRecordings(null)).toEqual({});
+    expect(readRecordings("x")).toEqual({});
+    expect(readRecordings({ crowVanish: [good], other: [good] })).toEqual({});
+    const bad = [{ hands: [hand.slice(0, 20)], aspect: 1 }, { hands: [], aspect: 1 }, { hands: [hand], aspect: 0 }, { hands: [hand, hand, hand], aspect: 1 }, 3];
+    expect(readRecordings({ shadowClones: [...bad, good] })).toEqual({ shadowClones: [good] });
+    expect(readRecordings({ shadowClones: bad })).toEqual({});
+  });
+});
+
+describe("createCountHistory", () => {
+  it("measures the longest stretch where the hand count differed", () => {
+    const h = createCountHistory(5000);
+    [2, 2, 1, 0, 2].forEach((n, i) => h.push(n, i * 100));
+    expect(h.longestOff(2, 400)).toBe(200);
+    expect(h.longestOff(1, 400)).toBe(200);
+  });
+
+  it("counts a stretch still running up to now", () => {
+    const h = createCountHistory(5000);
+    [2, 1, 1].forEach((n, i) => h.push(n, i * 100));
+    expect(h.longestOff(2, 300)).toBe(200);
+  });
+
+  it("is 0 when the count always matched, and forgets stretches older than the window", () => {
+    const h = createCountHistory(5000);
+    h.push(2, 0);
+    h.push(2, 100);
+    expect(h.longestOff(2, 200)).toBe(0);
+    const old = createCountHistory(5000);
+    old.push(1, 0);
+    old.push(2, 500);
+    old.push(2, 5900);
+    expect(old.longestOff(2, 6000)).toBe(0);
+  });
+});
+
+describe("poseDistance with a tilted pose", () => {
+  const rotate = (hand: Point[], deg: number) => {
+    const r = (deg * Math.PI) / 180;
+    return hand.map((p) => ({ x: p.x * Math.cos(r) - p.y * Math.sin(r), y: p.x * Math.sin(r) + p.y * Math.cos(r) }));
+  };
+  const pose = (hands: Point[][]) => normalizePose(hands.map((h) => place(h, 800, 600, 1, 1600, 900)), 16 / 9)!;
+  const two = pose([BASE, OTHER.map((p) => ({ x: p.x + 300, y: p.y }))]);
+  const tilted = (deg: number) => pose([rotate(BASE, deg), rotate(OTHER.map((p) => ({ x: p.x + 300, y: p.y })), deg)]);
+
+  it("is 0 for the same pose tilted up to 30 degrees either way", () => {
+    expect(poseDistance(two, tilted(20))).toBeCloseTo(0, 5);
+    expect(poseDistance(two, tilted(-30))).toBeCloseTo(0, 5);
+  });
+
+  it("counts a tilt past 30 degrees as a different pose", () => {
+    expect(poseDistance(two, tilted(90))).toBeGreaterThan(0.3);
+    expect(poseDistance(two, tilted(45))).toBeGreaterThan(poseDistance(two, tilted(35)));
+    expect(poseDistance(two, tilted(35))).toBeGreaterThan(0.01);
+  });
+});

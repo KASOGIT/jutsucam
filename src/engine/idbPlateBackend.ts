@@ -1,3 +1,4 @@
+import { readRecordings, type Recordings } from "../core/gesture";
 import type { Plate, PlateBackend } from "../core/plateStore";
 
 const STORE = "plates";
@@ -24,5 +25,14 @@ export function idbPlateBackend(): PlateBackend {
   return {
     get: async (key) => run<Plate | undefined>(await db, "readonly", (s) => s.get(key)),
     put: async (key, value) => void (await run(await db, "readwrite", (s) => s.put(value, key))),
+  };
+}
+
+// Recorded gestures share the plate store under their own key.
+export function idbGestureStore() {
+  const db = open();
+  return {
+    load: async () => readRecordings(await run<unknown>(await db, "readonly", (s) => s.get("gestures"))),
+    save: async (recordings: Recordings) => void (await run(await db, "readwrite", (s) => s.put(recordings, "gestures"))),
   };
 }

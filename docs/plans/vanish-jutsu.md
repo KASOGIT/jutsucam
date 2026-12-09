@@ -294,3 +294,24 @@ The developer wants the local copy at the level the call hears ("a little gap is
 - Revised after review (2026-12-09): the first version compared 100 ms samples of `audioLevel` with instant analyser peaks, unaligned in time, with different random plans per mix, and allowed gains up to 2.
 - The local copy plays at volume x gain; the gain starts at 1 and adapts after each cue (in memory, per page). The console logs it after each cue.
 - Not covered: the listener's own speaker volume, and any processing on Meet's servers.
+
+## M9 Recorded gestures (2026-12-09)
+
+Decisions (developer):
+- Crow vanish keeps the seal (Tiger sign). Shadow clones and lightning blade each fire from a gesture the developer records (clones: both hands, index and middle crossed; chidori: hands clasped, fingers interlocked).
+- A gesture picks and fires its jutsu. The popup jutsu picker is removed: a jutsu without a recording cannot fire.
+- During an effect, any gesture (a recorded one or the seal) ends it.
+- When a recorded gesture and the seal match at once, the recorded gesture wins.
+
+Design (planner report, option A):
+- Popup "Record gesture" per recorded jutsu sends `{type: "gestureRecord", jutsu}` along the plate path (popup `ask` to engine.ts to worker), after a 3 s countdown shown in the popup (both hands are busy); the worker then captures for 2 s and replies, under a 4 s reply timeout. The button uses existing tokens, not the accent (one accent per screen).
+- The worker collects HandLandmarker results for 2000 ms and keeps the frames with the majority hand count (a tie keeps two hands): at least 5 kept, else the reply is "no hands seen". The reply carries the kept count and the hand count. The seal is ignored while recording. It saves raw landmarks plus the frame aspect to IndexedDB (second key of the plate store) and loads them at start. Recording again replaces the jutsu's samples.
+- Pure core `src/core/gesture.ts`:
+  - `normalizePose(hands, aspect)`: x scaled by aspect, origin = mean of the palm centres (landmarks 0, 5, 9, 13, 17), scale = mean distance wrist to landmark 9; returns 42 values per hand, null with no hands. No rotation or handedness invariance (a gesture is held the way it was recorded).
+  - `poseDistance(a, b)`: RMS over points, minimum over both hand orders for two hands; Infinity when the hand counts differ.
+  - `createRecorder(durationMs, minSamples)`: collects samples, ends with the samples or "no hands seen".
+- M9a (probe, no firing): core, record path, popup buttons, overlay lines: live hand count, each recording's hand count, the distance to each recording, the longest gap in the last 5 s where the live hand count differed from a recording's, and `hand avg` with the tracker on every frame. The developer reads them holding each pose, at rest, and with one hand raised as for the blade, to set the thresholds and the grace (above the longest gap and the IDLE throttle interval).
+- M9b: detector with enter / hold / grace like the seal, gesture picks the jutsu, any gesture ends the effect, picker removed (the settings reader still accepts stored settings carrying `jutsu`), popup shows "not recorded" per jutsu, hand model throttled in IDLE only, never paused mid-effect.
+- Zero-code check (developer, 2026-12-09): the clone cross does not read Tiger (no crow vanish); the clasp reads Rat, unsteadily, so the sign model is no fallback for chidori; `hand avg` 16 ms per frame on the draw thread at 30 fps. The debug overlay is now drawn mirrored to read in Meet's self view.
+- M9a probe (developer, 2026-12-09): both recordings have 2 hands. Clone cross held: clones d 0.08, blade 0.75. Clasp held: blade 0.07, clones 0.74 (the tracker does see the interlocked fingers). At rest 0 hands, one raised hand 1 hand: both inf. Hand count gap while holding: 98 to 265 ms. Clone cross with the body leaning (pose tilted about 20 degrees): clones 0.77, blade 0.58, so `poseDistance` now aligns the rotation, up to 30 degrees either way (beyond that the pose counts as different).
+- M9b thresholds from the probe: enter 0.25, hold 0.35, grace 500 ms (above the 265 ms gap plus the 100 ms IDLE throttle). After a recording the pose must be released before anything arms; a candidate that changes during the arm hold restarts it.
