@@ -36,7 +36,8 @@ const sound = $<HTMLInputElement>("sound");
 const volume = $<HTMLInputElement>("volume");
 const volumeValue = $<HTMLOutputElement>("volume-value");
 const settingsError = $("settings-error");
-const controls = [paused, usePicture, debug, consoleLogs, eyes, crows, genjutsu, chakra, charm, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
+// The picture button too: choosing one saves the switch on, which needs the stored settings first.
+const controls = [paused, usePicture, picturePick, debug, consoleLogs, eyes, crows, genjutsu, chakra, charm, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
 
 let state = initialPanel;
 let plateKnown = false;

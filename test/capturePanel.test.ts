@@ -110,6 +110,12 @@ describe("capturePanel", () => {
       expect(panelReducer(off, { type: "usePicture", on: true })).toMatchObject({ usePicture: true, message: null });
     });
 
+    it("replaces a picture success message with the room-photo warning when switched to a missing room", () => {
+      const saved = play({ type: "status", reply: { has: false } }, { type: "picture", dataUrl: PIC, chosen: true });
+      expect(saved.message).toEqual({ kind: "success", text: "Picture saved." });
+      expect(panelReducer(saved, { type: "usePicture", on: false }).message).toEqual({ kind: "warn", text: NO_PLATE });
+    });
+
     it("switches to the captured room without a warning", () => {
       const s = play({ type: "status", reply: { has: true, preview: "data:room" } }, { type: "picture", dataUrl: PIC, chosen: false }, { type: "usePicture", on: false });
       expect(s).toMatchObject({ picture: PIC, usePicture: false, message: null });

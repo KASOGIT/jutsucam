@@ -67,8 +67,8 @@ export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
       return { ...state, message: { kind: "error", text: event.text } };
     case "usePicture": {
       const next = { ...state, usePicture: event.on };
-      // Another message (no call open, an error) stays: only the room-photo warning follows the switch.
-      if (state.message !== null && state.message !== NO_PLATE) return next;
+      // A warning or error (no call open, a failed save) stays; a success note gives way to the switch's own state.
+      if (state.message !== null && state.message !== NO_PLATE && state.message.kind !== "success") return next;
       return { ...next, message: state.picture && !state.hasPlate && !pictureOn(next) ? NO_PLATE : null };
     }
   }
