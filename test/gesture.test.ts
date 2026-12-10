@@ -90,6 +90,7 @@ describe("readRecordings", () => {
     expect(readRecordings({ hologram: [good] })).toEqual({ hologram: [good] });
     expect(readRecordings({ dustCube: [good] })).toEqual({ dustCube: [good] });
     expect(readRecordings({ vortexVanish: [good] })).toEqual({ vortexVanish: [good] });
+    expect(readRecordings({ reaperSeal: [good] })).toEqual({ reaperSeal: [good] });
   });
 
   it("drops anything else", () => {

@@ -2,7 +2,7 @@ import type { Effect } from "./effectController";
 
 export type EyesStyle = "mangekyo" | "sharingan" | "none";
 export type CrowVanishSettings = { crows: boolean; genjutsu: boolean; eyes: EyesStyle };
-export type JutsuId = "crowVanish" | "shadowClones" | "lightningBlade" | "substitution" | "fireball" | "hologram" | "dustCube" | "vortexVanish";
+export type JutsuId = "crowVanish" | "shadowClones" | "lightningBlade" | "substitution" | "fireball" | "hologram" | "dustCube" | "vortexVanish" | "reaperSeal";
 export type LightningBladeSettings = { dim: boolean; faceLight: boolean; sparks: boolean };
 export type ShadowClonesSettings = { chakra: boolean; charm: boolean };
 export type SoundSettings = { enabled: boolean; volume: number; monitor: boolean };

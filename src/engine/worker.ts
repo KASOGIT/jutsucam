@@ -2647,6 +2647,7 @@ const CUES: Record<JutsuId, [SoundCue, SoundCue]> = {
   hologram: ["hologram", "hologramEnd"],
   dustCube: ["dustCube", "dustCubeEnd"],
   vortexVanish: ["vortex", "vortexEnd"],
+  reaperSeal: ["reaper", "reaperEnd"],
 };
 // Played as the charge starts, for the jutsus that have one.
 const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge", dustCube: "dustCubeCharge", vortexVanish: "vortexCharge" };
@@ -2790,7 +2791,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
-const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire", hologram: "holo", dustCube: "cube", vortexVanish: "vortex" };
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire", hologram: "holo", dustCube: "cube", vortexVanish: "vortex", reaperSeal: "reaper" };
 
 // Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
 // distance to the live pose and the longest stretch in the last 5 s where the live count differed.

@@ -8,7 +8,7 @@ describe("crowSoundPlan", () => {
     const count = (cue: "vanish" | "reappear", kind: string) => crowSoundPlan(cue, Math.random).filter((e) => e.kind === kind).length;
     expect([count("vanish", "caw"), count("vanish", "flap")]).toEqual([4, 14]);
     expect([count("reappear", "caw"), count("reappear", "flap")]).toEqual([2, 10]);
-    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5, fireballCharge: 1, fireball: 2.5, fireballEnd: 0.5, hologram: 0.8, hologramEnd: 0.3, dustCubeCharge: 1, dustCube: 2.5, dustCubeEnd: 1.6, vortexCharge: 1, vortex: 2.5, vortexEnd: 2 });
+    expect(SOUND_WINDOW_S).toEqual({ vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5, fireballCharge: 1, fireball: 2.5, fireballEnd: 0.5, hologram: 0.8, hologramEnd: 0.3, dustCubeCharge: 1, dustCube: 2.5, dustCubeEnd: 1.6, vortexCharge: 1, vortex: 2.5, vortexEnd: 2, reaperCharge: 1, reaper: 2.5, reaperEnd: 2 });
   });
 
   it("gives caws 0.25 to 0.4 s, 600 to 900 Hz and gain 0.3 to 0.45", () => {
@@ -134,6 +134,24 @@ describe("vortex vanish", () => {
       { at: 0, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 },
       { at: 0.3, kind: "charge", duration: 1, pitch: 160, gain: 0.4 },
     ]);
+  });
+});
+
+describe("reaper seal", () => {
+  it("rumbles low through the charge", () => {
+    expect(crowSoundPlan("reaperCharge", Math.random)).toEqual([{ at: 0, kind: "rumble", duration: 1, pitch: 0, gain: 0.3 }]);
+  });
+
+  it("rumbles as the spectre rises, swells as the soul is pulled from 1.4 s, a whoosh as it is swallowed at 2.2 s", () => {
+    expect(crowSoundPlan("reaper", Math.random)).toEqual([
+      { at: 0, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.4 },
+      { at: 1.4, kind: "charge", duration: 0.8, pitch: 120, gain: 0.4 },
+      { at: 2.2, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 },
+    ]);
+  });
+
+  it("swells as the soul flows back", () => {
+    expect(crowSoundPlan("reaperEnd", Math.random)).toEqual([{ at: 0, kind: "charge", duration: 1.2, pitch: 120, gain: 0.35 }]);
   });
 });
 

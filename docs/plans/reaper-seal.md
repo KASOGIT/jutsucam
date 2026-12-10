@@ -42,7 +42,7 @@ Developer, 2026-12-11:
 - Spectre: hood and cloak from bezier paths sized by the spectre height, dark smoke gradient (`#0B0D12` core to transparent), edges eaten by 30 drifting smoke puffs (14 in lite), rises from below the shoulders to its place over `spectre` with an ease-out; inside the hood only darkness and two eyes, pale cyan glow `#BFF4FF`, opening over `eyes`.
 - Arm: from the cloak's right side to the chest, bony segments (forearm, wrist, 4 fingers) in grey-black with a pale rim; it extends along the path over `arm` and the hand sinks into the chest behind a ripple of light at the entry point.
 - Soul: a pale ghost of the person, the cut-out tinted `#E8FBFF`, blurred, at 0.7 alpha and 0.6 scale, centred on the chest at soul 0, moving on a curve to the hood mouth at soul 1, stretched toward the hood and trailing 6 wisps; at `swallow` it shrinks into the hood and the eyes flare once.
-- Sounds: `reaperCharge` (1 s) rumble `{at 0, duration 1, pitch 50, gain 0.3}`; `reaper` (2.5 s) rumble `{at 0, duration 0.8, pitch 60, gain 0.4}`, charge `{at 1.4, duration 0.8, pitch 120, gain 0.4}`, flap `{at 2.2, duration 0.3, gain 0.5}`; `reaperEnd` (2 s) charge `{at 0, duration 1.2, pitch 120, gain 0.35}`.
+- Sounds: `reaperCharge` (1 s) rumble `{at 0, duration 1, pitch 0, gain 0.3}`; `reaper` (2.5 s) rumble `{at 0, duration 0.8, pitch 0, gain 0.4}` (the rumble voice has no pitch), charge `{at 1.4, duration 0.8, pitch 120, gain 0.4}`, flap `{at 2.2, duration 0.3, gain 0.5}`; `reaperEnd` (2 s) charge `{at 0, duration 1.2, pitch 120, gain 0.35}`.
 
 ## Test plan
 - Controller steps at CHARGING 0, 500, 1000; VANISH 0, 500, 800, 1400, 2000, 2200, 2500; REAPPEAR 0, 400, 1200, 2000; VANISHED values.
