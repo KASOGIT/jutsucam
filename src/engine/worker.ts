@@ -1188,8 +1188,8 @@ const VORTEX_LITE_MS = 8;
 // The warp grid: this many cells across, rows to the frame's aspect.
 const VORTEX_GRID = 384;
 const VORTEX_GRID_LITE = 256;
-const ROOM_SWIRL_R = 0.6;
-const ROOM_SWIRL_TURN = 2.5;
+const ROOM_SWIRL_R = 0.75;
+const ROOM_SWIRL_TURN = 4.5;
 const PERSON_SWIRL_R = 1.5;
 const PERSON_PINCH = 0.97;
 const PERSON_DARK = 0.85;
@@ -1197,13 +1197,19 @@ const INK_ARMS = 6;
 const INK_TURNS = 1.25;
 const INK_REACH = 0.8;
 const INK_SPIN = 0.004;
-const BLADE_SIZE = 0.35;
-const BLADE_SPIN = 0.006;
+// The wind: dark smoky ribbons with torn edges sweeping round the eye, streaked with fibres, and a ring of fine
+// hatch lines, like the speed lines of a hand-drawn whirl.
+const WIND_RIBBONS = 5;
+const WIND_SPIN = 0.005;
+const WIND_STEPS = 56;
+const WIND_FILL = "38, 38, 42";
+const WIND_FIBRE = "22, 22, 26";
+const HATCH_TICKS = 54;
 const DOT_SIZE = 1.5;
-// The spiral mask: deep red lacquer with black carved grooves, lit from the top left. Never orange.
-const LACQUER_LIGHT = "#E04A3C";
-const LACQUER_MID = "#A8182A";
-const LACQUER_RIM = "#3E0610";
+// The spiral mask: pale red lacquer with black carved grooves, lit from the top left. Never orange.
+const LACQUER_LIGHT = "#F2A196";
+const LACQUER_MID = "#D25A52";
+const LACQUER_RIM = "#8C2C32";
 const GROOVE = "#100306";
 const GROOVE_SHADOW = "rgba(20, 0, 4, 0.75)";
 const GROOVE_LIGHT = "rgba(255, 160, 140, 0.45)";
@@ -1312,10 +1318,10 @@ function drawSpiralMask(g: OffscreenCanvasRenderingContext2D, scale: number, alp
   g.fill(shell);
   // A dark ridge down the nose line and cheekbone shadows give the shell its relief.
   const relief = g.createLinearGradient(x0, 0, x1, 0);
-  relief.addColorStop(0, "rgba(30, 0, 6, 0.45)");
+  relief.addColorStop(0, "rgba(30, 0, 6, 0.35)");
   relief.addColorStop(0.3, "rgba(30, 0, 6, 0)");
   relief.addColorStop(0.7, "rgba(30, 0, 6, 0)");
-  relief.addColorStop(1, "rgba(30, 0, 6, 0.55)");
+  relief.addColorStop(1, "rgba(30, 0, 6, 0.45)");
   g.fillStyle = relief;
   g.fill(shell);
   g.globalCompositeOperation = "overlay";
@@ -1464,6 +1470,70 @@ function vortexGrid(frame: VideoFrame, step: VortexStep, pivot: Pivot, withPerso
   return vortexOut;
 }
 
+// Ragged smoky ribbons and fine hatch lines whirling round the eye.
+function drawWind(c: Pivot, t: number, level: number, diag: number) {
+  const spin = t * WIND_SPIN;
+  const at = (r: number, a: number) => ({ x: c.x + r * Math.cos(a), y: c.y + r * Math.sin(a) });
+  ctx.save();
+  ctx.lineCap = "round";
+  for (let k = 0; k < WIND_RIBBONS; k++) {
+    const phase = (k * 2 * Math.PI) / WIND_RIBBONS + spin * (1 + 0.15 * (k % 2));
+    const r0 = (0.04 + 0.03 * (k % 2)) * diag;
+    const r1 = (0.3 + 0.06 * (k % 3)) * diag;
+    const span = (1.1 + 0.15 * (k % 3)) * Math.PI;
+    const thick = (0.022 + 0.01 * ((k * 2) % 3)) * diag;
+    const outer: Point[] = [];
+    const inner: Point[] = [];
+    for (let i = 0; i <= WIND_STEPS; i++) {
+      const u = i / WIND_STEPS;
+      const a = phase + span * u;
+      const r = r0 + (r1 - r0) * u;
+      const w = thick * Math.sin(Math.PI * u) ** 0.7;
+      // Torn edges: two out-of-step ripples on each side, drifting with time.
+      const jagOut = 0.35 * Math.sin(u * 41 + k * 5 + t * 0.012) + 0.2 * Math.sin(u * 97 + k * 13);
+      const jagIn = 0.3 * Math.sin(u * 53 + k * 7 - t * 0.01) + 0.2 * Math.sin(u * 83 + k * 3);
+      outer.push(at(r + w * (0.5 + 0.5 * jagOut), a));
+      inner.push(at(r - w * (0.5 + 0.4 * jagIn), a));
+    }
+    ctx.globalAlpha = level;
+    ctx.fillStyle = `rgba(${WIND_FILL}, 0.62)`;
+    ctx.beginPath();
+    outer.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    for (let i = inner.length - 1; i >= 0; i--) ctx.lineTo(inner[i].x, inner[i].y);
+    ctx.closePath();
+    ctx.fill();
+    // Fibres trailing past the ribbon's tail, like streaks of blown dust.
+    ctx.strokeStyle = `rgba(${WIND_FIBRE}, 0.55)`;
+    for (const f of [-0.7, -0.2, 0.3, 0.8]) {
+      ctx.lineWidth = Math.max(1, 0.0015 * diag);
+      ctx.beginPath();
+      for (let i = 0; i <= WIND_STEPS; i++) {
+        const u = 0.15 + (i / WIND_STEPS) * (1.0 + 0.1 * f);
+        const r = r0 + (r1 - r0) * u + f * thick * 0.5;
+        const p = at(r, phase + span * u);
+        if (i) ctx.lineTo(p.x, p.y);
+        else ctx.moveTo(p.x, p.y);
+      }
+      ctx.stroke();
+    }
+  }
+  // Fine hatch ticks on a ring, drawn over a little more than half of it.
+  ctx.strokeStyle = `rgba(${WIND_FIBRE}, 0.5)`;
+  ctx.lineWidth = Math.max(1, 0.001 * diag);
+  const ring = 0.36 * diag;
+  ctx.beginPath();
+  for (let i = 0; i < HATCH_TICKS; i++) {
+    const a = -spin * 0.6 + (i / HATCH_TICKS) * 1.2 * Math.PI;
+    const len = (0.02 + 0.015 * Math.abs(Math.sin(i * 2.3))) * diag;
+    const p = at(ring, a);
+    const q = at(ring + len, a + 0.04);
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(q.x, q.y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 // The person is masked, then twisted into a vortex about the left eye and sucked into a dark dot as ink lines
 // and pale blades whirl and the room swirls; the empty room holds until the recast runs it back.
 function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
@@ -1523,25 +1593,16 @@ function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
   ctx.save();
   if (step.lines > 0) {
     ctx.globalAlpha = step.lines;
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
+    ctx.strokeStyle = "rgba(20, 20, 24, 0.75)";
     ctx.lineCap = "round";
-    ctx.lineWidth = Math.max(2, 0.006 * height);
+    ctx.lineWidth = Math.max(1, 0.0025 * height);
     for (let k = 0; k < INK_ARMS; k++) {
       ctx.beginPath();
       spiralPoints(pivot, dotR, INK_REACH * diag, INK_TURNS, 60, (k * 2 * Math.PI) / INK_ARMS + t * INK_SPIN).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
       ctx.stroke();
     }
   }
-  if (step.blades > 0) {
-    ctx.globalAlpha = step.blades * 0.55;
-    ctx.fillStyle = "rgb(240, 236, 228)";
-    for (const blade of pinwheelBlades(pivot.x, pivot.y, BLADE_SIZE * height, t * BLADE_SPIN)) {
-      ctx.beginPath();
-      blade.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
+  if (step.blades > 0) drawWind(pivot, t, step.blades, diag);
   if (step.dot > 0) {
     ctx.globalAlpha = step.dot;
     ctx.beginPath();
