@@ -2409,7 +2409,12 @@ async function finishRecording(id: number, jutsu: RecordedJutsu, step: Exclude<R
 function trackGestures(hands: NormalizedLandmark[][], t: number): Partial<Record<RecordedJutsu, number>> {
   const aspect = canvas.width / canvas.height;
   const points = hands.map((hand) => hand.map(({ x, y }) => ({ x, y })));
-  if (recording && performance.now() - recording.lastMs > CAMERA_LIVE_MS) dropRecording("camera stopped");
+  // The gap runs from the end of the last frame's work to this frame's arrival, so the hand model's
+  // own time (its first run in Firefox can exceed a second) does not count as a camera gap.
+  if (recording && lastFrameMs - recording.lastMs > CAMERA_LIVE_MS) {
+    log(`gesture recording dropped: ${Math.round(lastFrameMs - recording.lastMs)} ms between camera frames`);
+    dropRecording("camera stopped");
+  }
   if (recording) recording.lastMs = performance.now();
   // During the countdown the recording already blocks firing, but no sample is taken yet.
   if (recording && recording.lastMs >= recording.startMs) {

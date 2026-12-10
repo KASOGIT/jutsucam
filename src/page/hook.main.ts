@@ -7,6 +7,7 @@ import { crowSoundPlan } from "../core/crowSound";
 import { sentEnergy, sentLevel, watchPeerConnections } from "./rtcLevel";
 import type { SoundCue } from "../core/crowSound";
 import { log } from "./log";
+import { pipelineKind } from "../core/pipelineKind";
 
 declare const MediaStreamTrackProcessor: {
   new (init: { track: MediaStreamTrack }): { readable: ReadableStream<VideoFrame> };
@@ -67,10 +68,9 @@ async function createAudioPipeline(raw: MediaStreamTrack): Promise<Pipeline | nu
   };
 }
 
-function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
-  const processor = new MediaStreamTrackProcessor({ track: raw });
-  const generator = new MediaStreamTrackGenerator({ kind: "video" });
-  let closed = false;
+// The engine round trip shared by both pipelines. step() takes ownership of a raw camera frame and
+// returns the frame to show: the raw one, or a copy of the latest processed one with its timestamp.
+function createEngineStep() {
   const relay = createFrameRelay({ engineTimeoutMs: ENGINE_TIMEOUT_MS, inFlightTimeoutMs: ENGINE_TIMEOUT_MS });
   let latest: VideoFrame | null = null;
   let shown: VideoFrame | null = null;
@@ -114,9 +114,8 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
     },
   });
 
-  const transformer = new TransformStream<VideoFrame, VideoFrame>({
-    transform(frame, controller) {
-      if (closed) return frame.close();
+  return {
+    step(frame: VideoFrame): VideoFrame {
       const now = performance.now();
       const { send, output } = relay.onRaw(now);
       if (send) engine.send(frame.clone(), now);
@@ -125,12 +124,29 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
         shown = latest;
         latest = null;
       }
-      if (output !== "raw" && shown) {
-        controller.enqueue(new VideoFrame(shown, { timestamp: frame.timestamp }));
-        frame.close();
-      } else {
-        controller.enqueue(frame);
-      }
+      if (output === "raw" || !shown) return frame;
+      const copy = new VideoFrame(shown, { timestamp: frame.timestamp });
+      frame.close();
+      return copy;
+    },
+    close() {
+      engine.close();
+      latest?.close();
+      shown?.close();
+    },
+  };
+}
+
+function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
+  const processor = new MediaStreamTrackProcessor({ track: raw });
+  const generator = new MediaStreamTrackGenerator({ kind: "video" });
+  const engine = createEngineStep();
+  let closed = false;
+
+  const transformer = new TransformStream<VideoFrame, VideoFrame>({
+    transform(frame, controller) {
+      if (closed) return frame.close();
+      controller.enqueue(engine.step(frame));
     },
   });
 
@@ -147,8 +163,80 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
     close() {
       closed = true;
       engine.close();
-      latest?.close();
-      shown?.close();
+    },
+  };
+}
+
+// Firefox has no MediaStreamTrackProcessor or MediaStreamTrackGenerator on window: a video in the page
+// plays the raw track, a timer at the camera's frame rate sends each frame through the engine, and the
+// frame to show is drawn on a canvas whose capture track is the output. Not requestVideoFrameCallback:
+// Firefox fires it only for a video it paints. The video sits in the page as a 1px, almost transparent
+// dot: detached, Firefox treats it as invisible and every read returned the camera's first frame.
+// captureStream(0) with requestFrame() captures each draw instead of waiting for a rendering tick.
+// requestFrame() is on the stream in Firefox, on the track elsewhere.
+function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
+  const engine = createEngineStep();
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.srcObject = new MediaStream([raw]);
+  video.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;opacity:0.01;pointer-events:none;z-index:-1";
+  document.documentElement.appendChild(video);
+  const canvas = document.createElement("canvas");
+  const { width = 640, height = 480, frameRate = 30 } = raw.getSettings();
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+  const captured = canvas.captureStream(0);
+  const output = captured.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+  // The spec and Chrome put requestFrame() on the track; Firefox puts it on the stream.
+  const requestFrame =
+    typeof output.requestFrame === "function"
+      ? () => output.requestFrame()
+      : () => (captured as MediaStream & { requestFrame(): void }).requestFrame();
+  // The hook replaces stop() on the output; keep the native one so close() really ends the track.
+  const stopOutput = output.stop.bind(output);
+  let closed = false;
+
+  const draw = () => {
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    const frame = engine.step(new VideoFrame(video, { timestamp: Math.round(performance.now() * 1000) }));
+    try {
+      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+        canvas.width = frame.displayWidth;
+        canvas.height = frame.displayHeight;
+      }
+      ctx.drawImage(frame, 0, 0);
+      requestFrame();
+    } finally {
+      frame.close();
+    }
+  };
+  let failures = 0;
+  const timer = setInterval(() => {
+    if (closed) return;
+    try {
+      draw();
+    } catch (err) {
+      // Logged on the first failure and every 150th after, so a broken stage shows without flooding.
+      if (failures++ % 150 === 0) log.error(`canvas pipeline draw failed (${failures} so far)`, err);
+    }
+  }, 1000 / frameRate);
+  log.info(`canvas pipeline started ${width}x${height} at ${frameRate} fps`);
+  // Meet often closes a pipeline before its video starts: that aborted play() is expected.
+  video.play().catch((err) => {
+    if (!closed) log.error("camera video did not play, the output stays blank", err);
+  });
+
+  return {
+    output,
+    close() {
+      closed = true;
+      clearInterval(timer);
+      video.srcObject = null;
+      video.remove();
+      stopOutput();
+      engine.close();
     },
   };
 }
@@ -159,14 +247,22 @@ WebAssembly.compile(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x
   (err) => log.info("wasm in page: blocked", err),
 );
 
-if (typeof MediaStreamTrackProcessor === "function" && typeof MediaStreamTrackGenerator === "function") {
+const kind = pipelineKind({
+  trackProcessor: typeof MediaStreamTrackProcessor === "function",
+  trackGenerator: typeof MediaStreamTrackGenerator === "function",
+  videoFrame: typeof VideoFrame === "function",
+  canvasCapture: "captureStream" in HTMLCanvasElement.prototype,
+});
+
+if (kind) {
+  log.info(`camera pipeline: ${kind}`);
   watchPeerConnections();
   installHook(navigator.mediaDevices, {
-    createPipeline: createEnginePipeline,
+    createPipeline: kind === "insertable" ? createEnginePipeline : createCanvasPipeline,
     createStream: (tracks) => new MediaStream(tracks),
     createAudioPipeline,
   });
 } else {
   // No engine connects here, so the setting never arrives: print it as an error.
-  log.error("insertable streams unavailable, camera left untouched");
+  log.error("no camera pipeline in this browser (needs insertable streams, or VideoFrame and canvas capture), camera left untouched");
 }

@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS, readSettings, SETTINGS_KEY, type EyesStyle, type Sett
 import { ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
 import type { RecordedJutsu } from "../core/gesture";
 import { jutsuStatus, nextTab, readEngineStatus, type EngineStatus } from "../core/popupView";
+import { requestEngine } from "../engine/requestChannel";
 
 const REPLY_TIMEOUT_MS = 2000;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -36,9 +37,7 @@ let timer: ReturnType<typeof setInterval> | undefined;
 
 // The engine iframe in a Meet tab answers; no Meet tab, or none with a live camera, means null.
 function ask(type: PlateCommand): Promise<PlateReply | null> {
-  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), REPLY_TIMEOUT_MS));
-  const reply = chrome.runtime.sendMessage({ type }).then((r: PlateReply | undefined) => r ?? null, () => null);
-  return Promise.race([reply, timeout]);
+  return requestEngine(chrome.storage, { type }, REPLY_TIMEOUT_MS) as Promise<PlateReply | null>;
 }
 
 function dispatch(event: PanelEvent) {
@@ -188,9 +187,8 @@ const gestureRows: { jutsu: RecordedJutsu; label: string; status: HTMLElement; b
 ];
 
 function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?: RecordedJutsu, delayMs = 0): Promise<GestureReply | null> {
-  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), delayMs + (type === GESTURE_RECORD ? RECORD_TIMEOUT_MS : REPLY_TIMEOUT_MS)));
-  const reply = chrome.runtime.sendMessage({ type, jutsu, delayMs }).then((r: GestureReply | undefined) => r ?? null, () => null);
-  return Promise.race([reply, timeout]);
+  const timeoutMs = delayMs + (type === GESTURE_RECORD ? RECORD_TIMEOUT_MS : REPLY_TIMEOUT_MS);
+  return requestEngine(chrome.storage, { type, jutsu, delayMs }, timeoutMs) as Promise<GestureReply | null>;
 }
 
 function showGestureStatus(reply: GestureReply | null) {
@@ -208,6 +206,11 @@ function showGestureMessage(text: string, kind: "warn" | "error" | "success" | "
 
 async function record(row: (typeof gestureRows)[number]) {
   for (const r of gestureRows) r.button.disabled = true;
+  // Shown under the button pressed: at the bottom of the list it is out of view. Emptied before the
+  // move and filled a frame later, so screen readers announce the moved live region.
+  gestureMessage.textContent = "";
+  row.button.after(gestureMessage);
+  await new Promise(requestAnimationFrame);
   // The empty-room photo would catch the pose.
   button.disabled = true;
   // Asked at once with the countdown as a delay, so the engine blocks every jutsu while you get in pose.
@@ -218,6 +221,8 @@ async function record(row: (typeof gestureRows)[number]) {
   }
   showGestureMessage(`${row.label}: hold it...`, "info");
   const reply = await pending;
+  // Opening another row during the recording closes this one (the rows are an accordion).
+  row.button.closest("details")!.open = true;
   if (!reply) showGestureMessage("Open a Meet, Discord or Teams call with your camera on.", "warn");
   else if (reply.error) showGestureMessage(`${row.label}: ${reply.error}.`, "error");
   else showGestureMessage(`${row.label} recorded.`, "success");
