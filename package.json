@@ -7,6 +7,7 @@
     "build": "node scripts/fetch-models.mjs && node scripts/build.mjs",
     "build:firefox": "node scripts/fetch-models.mjs && node scripts/build.mjs --firefox",
     "update": "git pull && npm install && npm run build",
+    "release": "node scripts/fetch-models.mjs && node scripts/build.mjs --release && node scripts/build.mjs --firefox --release",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "fetch-models": "node scripts/fetch-models.mjs"

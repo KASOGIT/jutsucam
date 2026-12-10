@@ -34,6 +34,13 @@ const MODELS = [
     url: "https://raw.githubusercontent.com/google/fonts/main/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf",
     sha256: "acad6de1fc93436f5c0f1f4137751ef04f1aea3063e7036535970ffcfbd79f72",
   },
+  {
+    // Space Grotesk's license, shipped with the font in every package (OFL requires it).
+    file: "OFL.txt",
+    dir: "fonts",
+    url: "https://raw.githubusercontent.com/google/fonts/main/ofl/spacegrotesk/OFL.txt",
+    sha256: "564ce565c371c5e5bbf286006565a7c9aa55a9f56e7ca58d56e05d649dd61a72",
+  },
 ];
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");

@@ -42,6 +42,12 @@ for (const f of ["vision_wasm_internal.js", "vision_wasm_internal.wasm"]) await 
 await mkdir(`${out}/ort`, { recursive: true });
 await copyFile("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", `${out}/ort/ort-wasm-simd-threaded.wasm`);
 await cp("models", `${out}/models`, { recursive: true });
-// Optional user sound files, gitignored.
-if (existsSync("sounds")) await cp("sounds", `${out}/sounds`, { recursive: true });
+// Optional user sound files, gitignored. A release build must not ship them: they may be audio only the user has rights to.
+const release = process.argv.includes("--release");
+if (!release && existsSync("sounds")) await cp("sounds", `${out}/sounds`, { recursive: true });
+await mkdir(`${out}/licenses`, { recursive: true });
+await copyFile("LICENSE", `${out}/LICENSE`);
+await copyFile("THIRD_PARTY_NOTICES.md", `${out}/licenses/THIRD_PARTY_NOTICES.md`);
+await copyFile("node_modules/@mediapipe/tasks-vision/LICENSE", `${out}/licenses/mediapipe-LICENSE`);
+await copyFile("node_modules/@mediapipe/tasks-vision/NOTICE", `${out}/licenses/mediapipe-NOTICE`);
 console.log(`built ${out}/`);
