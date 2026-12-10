@@ -30,7 +30,25 @@ Chrome and Firefox extension that turns hand gestures into effects on your camer
 
 ## Install
 
-Requires Node.js and Chrome, or Firefox 130 or later (the Firefox build needs Node.js 22.18 or later).
+No Node.js or terminal needed. Download the latest package from [Releases](https://github.com/KASOGIT/jutsucam/releases/latest).
+
+**Chrome** (or any Chromium browser: Edge, Brave, Arc)
+
+1. Download `jutsucam-chrome-vX.Y.Z.zip` and unzip it into a folder you will keep (for example `Documents/jutsucam`).
+2. Open `chrome://extensions` and turn on **Developer mode** (top right).
+3. Click **Load unpacked** and pick the unzipped folder.
+4. Pin JutsuCam from the puzzle icon in the toolbar, then reload your Meet, Discord or Teams tab.
+
+**Firefox** 130 or later
+
+1. Download `jutsucam-firefox-vX.Y.Z.zip` (do not unzip it).
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and pick the zip.
+
+Firefox removes a temporary add-on when it closes, so load it again after a restart (a permanent version on addons.mozilla.org is on the way). Firefox has no insertable streams, so the camera goes through a canvas there, which can cost some frame rate.
+
+### Build from source
+
+Requires Node.js (22.18 or later for the Firefox build).
 
 ```sh
 git clone https://github.com/KASOGIT/jutsucam.git
@@ -39,17 +57,13 @@ npm install
 npm run build
 ```
 
-`npm run build` downloads the models and font into `models/` and `fonts/` (each checked against a sha256), then bundles the extension into `dist/`. In `chrome://extensions`, turn on Developer mode, click "Load unpacked" and pick `dist/`.
-
-For Firefox, run `npm run build:firefox` instead: it writes `dist-firefox/`. In `about:debugging#/runtime/this-firefox`, click "Load Temporary Add-on" and pick `dist-firefox/manifest.json`. Firefox removes a temporary add-on when it closes, so load it again after a restart. Firefox has no insertable streams, so the camera goes through a canvas there, which can cost some frame rate.
+`npm run build` downloads the models and font into `models/` and `fonts/` (each checked against a sha256), then bundles the extension into `dist/`: load that folder with **Load unpacked**. For Firefox, `npm run build:firefox` writes `dist-firefox/`: load its `manifest.json` as a temporary add-on.
 
 ## Update
 
-```sh
-npm run update
-```
+**From a release:** download the new zip and unzip it over the same folder (replace the old files), press the reload arrow on JutsuCam's card in `chrome://extensions`, then reload your call tab. In Firefox, load the new zip as a temporary add-on.
 
-It pulls the latest version, installs and rebuilds `dist/` (for Firefox, run `npm run build:firefox` after it and load the add-on again). Then press the reload arrow on JutsuCam's card in `chrome://extensions` and reload your Meet, Discord or Teams tab.
+**From source:** run `npm run update` (it pulls, installs and rebuilds `dist/`; for Firefox run `npm run build:firefox` after it), then reload the extension and your call tab.
 
 Keep the same folder and do not remove the extension: your recorded gestures, room photo and settings are kept across updates, and removing the extension deletes them.
 
