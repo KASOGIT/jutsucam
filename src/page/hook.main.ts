@@ -198,33 +198,9 @@ function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
   const stopOutput = output.stop.bind(output);
   let closed = false;
 
-  // Diagnostics, logged every few seconds: does the camera input change, does the canvas sent to the
-  // call change. Each is a sum over a 16x9 copy, so a frozen stage keeps the same sum.
-  const probe = new OffscreenCanvas(16, 9).getContext("2d", { willReadFrequently: true })!;
-  const sum = (source: CanvasImageSource) => {
-    probe.drawImage(source, 0, 0, 16, 9);
-    return probe.getImageData(0, 0, 16, 9).data.reduce((a, b) => a + b, 0);
-  };
-  const stats = { drawn: 0, inputChanged: 0, canvasChanged: 0, lastInput: -1, lastCanvas: -1, startMs: performance.now() };
-  const track = (input: number, drawn: number) => {
-    stats.drawn++;
-    if (input !== stats.lastInput) stats.inputChanged++;
-    if (drawn !== stats.lastCanvas) stats.canvasChanged++;
-    stats.lastInput = input;
-    stats.lastCanvas = drawn;
-    if (performance.now() - stats.startMs < STATS_EVERY_MS) return;
-    log.info(
-      `canvas pipeline: drew ${stats.drawn}, input changed ${stats.inputChanged}, canvas changed ${stats.canvasChanged}, ` +
-        `video t ${video.currentTime.toFixed(2)} paused ${video.paused} ready ${video.readyState}, output ${output.readyState} muted ${output.muted}`,
-    );
-    Object.assign(stats, { drawn: 0, inputChanged: 0, canvasChanged: 0, startMs: performance.now() });
-  };
-
   const draw = () => {
     if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-    const input = new VideoFrame(video, { timestamp: Math.round(performance.now() * 1000) });
-    const inputSum = sum(input);
-    const frame = engine.step(input);
+    const frame = engine.step(new VideoFrame(video, { timestamp: Math.round(performance.now() * 1000) }));
     try {
       if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
         canvas.width = frame.displayWidth;
@@ -232,7 +208,6 @@ function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
       }
       ctx.drawImage(frame, 0, 0);
       requestFrame();
-      track(inputSum, sum(canvas));
     } finally {
       frame.close();
     }
