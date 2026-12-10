@@ -9,10 +9,16 @@ describe("firefoxManifest", () => {
     });
   });
 
-  it("keeps every Chrome manifest key as is", () => {
-    const { browser_specific_settings, ...rest } = firefoxManifest(manifest);
+  it("keeps every other Chrome manifest key as is", () => {
+    const { browser_specific_settings, background, ...rest } = firefoxManifest(manifest);
+    const { background: _, ...chrome } = manifest;
     expect(browser_specific_settings).toBeDefined();
-    expect(rest).toEqual(manifest);
+    expect(rest).toEqual(chrome);
+  });
+
+  it("runs the badge background as a script, since Firefox has no extension service worker", () => {
+    expect(manifest.background).toEqual({ service_worker: "background.js" });
+    expect(firefoxManifest(manifest).background).toEqual({ scripts: ["background.js"] });
   });
 
   it("leaves the Chrome manifest untouched", () => {

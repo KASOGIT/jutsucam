@@ -6,7 +6,8 @@ export type JutsuId = "crowVanish" | "shadowClones" | "lightningBlade" | "substi
 export type LightningBladeSettings = { dim: boolean; faceLight: boolean; sparks: boolean };
 export type ShadowClonesSettings = { chakra: boolean; charm: boolean };
 export type SoundSettings = { enabled: boolean; volume: number; monitor: boolean };
-export type Settings = { debugOverlay: boolean; consoleLogs: boolean; sound: SoundSettings; jutsus: { crowVanish: CrowVanishSettings; shadowClones: ShadowClonesSettings; lightningBlade: LightningBladeSettings } };
+// paused: jutsus off for a serious call, the camera goes out untouched until turned back on.
+export type Settings = { paused: boolean; debugOverlay: boolean; consoleLogs: boolean; sound: SoundSettings; jutsus: { crowVanish: CrowVanishSettings; shadowClones: ShadowClonesSettings; lightningBlade: LightningBladeSettings } };
 
 // chrome.storage.local key, shared by the popup (writes) and the engine (reads).
 export const SETTINGS_KEY = "settings";
@@ -14,6 +15,7 @@ export const SETTINGS_KEY = "settings";
 const EYES: EyesStyle[] = ["mangekyo", "sharingan", "none"];
 
 export const DEFAULT_SETTINGS: Settings = {
+  paused: false,
   debugOverlay: false,
   consoleLogs: false,
   sound: { enabled: true, volume: 1, monitor: true },
@@ -32,6 +34,7 @@ export function readSettings(raw: unknown): Settings {
   const blade = obj(obj(stored.jutsus).lightningBlade);
   const volume = typeof sound.volume === "number" && !Number.isNaN(sound.volume) ? Math.min(1, Math.max(0, sound.volume)) : d.sound.volume;
   return {
+    paused: bool(stored.paused, d.paused),
     debugOverlay: bool(stored.debugOverlay, d.debugOverlay),
     consoleLogs: bool(stored.consoleLogs, d.consoleLogs),
     sound: { enabled: bool(sound.enabled, d.sound.enabled), volume, monitor: bool(sound.monitor, d.sound.monitor) },
@@ -63,6 +66,11 @@ export function applyJutsu(effect: Effect, cfg: CrowVanishSettings): Effect {
   }
   if (cfg.eyes === "none") out.glow = 0;
   return out;
+}
+
+// Toolbar badge text, so a pause shows without opening the popup.
+export function pauseBadge(settings: Settings): string {
+  return settings.paused ? "OFF" : "";
 }
 
 export function cueVolume(sound: SoundSettings): number | null {

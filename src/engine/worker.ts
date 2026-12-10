@@ -275,32 +275,18 @@ let tomoeSpin = createTomoeSpin();
 // A new connection is a new camera session: no state carries over from the previous one.
 function resetSession() {
   dropRecording("camera restarted");
-  gestures = newGestureDetector();
-  candidate = null;
   // Another Meet tab may have recorded while this camera was off.
   gestureStore.load().then(setRecordings, (err) => logError(`gestures not loaded: ${err}`));
   // A capture asked for in the previous session must not grab the first frame of the next one.
   for (const id of pendingCaptures) replyPlate(id, null);
   pendingCaptures = [];
   pendingSignId = null;
-  seal = createSignSealDetector();
-  freshSign = null;
-  shownSign = null;
-  machine = createVanishStateMachine(machineDeps);
-  effects = createEffectController();
-  clones = createCloneController();
-  blade = createBladeController();
-  resetBlade();
-  resetFireball();
+  resetJutsus();
   // A slow machine stays on gradients for the whole camera session, not just the fireball that tripped it.
   fireLite = false;
   holoLite = false;
   dustLite = false;
   vortexLite = false;
-  resetDustCube();
-  resetVortex();
-  latched = "crowVanish";
-  resetClones();
   fps = createFpsCounter();
   signMs = [];
   segMs = [];
@@ -313,16 +299,7 @@ function resetSession() {
   holoMs = [];
   dustMs = [];
   vortexMs = [];
-  boltOrigins = null;
-  crows = null;
-  feathers = null;
-  tomoeSpin = createTomoeSpin();
-  dissolveLock.reset();
-  smoothBuf = undefined;
   if (plateCanvas) resetPlateMatch();
-  dissolveNoise = null;
-  eyeFocus = [];
-  lastState = "IDLE";
   // A renderer lost to a GPU reset gets another try with the next camera session.
   if (crowRenderer === null) crowRenderer = undefined;
   lastReportMs = 0;
@@ -2368,6 +2345,48 @@ function gestureInfo(): GestureReply["recorded"] {
   return out;
 }
 
+// Every jutsu back to idle with nothing on screen: on a new camera session, and when jutsus are paused.
+function resetJutsus() {
+  gestures = newGestureDetector();
+  candidate = null;
+  seal = createSignSealDetector();
+  freshSign = null;
+  shownSign = null;
+  machine = createVanishStateMachine(machineDeps);
+  effects = createEffectController();
+  clones = createCloneController();
+  blade = createBladeController();
+  resetBlade();
+  resetFireball();
+  resetDustCube();
+  resetVortex();
+  latched = "crowVanish";
+  resetClones();
+  subBox = null;
+  subPuffs = null;
+  logFailed = false;
+  sizeTo(holoLayer, 1, 1);
+  holoBox = null;
+  holoFace = null;
+  boltOrigins = null;
+  crows = null;
+  feathers = null;
+  tomoeSpin = createTomoeSpin();
+  dissolveLock.reset();
+  smoothBuf = undefined;
+  dissolveNoise = null;
+  eyeFocus = [];
+  lastState = "IDLE";
+}
+
+// Called as the pause arrives, not on the next frame: frames may stall, and a resume must start from idle.
+function pauseJutsus() {
+  dropRecording("jutsus paused");
+  resetJutsus();
+  // A sign request in flight would land a pre-pause seal after resume: drop its reply.
+  pendingSignId = null;
+}
+
 async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest) {
   await gesturesLoading;
   // Re-read: another Meet tab may have recorded since this one loaded.
@@ -2377,6 +2396,7 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
   }
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
+  if (settings.paused) return replyGesture(id, { recorded: gestureInfo(), error: "jutsus are paused, resume them to record" });
   if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram" && jutsu !== "dustCube" && jutsu !== "vortexVanish") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
@@ -2550,6 +2570,8 @@ function draw(frame: VideoFrame, t: number) {
     capturePlate(pendingCaptures);
     pendingCaptures = [];
   }
+  // Paused for a serious call (reset in pauseJutsus): the frame goes out as it came and no model runs.
+  if (settings.paused) return;
   // A recorded crow vanish gesture replaces the seal, so the sign model is not run.
   if (!templates.crowVanish) runSigner(frame);
   // One hand model run per frame, shared by the blade, the recorder and the gestures; in IDLE, with
@@ -2813,7 +2835,9 @@ function sendSoundFiles(to: MessagePort) {
 // One page connection at a time: a new pipeline (camera toggle) replaces the previous port.
 self.onmessage = (event: MessageEvent) => {
   if (event.data?.type === SETTINGS) {
+    const wasPaused = settings.paused;
     settings = event.data.settings;
+    if (settings.paused && !wasPaused) pauseJutsus();
     send({ type: "logs", on: settings.consoleLogs });
     return;
   }

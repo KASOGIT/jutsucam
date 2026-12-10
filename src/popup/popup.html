@@ -6,7 +6,11 @@
 <link rel="stylesheet" href="popup.css" />
 <body>
   <main class="panel">
-    <header class="brand"><span class="dot" aria-hidden="true"></span>JutsuCam</header>
+    <header class="header">
+      <span class="brand"><span class="dot" aria-hidden="true"></span>JutsuCam</span>
+      <label class="toggle pause"><input id="paused" type="checkbox" role="switch" /> Pause jutsus</label>
+    </header>
+    <p id="paused-note" class="message" data-kind="warn" hidden>Jutsus paused: your camera goes out untouched, no gesture starts anything.</p>
     <div class="tabs" role="tablist" aria-label="Sections">
       <button id="tab-jutsus" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-jutsus">Jutsus</button>
       <button id="tab-room" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-room" tabindex="-1">Room</button>

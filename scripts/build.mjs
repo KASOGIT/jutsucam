@@ -16,6 +16,7 @@ await build({
     worker: "src/engine/worker.ts",
     signer: "src/engine/signer.ts",
     popup: "src/popup/popup.ts",
+    background: "src/background.ts",
   },
   outdir: out,
   bundle: true,
