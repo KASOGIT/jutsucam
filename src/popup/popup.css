@@ -185,6 +185,11 @@ body {
   cursor: default;
 }
 
+/* display: flex would override the hidden attribute. */
+.toggle[hidden] {
+  display: none;
+}
+
 .toggle {
   display: flex;
   align-items: center;
@@ -281,6 +286,11 @@ body {
 
 .group {
   display: grid;
+  gap: var(--space-2);
+}
+
+.actions {
+  display: flex;
   gap: var(--space-2);
 }
 

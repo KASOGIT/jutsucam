@@ -1,4 +1,5 @@
-import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "../core/capturePanel";
+import { BACKGROUND_KEY, BACKGROUND_MAX_EDGE, BACKGROUND_QUALITY, fitWithin, readBackground } from "../core/background";
+import { initialPanel, panelReducer, shownPhoto, type PanelEvent, type PlateReply } from "../core/capturePanel";
 import { DEFAULT_SETTINGS, pauseBadge, readSettings, SETTINGS_KEY, type EyesStyle, type Settings } from "../core/settings";
 import { ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
 import type { RecordedJutsu } from "../core/gesture";
@@ -12,6 +13,12 @@ const empty = $("empty");
 const countdown = $("countdown");
 const message = $("message");
 const button = $<HTMLButtonElement>("capture");
+const picturePick = $<HTMLButtonElement>("picture-pick");
+const pictureRemove = $<HTMLButtonElement>("picture-remove");
+const pictureFile = $<HTMLInputElement>("picture-file");
+const pausedPicture = $("paused-picture");
+const usePicture = $<HTMLInputElement>("use-picture");
+const usePictureRow = $("use-picture-row");
 const paused = $<HTMLInputElement>("paused");
 const pausedNote = $("paused-note");
 const debug = $<HTMLInputElement>("debug");
@@ -29,7 +36,8 @@ const sound = $<HTMLInputElement>("sound");
 const volume = $<HTMLInputElement>("volume");
 const volumeValue = $<HTMLOutputElement>("volume-value");
 const settingsError = $("settings-error");
-const controls = [paused, debug, consoleLogs, eyes, crows, genjutsu, chakra, charm, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
+// The picture button too: choosing one saves the switch on, which needs the stored settings first.
+const controls = [paused, usePicture, picturePick, debug, consoleLogs, eyes, crows, genjutsu, chakra, charm, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
 
 let state = initialPanel;
 let plateKnown = false;
@@ -54,9 +62,18 @@ function dispatch(event: PanelEvent) {
 }
 
 function render() {
-  preview.hidden = !state.preview;
-  if (state.preview) preview.src = state.preview;
-  empty.hidden = Boolean(state.preview);
+  // The picture stands in for the room photo, so it is the one shown.
+  const photo = shownPhoto(state);
+  const pictureShown = photo !== undefined && photo === state.picture;
+  preview.hidden = !photo;
+  if (photo) preview.src = photo;
+  preview.alt = pictureShown ? "Background picture" : "Stored empty-room photo";
+  empty.hidden = Boolean(photo);
+  picturePick.textContent = state.picture ? "Change picture" : "Use a picture";
+  pictureRemove.hidden = !state.picture;
+  usePictureRow.hidden = !state.picture;
+  usePicture.checked = state.usePicture;
+  pausedPicture.hidden = !pictureShown;
   // Live regions stay in the DOM and only change text, so screen readers announce them.
   countdown.textContent = state.phase === "idle" ? "" : state.phase === "counting" ? String(state.remaining) : "...";
   message.textContent = state.message?.text ?? "";
@@ -90,6 +107,52 @@ tabs.forEach((tab, i) => {
 });
 
 button.addEventListener("click", () => dispatch({ type: "start" }));
+
+// Shrunk and re-encoded as JPEG here, so the engines get a small, decodable picture.
+async function encodePicture(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const { width, height } = fitWithin(bitmap.width, bitmap.height, BACKGROUND_MAX_EDGE);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  return canvas.toDataURL("image/jpeg", BACKGROUND_QUALITY);
+}
+
+async function choosePicture(file: File) {
+  let dataUrl: string | null;
+  try {
+    dataUrl = readBackground(await encodePicture(file));
+  } catch {
+    return dispatch({ type: "pictureError", text: "This file is not a picture the browser can open." });
+  }
+  if (!dataUrl) return dispatch({ type: "pictureError", text: "This picture is too large: try a smaller one." });
+  try {
+    await chrome.storage.local.set({ [BACKGROUND_KEY]: dataUrl });
+  } catch (err) {
+    return dispatch({ type: "pictureError", text: `Picture not saved: ${err}` });
+  }
+  dispatch({ type: "picture", dataUrl, chosen: true });
+  if (!settings.usePicture) save({ ...settings, usePicture: true });
+}
+
+picturePick.addEventListener("click", () => pictureFile.click());
+pictureFile.addEventListener("change", () => {
+  const file = pictureFile.files?.[0];
+  pictureFile.value = "";
+  if (file) choosePicture(file);
+});
+pictureRemove.addEventListener("click", () => {
+  chrome.storage.local.remove(BACKGROUND_KEY).then(
+    () => {
+      dispatch({ type: "picture", dataUrl: null, chosen: true });
+      picturePick.focus();
+    },
+    (err) => dispatch({ type: "pictureError", text: `Picture not removed: ${err}` }),
+  );
+});
+chrome.storage.local.get(BACKGROUND_KEY).then((got) => dispatch({ type: "picture", dataUrl: readBackground(got[BACKGROUND_KEY]), chosen: false }));
 ask(PLATE_STATUS).then((reply) => {
   // Without an answer the photo is unknown: crow vanish must not claim it is missing.
   plateKnown = reply !== null && !reply.error;
@@ -100,6 +163,8 @@ ask(PLATE_STATUS).then((reply) => {
 let settings: Settings = DEFAULT_SETTINGS;
 
 function showSettings() {
+  // The Room tab follows the stored switch: its preview and room-photo warning depend on it.
+  if (state.usePicture !== settings.usePicture) dispatch({ type: "usePicture", on: settings.usePicture });
   paused.checked = settings.paused;
   pausedNote.hidden = !settings.paused;
   // The background owns the badge; this covers a suspended Firefox event page that a storage change may not wake.
@@ -165,6 +230,7 @@ function load() {
 }
 load();
 paused.addEventListener("change", () => save({ ...settings, paused: paused.checked }));
+usePicture.addEventListener("change", () => save({ ...settings, usePicture: usePicture.checked }));
 debug.addEventListener("change", () => save({ ...settings, debugOverlay: debug.checked }));
 consoleLogs.addEventListener("change", () => save({ ...settings, consoleLogs: consoleLogs.checked }));
 eyes.addEventListener("change", () => save(crowWith({ eyes: eyes.value as EyesStyle })));
@@ -204,7 +270,7 @@ function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?:
 function showGestureStatus(reply: GestureReply | null) {
   gestureReply = reply;
   for (const row of gestureRows) {
-    row.status.textContent = jutsuStatus(row.jutsu, reply?.recorded ?? stored?.gestures ?? null, state.hasPlate || (plateKnown ? false : (stored?.plate ?? true)));
+    row.status.textContent = jutsuStatus(row.jutsu, reply?.recorded ?? stored?.gestures ?? null, state.hasPlate || (state.picture !== undefined && state.usePicture) || (plateKnown ? false : (stored?.plate ?? true)));
     row.button.textContent = (reply?.recorded ?? stored?.gestures)?.[row.jutsu] ? "Re-record gesture" : "Record gesture";
   }
 }

@@ -4,6 +4,7 @@ import { applyJutsu, cueVolume, DEFAULT_SETTINGS, pauseBadge, readSettings } fro
 
 const defaults = {
   paused: false,
+  usePicture: true,
   debugOverlay: false,
   consoleLogs: false,
   sound: { enabled: true, volume: 1, monitor: true },
@@ -29,6 +30,7 @@ describe("readSettings", () => {
   it("reads every stored value", () => {
     const stored = {
       paused: true,
+      usePicture: false,
       debugOverlay: true,
       consoleLogs: true,
       sound: { enabled: false, volume: 0.4, monitor: false },
@@ -41,6 +43,11 @@ describe("readSettings", () => {
     expect(readSettings({}).paused).toBe(false);
     expect(readSettings({ paused: false }).paused).toBe(false);
     expect(readSettings({ paused: true })).toEqual({ ...defaults, paused: true });
+  });
+
+  it("uses a stored background picture unless switched to the room photo", () => {
+    expect(readSettings({ usePicture: false }).usePicture).toBe(false);
+    for (const usePicture of [undefined, "false", 0, null, {}]) expect(readSettings({ usePicture }).usePicture).toBe(true);
   });
 
   it("does not pause on a stored pause of the wrong type", () => {

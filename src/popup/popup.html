@@ -10,7 +10,7 @@
       <span class="brand"><span class="dot" aria-hidden="true"></span>JutsuCam</span>
       <label class="toggle pause"><input id="paused" type="checkbox" role="switch" /> Pause jutsus</label>
     </header>
-    <p id="paused-note" class="message" data-kind="warn" hidden>Jutsus paused: your camera goes out untouched, no gesture starts anything.</p>
+    <p id="paused-note" class="message" data-kind="warn" hidden>Jutsus paused: your camera goes out untouched, no gesture starts anything.<span id="paused-picture" hidden> Your background picture is off too: your real room shows.</span></p>
     <div class="tabs" role="tablist" aria-label="Sections">
       <button id="tab-jutsus" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-jutsus">Jutsus</button>
       <button id="tab-room" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-room" tabindex="-1">Room</button>
@@ -104,6 +104,16 @@
       <p id="message" class="message" role="status"></p>
       <button id="capture" class="primary" type="button">Capture empty room</button>
       <p class="hint">Crow vanish shows this photo where you were. Starts a 3 s countdown: step out of frame before it ends.</p>
+      <div class="group" role="group" aria-labelledby="picture-title">
+        <h2 id="picture-title" class="section-title">Background picture</h2>
+        <div class="actions">
+          <button id="picture-pick" class="secondary" type="button" aria-describedby="picture-hint">Use a picture</button>
+          <button id="picture-remove" class="secondary" type="button" hidden>Remove picture</button>
+        </div>
+        <label id="use-picture-row" class="toggle" hidden><input id="use-picture" type="checkbox" /> Use the picture (off: the room photo)</label>
+        <input id="picture-file" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+        <p id="picture-hint" class="hint">Puts you in front of this picture in every call, and the jutsus show it where you were, so no room photo is needed. Turn off the call's own background effect.</p>
+      </div>
     </section>
 
     <section id="panel-settings" class="tabpanel" role="tabpanel" aria-labelledby="tab-settings" hidden>

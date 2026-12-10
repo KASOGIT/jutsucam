@@ -7,7 +7,8 @@ export type LightningBladeSettings = { dim: boolean; faceLight: boolean; sparks:
 export type ShadowClonesSettings = { chakra: boolean; charm: boolean };
 export type SoundSettings = { enabled: boolean; volume: number; monitor: boolean };
 // paused: jutsus off for a serious call, the camera goes out untouched until turned back on.
-export type Settings = { paused: boolean; debugOverlay: boolean; consoleLogs: boolean; sound: SoundSettings; jutsus: { crowVanish: CrowVanishSettings; shadowClones: ShadowClonesSettings; lightningBlade: LightningBladeSettings } };
+// usePicture: the stored background picture is used (else the captured room photo, and no backdrop).
+export type Settings = { paused: boolean; usePicture: boolean; debugOverlay: boolean; consoleLogs: boolean; sound: SoundSettings; jutsus: { crowVanish: CrowVanishSettings; shadowClones: ShadowClonesSettings; lightningBlade: LightningBladeSettings } };
 
 // chrome.storage.local key, shared by the popup (writes) and the engine (reads).
 export const SETTINGS_KEY = "settings";
@@ -16,6 +17,7 @@ const EYES: EyesStyle[] = ["mangekyo", "sharingan", "none"];
 
 export const DEFAULT_SETTINGS: Settings = {
   paused: false,
+  usePicture: true,
   debugOverlay: false,
   consoleLogs: false,
   sound: { enabled: true, volume: 1, monitor: true },
@@ -35,6 +37,7 @@ export function readSettings(raw: unknown): Settings {
   const volume = typeof sound.volume === "number" && !Number.isNaN(sound.volume) ? Math.min(1, Math.max(0, sound.volume)) : d.sound.volume;
   return {
     paused: bool(stored.paused, d.paused),
+    usePicture: bool(stored.usePicture, d.usePicture),
     debugOverlay: bool(stored.debugOverlay, d.debugOverlay),
     consoleLogs: bool(stored.consoleLogs, d.consoleLogs),
     sound: { enabled: bool(sound.enabled, d.sound.enabled), volume, monitor: bool(sound.monitor, d.sound.monitor) },
