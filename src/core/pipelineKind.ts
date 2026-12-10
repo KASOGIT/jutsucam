@@ -10,6 +10,8 @@ export type PipelineFeatures = {
   canvasCapture: boolean;
 };
 
-export function pipelineKind(features: PipelineFeatures): PipelineKind | null {
+export function pipelineKind(f: PipelineFeatures): PipelineKind | null {
+  if (f.trackProcessor && f.trackGenerator) return "insertable";
+  if (f.videoFrame && f.videoFrameCallback && f.canvasCapture) return "canvas";
   return null;
 }

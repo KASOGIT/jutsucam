@@ -1,16 +1,16 @@
 # jutsucam
 
-Chrome extension (MV3, loaded unpacked, public on GitHub as KASOGIT/jutsucam, MIT) that swaps the camera feed in Google Meet, Discord and Microsoft Teams web (call sites listed in `src/core/callSites.ts`; the manifest `matches` must equal it, tested) for a processed one: hand seal, red eyes, crows, empty room. Plan and decisions: `docs/plans/vanish-jutsu.md`.
+Chrome and Firefox extension (MV3, loaded unpacked, public on GitHub as KASOGIT/jutsucam, MIT) that swaps the camera feed in Google Meet, Discord and Microsoft Teams web (call sites listed in `src/core/callSites.ts`; the manifest `matches` must equal it, tested) for a processed one: hand seal, red eyes, crows, empty room. Plan and decisions: `docs/plans/vanish-jutsu.md`.
 
 ## Commands
 - Test: `npx vitest run` (single file: `npx vitest run test/<file>.test.ts`)
 - Type-check: `npx tsc --noEmit`
 - Lint: none
-- Build: `npm run build` (fetches the checksummed MediaPipe models into `models/`, then bundles into `dist/`). Load `dist/` in `chrome://extensions` (developer mode, Load unpacked) and press reload there after each build.
+- Build: `npm run build` (fetches the checksummed MediaPipe models into `models/`, then bundles into `dist/`). Load `dist/` in `chrome://extensions` (developer mode, Load unpacked) and press reload there after each build. Firefox: `npm run build:firefox` writes `dist-firefox/` with the manifest from `src/core/firefoxManifest.ts` (gecko id `jutsucam@kasogit`, min version 132); load it in `about:debugging` as a temporary add-on.
 
 ## Layout
 - `src/core/`: pure modules, no browser APIs, unit-tested under Node.
-- `src/page/`: content scripts on the call sites (meet.google.com, discord.com, the three Teams origins). `hook.main.ts` runs in the MAIN world (swaps the camera); `bridge.isolated.ts` injects the hidden engine iframe.
+- `src/page/`: content scripts on the call sites (meet.google.com, discord.com, the three Teams origins). `hook.main.ts` runs in the MAIN world (swaps the camera); `bridge.isolated.ts` injects the hidden engine iframe. Firefox has no `MediaStreamTrackProcessor`/`MediaStreamTrackGenerator` on window, so `src/core/pipelineKind.ts` picks a canvas pipeline there (detached video, `requestVideoFrameCallback`, `new VideoFrame(video)`, canvas `captureStream()`). Both pipelines share `createEngineStep()`. Any browser API added to page or engine code must exist in both Chrome and Firefox, or come with a fallback.
 - `src/engine/`: extension-origin iframe and its worker (MediaPipe, drawing). The page and the worker talk over a MessageChannel; frames travel as VideoFrames or pixel buffers (probed at connect).
 - Browser glue is checked by hand in a real call; console lines start with `[jutsucam]` and print only with the Console logs setting on (errors always print). Page code logs through `src/page/log.ts`, the worker through its `log()`; never call `console` directly.
 - `sounds/` is gitignored and optional: `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3`, `fireballEnd.mp3`, `hologram.mp3`, `hologramEnd.mp3`, `dustCubeCharge.mp3`, `dustCube.mp3`, `dustCubeEnd.mp3`, `vortexCharge.mp3`, `vortex.mp3` and `vortexEnd.mp3` there replace the generated sound for that cue (the user supplies them; never commit or download copyrighted audio).

@@ -2,7 +2,7 @@
 
 # JutsuCam
 
-Chrome extension that turns hand gestures into effects on your camera in Google Meet, Discord and Microsoft Teams (web apps, in Chrome). Everything runs locally in the browser: no server, no virtual camera.
+Chrome and Firefox extension that turns hand gestures into effects on your camera in Google Meet, Discord and Microsoft Teams (web apps, in Chrome or Firefox). Everything runs locally in the browser: no server, no virtual camera.
 
 | Jutsu | Trigger | Effect |
 |---|---|---|
@@ -30,7 +30,7 @@ Chrome extension that turns hand gestures into effects on your camera in Google 
 
 ## Install
 
-Requires Node.js and Chrome.
+Requires Node.js and Chrome, or Firefox 132 or later.
 
 ```sh
 git clone https://github.com/KASOGIT/jutsucam.git
@@ -41,19 +41,21 @@ npm run build
 
 `npm run build` downloads the models and font into `models/` and `fonts/` (each checked against a sha256), then bundles the extension into `dist/`. In `chrome://extensions`, turn on Developer mode, click "Load unpacked" and pick `dist/`.
 
+For Firefox, run `npm run build:firefox` instead: it writes `dist-firefox/`. In `about:debugging#/runtime/this-firefox`, click "Load Temporary Add-on" and pick `dist-firefox/manifest.json`. Firefox removes a temporary add-on when it closes, so load it again after a restart. Firefox has no insertable streams, so the camera goes through a canvas there, which can cost some frame rate.
+
 ## Update
 
 ```sh
 npm run update
 ```
 
-It pulls the latest version, installs and rebuilds `dist/`. Then press the reload arrow on JutsuCam's card in `chrome://extensions` and reload your Meet, Discord or Teams tab.
+It pulls the latest version, installs and rebuilds `dist/` (for Firefox, run `npm run build:firefox` after it and load the add-on again). Then press the reload arrow on JutsuCam's card in `chrome://extensions` and reload your Meet, Discord or Teams tab.
 
 Keep the same folder and do not remove the extension: your recorded gestures, room photo and settings are kept across updates, and removing the extension deletes them.
 
 ## Use
 
-1. Join a Meet call, a Discord call on discord.com, or a Teams call in Chrome, with your camera on. Teams works on teams.microsoft.com, teams.cloud.microsoft and teams.live.com. The Discord and Teams desktop apps are not supported: Chrome extensions do not run in them.
+1. Join a Meet call, a Discord call on discord.com, or a Teams call in Chrome or Firefox, with your camera on. Teams works on teams.microsoft.com, teams.cloud.microsoft and teams.live.com. The Discord and Teams desktop apps are not supported: browser extensions do not run in them.
 2. Open the extension popup.
    - **Room**: take a photo of the empty room. Crow vanish and substitution need it.
    - **Jutsus**: record a gesture for each jutsu. The popup counts down 3 seconds, then records for 2 seconds.
