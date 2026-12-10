@@ -173,6 +173,7 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
 // Firefox fires it only for a video it paints. The video sits in the page as a 1px, almost transparent
 // dot: detached, Firefox treats it as invisible and every read returned the camera's first frame.
 // captureStream(0) with requestFrame() captures each draw instead of waiting for a rendering tick.
+// requestFrame() is on the stream in Firefox, on the track elsewhere.
 function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
   const engine = createEngineStep();
   const video = document.createElement("video");
@@ -186,28 +187,67 @@ function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d")!;
-  const output = canvas.captureStream(0).getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+  const captured = canvas.captureStream(0);
+  const output = captured.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+  // The spec and Chrome put requestFrame() on the track; Firefox puts it on the stream.
+  const requestFrame =
+    typeof output.requestFrame === "function"
+      ? () => output.requestFrame()
+      : () => (captured as MediaStream & { requestFrame(): void }).requestFrame();
   // The hook replaces stop() on the output; keep the native one so close() really ends the track.
   const stopOutput = output.stop.bind(output);
   let closed = false;
 
+  // Diagnostics, logged every few seconds: does the camera input change, does the canvas sent to the
+  // call change. Each is a sum over a 16x9 copy, so a frozen stage keeps the same sum.
+  const probe = new OffscreenCanvas(16, 9).getContext("2d", { willReadFrequently: true })!;
+  const sum = (source: CanvasImageSource) => {
+    probe.drawImage(source, 0, 0, 16, 9);
+    return probe.getImageData(0, 0, 16, 9).data.reduce((a, b) => a + b, 0);
+  };
+  const stats = { drawn: 0, inputChanged: 0, canvasChanged: 0, lastInput: -1, lastCanvas: -1, startMs: performance.now() };
+  const track = (input: number, drawn: number) => {
+    stats.drawn++;
+    if (input !== stats.lastInput) stats.inputChanged++;
+    if (drawn !== stats.lastCanvas) stats.canvasChanged++;
+    stats.lastInput = input;
+    stats.lastCanvas = drawn;
+    if (performance.now() - stats.startMs < STATS_EVERY_MS) return;
+    log.info(
+      `canvas pipeline: drew ${stats.drawn}, input changed ${stats.inputChanged}, canvas changed ${stats.canvasChanged}, ` +
+        `video t ${video.currentTime.toFixed(2)} paused ${video.paused} ready ${video.readyState}, output ${output.readyState} muted ${output.muted}`,
+    );
+    Object.assign(stats, { drawn: 0, inputChanged: 0, canvasChanged: 0, startMs: performance.now() });
+  };
+
   const draw = () => {
     if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-    const frame = engine.step(new VideoFrame(video, { timestamp: Math.round(performance.now() * 1000) }));
+    const input = new VideoFrame(video, { timestamp: Math.round(performance.now() * 1000) });
+    const inputSum = sum(input);
+    const frame = engine.step(input);
     try {
       if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
         canvas.width = frame.displayWidth;
         canvas.height = frame.displayHeight;
       }
       ctx.drawImage(frame, 0, 0);
-      output.requestFrame();
+      requestFrame();
+      track(inputSum, sum(canvas));
     } finally {
       frame.close();
     }
   };
+  let failures = 0;
   const timer = setInterval(() => {
-    if (!closed) draw();
+    if (closed) return;
+    try {
+      draw();
+    } catch (err) {
+      // Logged on the first failure and every 150th after, so a broken stage shows without flooding.
+      if (failures++ % 150 === 0) log.error(`canvas pipeline draw failed (${failures} so far)`, err);
+    }
   }, 1000 / frameRate);
+  log.info(`canvas pipeline started ${width}x${height} at ${frameRate} fps`);
   // Meet often closes a pipeline before its video starts: that aborted play() is expected.
   video.play().catch((err) => {
     if (!closed) log.error("camera video did not play, the output stays blank", err);
