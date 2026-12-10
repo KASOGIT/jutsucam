@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Effect } from "../src/core/effectController";
-import { applyJutsu, cueVolume, DEFAULT_SETTINGS, readSettings } from "../src/core/settings";
+import { applyJutsu, cueVolume, DEFAULT_SETTINGS, pauseBadge, readSettings } from "../src/core/settings";
 
 const defaults = {
+  paused: false,
   debugOverlay: false,
   consoleLogs: false,
   sound: { enabled: true, volume: 1, monitor: true },
@@ -27,12 +28,23 @@ describe("readSettings", () => {
 
   it("reads every stored value", () => {
     const stored = {
+      paused: true,
       debugOverlay: true,
       consoleLogs: true,
       sound: { enabled: false, volume: 0.4, monitor: false },
       jutsus: { crowVanish: { crows: false, genjutsu: false, eyes: "none" }, shadowClones: { chakra: false, charm: true }, lightningBlade: { dim: false, faceLight: true, sparks: false } },
     };
     expect(readSettings(stored)).toEqual(stored);
+  });
+
+  it("keeps jutsus on unless a pause is stored, and keeps a stored pause", () => {
+    expect(readSettings({}).paused).toBe(false);
+    expect(readSettings({ paused: false }).paused).toBe(false);
+    expect(readSettings({ paused: true })).toEqual({ ...defaults, paused: true });
+  });
+
+  it("does not pause on a stored pause of the wrong type", () => {
+    for (const paused of ["true", 1, 0, null, {}, []]) expect(readSettings({ paused }).paused).toBe(false);
   });
 
   it("keeps charm mode off for settings stored before it existed", () => {
@@ -95,6 +107,13 @@ describe("applyJutsu", () => {
     const out = applyJutsu(effect, { crows: false, genjutsu: false, eyes: "none" });
     expect([out.face, out.segmenter, out.vanish, out.sinceVanishMs]).toEqual([true, true, 0.3, 400]);
     expect(effect).toEqual(before);
+  });
+});
+
+describe("pauseBadge", () => {
+  it("shows OFF on the toolbar icon while jutsus are paused, nothing otherwise", () => {
+    expect(pauseBadge({ ...DEFAULT_SETTINGS, paused: true })).toBe("OFF");
+    expect(pauseBadge({ ...DEFAULT_SETTINGS, paused: false })).toBe("");
   });
 });
 

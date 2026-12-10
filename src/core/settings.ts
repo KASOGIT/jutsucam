@@ -65,6 +65,10 @@ export function applyJutsu(effect: Effect, cfg: CrowVanishSettings): Effect {
   return out;
 }
 
+export function pauseBadge(_settings: Settings): string {
+  return "";
+}
+
 export function cueVolume(sound: SoundSettings): number | null {
   return sound.enabled && sound.volume > 0 ? sound.volume : null;
 }
