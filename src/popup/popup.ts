@@ -206,8 +206,11 @@ function showGestureMessage(text: string, kind: "warn" | "error" | "success" | "
 
 async function record(row: (typeof gestureRows)[number]) {
   for (const r of gestureRows) r.button.disabled = true;
-  // Shown under the button pressed: at the bottom of the list it is out of view.
+  // Shown under the button pressed: at the bottom of the list it is out of view. Emptied before the
+  // move and filled a frame later, so screen readers announce the moved live region.
+  gestureMessage.textContent = "";
   row.button.after(gestureMessage);
+  await new Promise(requestAnimationFrame);
   // The empty-room photo would catch the pose.
   button.disabled = true;
   // Asked at once with the countdown as a delay, so the engine blocks every jutsu while you get in pose.
@@ -218,6 +221,8 @@ async function record(row: (typeof gestureRows)[number]) {
   }
   showGestureMessage(`${row.label}: hold it...`, "info");
   const reply = await pending;
+  // Opening another row during the recording closes this one (the rows are an accordion).
+  row.button.closest("details")!.open = true;
   if (!reply) showGestureMessage("Open a Meet, Discord or Teams call with your camera on.", "warn");
   else if (reply.error) showGestureMessage(`${row.label}: ${reply.error}.`, "error");
   else showGestureMessage(`${row.label} recorded.`, "success");
