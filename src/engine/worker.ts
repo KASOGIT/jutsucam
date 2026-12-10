@@ -248,6 +248,9 @@ const vortex = createVortexController();
 let vortexPivot: Pivot | null = null;
 let vortexOutline: Point[] | null = null;
 let vortexCheek: Point | null = null;
+// The left eye seen through the mask, and the spin of its pinwheel.
+let vortexEye: SharinganEye | null = null;
+let vortexSpin = 0;
 // Whether cutMask holds a mask from this cast, and when the last one was taken.
 let vortexMasked = false;
 let vortexSampleMs = -Infinity;
@@ -734,57 +737,57 @@ function drawFlare(eye: SharinganEye, flare: number) {
   ctx.restore();
 }
 
-// Iris clipped to the eye opening so the lids cover it: red disk, dark rims, pupil, three tomoe.
-function drawSharingan(eye: SharinganEye, angle: number, morph: number) {
+// Iris clipped to the eye opening so the lids cover it, drawn on g (the frame by default): red disk, dark rims, pupil, three tomoe.
+function drawSharingan(eye: SharinganEye, angle: number, morph: number, g: OffscreenCanvasRenderingContext2D = ctx) {
   const { x, y, radius: r } = eye;
   if (r < 1) return;
-  ctx.save();
-  ctx.beginPath();
-  eye.contour.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  ctx.closePath();
-  ctx.clip();
-  ctx.globalAlpha = eye.alpha;
-  const iris = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.save();
+  g.beginPath();
+  eye.contour.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+  g.closePath();
+  g.clip();
+  g.globalAlpha = eye.alpha;
+  const iris = g.createRadialGradient(x, y, 0, x, y, r);
   iris.addColorStop(0, "#ff2a2a");
   iris.addColorStop(0.75, "#c00010");
   iris.addColorStop(1, "#4a0004");
-  ctx.fillStyle = iris;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#140000";
-  ctx.lineWidth = r * 0.1;
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.95, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.lineWidth = r * 0.05;
-  ctx.fillStyle = "#050000";
+  g.fillStyle = iris;
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = "#140000";
+  g.lineWidth = r * 0.1;
+  g.beginPath();
+  g.arc(x, y, r * 0.95, 0, Math.PI * 2);
+  g.stroke();
+  g.lineWidth = r * 0.05;
+  g.fillStyle = "#050000";
   if (morph > 0) {
     // The blades grow out of the pupil as the tomoe merge into them.
-    ctx.globalAlpha = eye.alpha * morph;
+    g.globalAlpha = eye.alpha * morph;
     for (const blade of pinwheelBlades(x, y, r * (0.4 + 0.6 * morph), angle)) {
-      ctx.beginPath();
-      blade.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-      ctx.closePath();
-      ctx.fill();
+      g.beginPath();
+      blade.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+      g.closePath();
+      g.fill();
     }
   }
   const tomoeAlpha = eye.alpha * (1 - morph);
   // The tomoe and their ring slide in toward the pupil as they merge.
   const rr = r * (1 - 0.6 * morph);
-  ctx.globalAlpha = tomoeAlpha * 0.7;
-  ctx.beginPath();
-  ctx.arc(x, y, rr * TOMOE_RING, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.globalAlpha = eye.alpha;
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.25, 0, Math.PI * 2);
-  ctx.fill();
+  g.globalAlpha = tomoeAlpha * 0.7;
+  g.beginPath();
+  g.arc(x, y, rr * TOMOE_RING, 0, Math.PI * 2);
+  g.stroke();
+  g.globalAlpha = eye.alpha;
+  g.beginPath();
+  g.arc(x, y, r * 0.25, 0, Math.PI * 2);
+  g.fill();
   if (morph >= 1) {
-    ctx.restore();
+    g.restore();
     return;
   }
-  ctx.globalAlpha = tomoeAlpha;
+  g.globalAlpha = tomoeAlpha;
   const d = rr * 0.14;
   for (const p of tomoePoints(x, y, rr, angle)) {
     const a = Math.atan2(p.y - y, p.x - x);
@@ -792,18 +795,18 @@ function drawSharingan(eye: SharinganEye, angle: number, morph: number) {
     const back = { x: Math.sin(a), y: -Math.cos(a) };
     const tipAngle = a - 0.8;
     const tip = { x: x + rr * TOMOE_RING * 1.1 * Math.cos(tipAngle), y: y + rr * TOMOE_RING * 1.1 * Math.sin(tipAngle) };
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, d, 0, Math.PI * 2);
-    ctx.fill();
+    g.beginPath();
+    g.arc(p.x, p.y, d, 0, Math.PI * 2);
+    g.fill();
     // The comma tail trails behind the spin, curving outward along the ring.
-    ctx.beginPath();
-    ctx.moveTo(p.x + n.x * d, p.y + n.y * d);
-    ctx.quadraticCurveTo(p.x + back.x * d * 1.8 + n.x * d * 1.1, p.y + back.y * d * 1.8 + n.y * d * 1.1, tip.x, tip.y);
-    ctx.quadraticCurveTo(p.x + back.x * d * 1.2 - n.x * d * 0.4, p.y + back.y * d * 1.2 - n.y * d * 0.4, p.x - n.x * d, p.y - n.y * d);
-    ctx.closePath();
-    ctx.fill();
+    g.beginPath();
+    g.moveTo(p.x + n.x * d, p.y + n.y * d);
+    g.quadraticCurveTo(p.x + back.x * d * 1.8 + n.x * d * 1.1, p.y + back.y * d * 1.8 + n.y * d * 1.1, tip.x, tip.y);
+    g.quadraticCurveTo(p.x + back.x * d * 1.2 - n.x * d * 0.4, p.y + back.y * d * 1.2 - n.y * d * 0.4, p.x - n.x * d, p.y - n.y * d);
+    g.closePath();
+    g.fill();
   }
-  ctx.restore();
+  g.restore();
 }
 
 // Runs the segmenter on a small copy of the frame and hands over the smoothed person mask, valid
@@ -1211,6 +1214,7 @@ const MASK_REACH = 0.9;
 const MASK_GROOVE = 0.03;
 const MASK_CHEEK = 50;
 const GRAIN_SIZE = 96;
+const EYE_SPIN = 0.003;
 const PIVOT_FALLBACK = 0.02;
 const PIVOT_HEAD = 0.35;
 
@@ -1218,6 +1222,7 @@ function resetVortex() {
   vortexPivot = null;
   vortexOutline = null;
   vortexCheek = null;
+  vortexEye = null;
   vortexMasked = false;
   vortexSampleMs = -Infinity;
   vortexRoomPixels = null;
@@ -1230,7 +1235,9 @@ function readVortexFace(landmarks: NormalizedLandmark[]) {
   const px = landmarks.map((p) => ({ x: p.x * width, y: p.y * height }));
   vortexOutline = maskOutline(px);
   vortexCheek = px[MASK_CHEEK];
-  vortexPivot = pickPivot(sharinganEyes(landmarks, width, height, 1)) ?? vortexPivot;
+  const eyes = sharinganEyes(landmarks, width, height, 1);
+  vortexPivot = pickPivot(eyes) ?? vortexPivot;
+  vortexEye = eyes[1] ?? vortexEye;
 }
 
 // The lacquer's grain: fine noise with faint horizontal brush streaks, tiled over the mask.
@@ -1334,6 +1341,11 @@ function drawSpiralMask(g: OffscreenCanvasRenderingContext2D, scale: number, alp
   carve(g, lip, 0.8 * groove);
   g.fillStyle = GROOVE;
   g.fill(lip);
+  // Through the hole, the left eye turned to the pinwheel Mangekyō, spinning.
+  if (vortexEye) {
+    const e = vortexEye;
+    drawSharingan({ x: e.x * scale, y: e.y * scale, radius: e.radius * scale, alpha, contour: e.contour.map((p) => ({ x: p.x * scale, y: p.y * scale })) }, vortexSpin, 1, g);
+  }
   // The gloss: a soft highlight on the forehead and a thin one along the upper rim.
   g.globalCompositeOperation = "screen";
   const gloss = g.createRadialGradient(mid.x - 0.2 * faceW, y0 + 0.28 * faceR, 0, mid.x - 0.2 * faceW, y0 + 0.28 * faceR, 0.45 * faceR);
@@ -1481,6 +1493,7 @@ function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
   const start = performance.now();
   const { width, height } = canvas;
   if (landmarks) readVortexFace(landmarks);
+  vortexSpin = t * EYE_SPIN;
   if (!vortexPivot && personAt) {
     const s = width / cutMask.width;
     vortexPivot = { x: ((personAt.x0 + personAt.x1) / 2) * s, y: personAt.y0 * s, radius: PIVOT_FALLBACK * height };
