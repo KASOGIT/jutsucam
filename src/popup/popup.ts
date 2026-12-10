@@ -1,5 +1,5 @@
 import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "../core/capturePanel";
-import { DEFAULT_SETTINGS, readSettings, SETTINGS_KEY, type EyesStyle, type Settings } from "../core/settings";
+import { DEFAULT_SETTINGS, pauseBadge, readSettings, SETTINGS_KEY, type EyesStyle, type Settings } from "../core/settings";
 import { ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
 import type { RecordedJutsu } from "../core/gesture";
 import { jutsuStatus, nextTab, readEngineStatus, type EngineStatus } from "../core/popupView";
@@ -12,6 +12,8 @@ const empty = $("empty");
 const countdown = $("countdown");
 const message = $("message");
 const button = $<HTMLButtonElement>("capture");
+const paused = $<HTMLInputElement>("paused");
+const pausedNote = $("paused-note");
 const debug = $<HTMLInputElement>("debug");
 const consoleLogs = $<HTMLInputElement>("console-logs");
 const eyes = $<HTMLSelectElement>("eyes");
@@ -27,7 +29,7 @@ const sound = $<HTMLInputElement>("sound");
 const volume = $<HTMLInputElement>("volume");
 const volumeValue = $<HTMLOutputElement>("volume-value");
 const settingsError = $("settings-error");
-const controls = [debug, consoleLogs, eyes, crows, genjutsu, chakra, charm, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
+const controls = [paused, debug, consoleLogs, eyes, crows, genjutsu, chakra, charm, bladeDim, bladeLight, bladeSparks, sound, monitor, volume];
 
 let state = initialPanel;
 let plateKnown = false;
@@ -98,6 +100,9 @@ ask(PLATE_STATUS).then((reply) => {
 let settings: Settings = DEFAULT_SETTINGS;
 
 function showSettings() {
+  paused.checked = settings.paused;
+  pausedNote.hidden = !settings.paused;
+  chrome.action.setBadgeText({ text: pauseBadge(settings) }).catch(() => {});
   debug.checked = settings.debugOverlay;
   consoleLogs.checked = settings.consoleLogs;
   const crow = settings.jutsus.crowVanish;
@@ -155,6 +160,7 @@ function load() {
   );
 }
 load();
+paused.addEventListener("change", () => save({ ...settings, paused: paused.checked }));
 debug.addEventListener("change", () => save({ ...settings, debugOverlay: debug.checked }));
 consoleLogs.addEventListener("change", () => save({ ...settings, consoleLogs: consoleLogs.checked }));
 eyes.addEventListener("change", () => save(crowWith({ eyes: eyes.value as EyesStyle })));

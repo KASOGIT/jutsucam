@@ -25,6 +25,27 @@ body {
   text-transform: uppercase;
 }
 
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.pause {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.pause:has(input:checked) {
+  color: var(--color-text);
+}
+
+/* The red dot goes grey while jutsus are paused. */
+.header:has(#paused:checked) .dot {
+  background: var(--color-muted);
+}
+
 .dot {
   width: var(--space-2);
   height: var(--space-2);
