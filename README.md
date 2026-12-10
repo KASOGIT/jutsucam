@@ -13,6 +13,8 @@ Chrome and Firefox extension that turns hand gestures into effects on your camer
 | Fireball | Recorded gesture | Fire gathers at your mouth, then a jet of flame shoots the way your head points. The fireball at its tip breaks off and bursts at the edge of the frame; face the camera and it bursts on the screen. Ends by itself in smoke. |
 | Hologram | Recorded gesture | You turn into a quiet, hollow projection: a dark silhouette with a jagged outline split into green and rainbow, deep rainbow colors rising from below, white cloud emblems on the body, violet ringed eyes, the room dimmed. Stays until any gesture ends it. |
 | Dust cube | Recorded gesture (empty room captured) | A glass cube with a white core forms between your hands, circled by glowing arcs and sparkles. It flies at the screen and lands around you, its core bursts in a white flash, and you crumble to dust, leaving the empty room. Recast the gesture: the cube reforms and shatters into glass pieces, and you are back. |
+| Vortex vanish | Recorded gesture (empty room captured) | A red lacquer spiral mask forms on your face, then you twist into a vortex around your left eye and are pulled into it, leaving the empty room. Recast the gesture to come back. |
+| Reaper seal | Recorded gesture | The room goes cold, a hooded spectre of smoke rises behind you, reaches into your chest and pulls out a pale ghost of you. You stay grey and drained, then your soul flows back. Ends by itself. |
 
 | Crow vanish | Shadow clones |
 |---|---|
@@ -76,7 +78,7 @@ Keep the same folder and do not remove the extension: your recorded gestures, ro
    - **Settings**: sound, volume, debug overlay.
 3. Make the gesture. Make it again to end the effect (the fireball ends by itself).
 
-Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3`, `fireballEnd.mp3`, `hologram.mp3`, `hologramEnd.mp3`, `dustCubeCharge.mp3`, `dustCube.mp3`, `dustCubeEnd.mp3`, `vortexCharge.mp3`, `vortex.mp3` or `vortexEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
+Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3`, `fireballEnd.mp3`, `hologram.mp3`, `hologramEnd.mp3`, `dustCubeCharge.mp3`, `dustCube.mp3`, `dustCubeEnd.mp3`, `vortexCharge.mp3`, `vortex.mp3`, `vortexEnd.mp3`, `reaperCharge.mp3`, `reaper.mp3` or `reaperEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
 
 ## Develop
 

@@ -51,7 +51,7 @@ export function canStart(jutsu: JutsuId, ready: Ready): boolean {
     case "vortexVanish":
       return ready.segmenter && ready.face && ready.plate;
     case "reaperSeal":
-      return false;
+      return ready.segmenter;
   }
 }
 

@@ -24,6 +24,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
+import { createReaperController, reaperAnchors, type ReaperAnchors, type ReaperStep, soulPoint } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, ribbonAlpha, spiralPoints, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
@@ -289,6 +290,15 @@ const vortexOutCtx = vortexOut.getContext("2d")!;
 let vortexPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
 let vortexMs: number[] = [];
 let vortexLite = false;
+// Reaper seal: the drained person at full size, the pale cut-out (halo and soul) at mask size, the anchors.
+const reaper = createReaperController();
+const reaperPerson = new OffscreenCanvas(1, 1);
+const reaperPersonCtx = reaperPerson.getContext("2d")!;
+const reaperPale = new OffscreenCanvas(1, 1);
+const reaperPaleCtx = reaperPale.getContext("2d")!;
+let reaperAt: ReaperAnchors | null = null;
+let reaperMs: number[] = [];
+let reaperLite = false;
 
 let lastState = "IDLE";
 let tomoeSpin = createTomoeSpin();
@@ -309,6 +319,7 @@ function resetSession() {
   holoLite = false;
   dustLite = false;
   vortexLite = false;
+  reaperLite = false;
   fps = createFpsCounter();
   signMs = [];
   segMs = [];
@@ -321,6 +332,7 @@ function resetSession() {
   holoMs = [];
   dustMs = [];
   vortexMs = [];
+  reaperMs = [];
   if (plateCanvas) resetPlateMatch();
   // A renderer lost to a GPU reset gets another try with the next camera session.
   if (crowRenderer === null) crowRenderer = undefined;
@@ -1140,6 +1152,262 @@ function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
   drawMs += performance.now() - start;
   ctx.restore();
   holoMs.push(drawMs);
+}
+
+// The reaper seal: the room goes cold, a hooded spectre of smoke rises behind the person, its arm reaches
+// into the chest and pulls a pale ghost of the person up into the hood, leaving them grey with a faint halo.
+const REAPER_LITE_MS = 8;
+const REAPER_PUFFS = 30;
+const REAPER_PUFFS_LITE = 14;
+const REAPER_SMOKE = "11, 13, 18";
+const REAPER_EYE = "191, 244, 255";
+const REAPER_SOUL = "232, 251, 255";
+// Hood half width, as a share of the spectre's height.
+const REAPER_HOOD = 0.17;
+
+function resetReaper() {
+  reaperAt = null;
+  sizeTo(reaperPerson, 1, 1);
+}
+
+function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: ReaperStep) {
+  if (step.mood <= 0 || !segmenter) return;
+  let masked = false;
+  try {
+    segmentMask(frame, t, (confidence, mask) => {
+      const { width: w, height: h } = mask;
+      sizeTo(cutMask, w, h);
+      cutPixels = cutoutAlpha(confidence, cutPixels);
+      cutMaskCtx.putImageData(new ImageData(cutPixels, w, h), 0, 0);
+      personAt = personBox(confidence, w, h);
+      masked = true;
+    });
+  } catch (err) {
+    logError(`segmenter failed, reaper seal off: ${err}`);
+    dispose(segmenter);
+    segmenter = null;
+  }
+  if (!masked) return;
+  const { width, height } = canvas;
+  // The anchors follow the person through the charge, then hold for the whole seal.
+  if (state === "CHARGING" || !reaperAt) {
+    const landmarks = faceLandmarks(frame, t);
+    const box = personAt && { x0: personAt.x0 * width, y0: personAt.y0 * height, x1: personAt.x1 * width, y1: personAt.y1 * height };
+    const face = landmarks && { chinX: landmarks[152].x * width, chinY: landmarks[152].y * height, height: (landmarks[152].y - landmarks[10].y) * height };
+    reaperAt = reaperAnchors(face, box) ?? reaperAt;
+  }
+  if (!reaperAt) return;
+  const start = performance.now();
+  const { chest, hood, height: tall } = reaperAt;
+  const cold = `rgba(10, 16, 30, ${0.4 * step.mood})`;
+  ctx.fillStyle = cold;
+  ctx.fillRect(0, 0, width, height);
+  if (step.spectre > 0) drawSpectre(t, hood, tall, step);
+  // The person back in front of the spectre, drained of colour.
+  const g = reaperPersonCtx;
+  sizeTo(reaperPerson, width, height);
+  g.globalCompositeOperation = "copy";
+  g.drawImage(frame, 0, 0, width, height);
+  if (step.drain > 0) {
+    g.globalCompositeOperation = "color";
+    g.globalAlpha = step.drain;
+    g.fillStyle = "rgb(128, 128, 128)";
+    g.fillRect(0, 0, width, height);
+    g.globalAlpha = 1;
+  }
+  // After the colour blend, which also paints the empty pixels.
+  g.globalCompositeOperation = "destination-in";
+  g.drawImage(cutMask, 0, 0, width, height);
+  g.globalCompositeOperation = "source-atop";
+  g.fillStyle = cold;
+  g.fillRect(0, 0, width, height);
+  if (step.drain > 0) {
+    g.fillStyle = `rgba(30, 60, 100, ${0.25 * step.drain})`;
+    g.fillRect(0, 0, width, height);
+    g.fillStyle = `rgba(0, 0, 0, ${0.25 * step.drain})`;
+    g.fillRect(0, 0, width, height);
+  }
+  g.globalCompositeOperation = "source-over";
+  if (step.outline > 0) {
+    paleCutout(3);
+    ctx.save();
+    ctx.globalAlpha = 0.6 * step.outline;
+    ctx.drawImage(reaperPale, 0, 0, width, height);
+    ctx.restore();
+  }
+  ctx.drawImage(reaperPerson, 0, 0);
+  if (step.arm > 0) drawReaperArm(t, chest, hood, tall, step.arm);
+  drawSoul(state, chest, hood, tall, step);
+  reaperMs.push(performance.now() - start);
+}
+
+// The cut-out, blurred at mask size and filled with the soul's pale colour.
+function paleCutout(blur: number) {
+  const { width: w, height: h } = cutMask;
+  sizeTo(reaperPale, w, h);
+  const k = reaperPaleCtx;
+  k.globalCompositeOperation = "copy";
+  k.filter = `blur(${blur}px)`;
+  k.drawImage(cutMask, 0, 0);
+  k.filter = "none";
+  k.globalCompositeOperation = "source-in";
+  k.fillStyle = `rgb(${REAPER_SOUL})`;
+  k.fillRect(0, 0, w, h);
+  k.globalCompositeOperation = "source-over";
+}
+
+const wrap01 = (v: number) => ((v % 1) + 1) % 1;
+
+// A hooded cloak of dark smoke, its edges eaten by drifting puffs, a void in the hood and two cold eyes.
+function drawSpectre(t: number, hood: Point, tall: number, step: ReaperStep) {
+  const rise = 1 - (1 - step.spectre) ** 2;
+  const hw = tall * REAPER_HOOD;
+  const x = hood.x;
+  const y = hood.y + (1 - rise) * tall * 0.4;
+  const top = y - hw * 1.3;
+  const bottom = y + tall;
+  ctx.save();
+  ctx.globalAlpha = step.spectre;
+  const body = ctx.createLinearGradient(0, top, 0, bottom);
+  body.addColorStop(0, `rgba(${REAPER_SMOKE}, 0.95)`);
+  body.addColorStop(0.6, `rgba(${REAPER_SMOKE}, 0.85)`);
+  body.addColorStop(1, `rgba(${REAPER_SMOKE}, 0)`);
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(x, top);
+  ctx.bezierCurveTo(x + hw * 1.25, top, x + hw * 1.35, y + hw * 0.4, x + hw * 1.1, y + hw * 1.1);
+  ctx.bezierCurveTo(x + hw * 2.6, y + hw * 1.6, x + hw * 3.2, y + tall * 0.6, x + hw * 3.4, bottom);
+  ctx.lineTo(x - hw * 3.4, bottom);
+  ctx.bezierCurveTo(x - hw * 3.2, y + tall * 0.6, x - hw * 2.6, y + hw * 1.6, x - hw * 1.1, y + hw * 1.1);
+  ctx.bezierCurveTo(x - hw * 1.35, y + hw * 0.4, x - hw * 1.25, top, x, top);
+  ctx.fill();
+  // Puffs rise along both edges, wider down the cloak.
+  const puffs = reaperLite ? REAPER_PUFFS_LITE : REAPER_PUFFS;
+  for (let i = 0; i < puffs; i++) {
+    const side = i % 2 ? 1 : -1;
+    const u = wrap01(i * 0.618 - t * 0.00006 * (1 + (i % 3)));
+    const py = top + u * (bottom - top) * 0.8;
+    const spread = hw * (1.2 + 2.2 * Math.min(1, (py - top) / (tall * 0.6)));
+    const px = x + side * spread + Math.sin(t * 0.001 + i) * hw * 0.3;
+    const r = hw * (0.5 + 0.4 * wrap01(i * 0.37));
+    const puff = ctx.createRadialGradient(px, py, 0, px, py, r);
+    puff.addColorStop(0, `rgba(${REAPER_SMOKE}, ${0.5 * (1 - u * 0.7)})`);
+    puff.addColorStop(1, `rgba(${REAPER_SMOKE}, 0)`);
+    ctx.fillStyle = puff;
+    ctx.fillRect(px - r, py - r, 2 * r, 2 * r);
+  }
+  const void_ = ctx.createRadialGradient(x, y, 0, x, y, hw);
+  void_.addColorStop(0, "rgba(0, 0, 0, 0.95)");
+  void_.addColorStop(1, `rgba(${REAPER_SMOKE}, 0)`);
+  ctx.fillStyle = void_;
+  ctx.beginPath();
+  ctx.ellipse(x, y, hw * 0.85, hw * 1.0, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (step.eyes > 0) {
+    // The eyes flare once as the soul is swallowed.
+    const flare = 1 + 1.2 * Math.sin(Math.PI * step.swallow);
+    for (const s of [-1, 1]) {
+      const ex = x + s * hw * 0.32;
+      const ey = y - hw * 0.05;
+      const r = hw * 0.32 * flare;
+      const glow = ctx.createRadialGradient(ex, ey, 0, ex, ey, r);
+      glow.addColorStop(0, `rgba(${REAPER_EYE}, ${step.eyes})`);
+      glow.addColorStop(0.2, `rgba(${REAPER_EYE}, ${0.6 * step.eyes})`);
+      glow.addColorStop(1, `rgba(${REAPER_EYE}, 0)`);
+      ctx.fillStyle = glow;
+      ctx.fillRect(ex - r, ey - r, 2 * r, 2 * r);
+      ctx.fillStyle = `rgba(255, 255, 255, ${step.eyes})`;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, hw * 0.09, hw * 0.035, -s * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+// One bony arm from the cloak's side, bent at the elbow, its hand sinking into the chest behind a ripple.
+function drawReaperArm(t: number, chest: Point, hood: Point, tall: number, arm: number) {
+  const hw = tall * REAPER_HOOD;
+  const shoulder = { x: hood.x + hw * 2.0, y: hood.y + hw * 2.4 };
+  const elbow = { x: shoulder.x + hw * 0.4, y: (shoulder.y + chest.y) / 2 + hw * 0.6 };
+  const upper = Math.hypot(elbow.x - shoulder.x, elbow.y - shoulder.y);
+  const fore = Math.hypot(chest.x - elbow.x, chest.y - elbow.y);
+  const reach = arm * (upper + fore);
+  const path: Point[] = [shoulder];
+  if (reach <= upper) path.push(lerpPoint(shoulder, elbow, reach / upper));
+  else path.push(elbow, lerpPoint(elbow, chest, (reach - upper) / fore));
+  const tip = path[path.length - 1];
+  const from = path[path.length - 2];
+  const line = (width: number, style: string) => {
+    ctx.lineWidth = width;
+    ctx.strokeStyle = style;
+    ctx.beginPath();
+    ctx.moveTo(path[0].x, path[0].y);
+    for (const p of path.slice(1)) ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  };
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  line(hw * 0.3, "rgba(200, 230, 240, 0.25)");
+  line(hw * 0.2, "#1A1C22");
+  // Four fingers ahead of the wrist, fading as the hand goes into the chest.
+  const fingers = 1 - Math.min(1, Math.max(0, (arm - 0.9) / 0.1));
+  if (fingers > 0) {
+    const heading = Math.atan2(tip.y - from.y, tip.x - from.x);
+    ctx.globalAlpha = fingers;
+    ctx.lineWidth = hw * 0.07;
+    ctx.strokeStyle = "#1A1C22";
+    for (let i = 0; i < 4; i++) {
+      const a = heading + (i - 1.5) * 0.25;
+      ctx.beginPath();
+      ctx.moveTo(tip.x, tip.y);
+      ctx.lineTo(tip.x + Math.cos(a) * hw * 0.4, tip.y + Math.sin(a) * hw * 0.4);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  const inside = Math.min(1, Math.max(0, (arm - 0.9) / 0.1));
+  if (inside > 0) {
+    for (let i = 0; i < 2; i++) {
+      const phase = wrap01(t * 0.0015 + i / 2);
+      ctx.lineWidth = hw * 0.04;
+      ctx.strokeStyle = `rgba(${REAPER_EYE}, ${0.5 * inside * (1 - phase)})`;
+      ctx.beginPath();
+      ctx.ellipse(chest.x, chest.y, hw * (0.3 + 0.5 * phase), hw * (0.15 + 0.25 * phase), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+const lerpPoint = (a: Point, b: Point, k: number): Point => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
+
+// A pale ghost of the person on its way between the chest and the hood, wisps trailing behind it.
+function drawSoul(state: VanishState, chest: Point, hood: Point, tall: number, step: ReaperStep) {
+  const alpha = 0.7 * Math.min(1, step.soul * 5) * (1 - step.swallow);
+  if (alpha <= 0) return;
+  const { width, height } = canvas;
+  const hw = tall * REAPER_HOOD;
+  const p = soulPoint(chest, hood, step.soul);
+  // The wisps trail toward where it came from: the chest on the way up, the hood on the way back.
+  const back = state === "REAPPEAR" ? 1 : -1;
+  ctx.save();
+  for (let k = 6; k >= 1; k--) {
+    const q = soulPoint(chest, hood, step.soul + back * k * 0.05);
+    const r = hw * 0.35 * (1 - k / 7);
+    const wisp = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r);
+    wisp.addColorStop(0, `rgba(${REAPER_SOUL}, ${alpha * 0.6 * (1 - k / 7)})`);
+    wisp.addColorStop(1, `rgba(${REAPER_SOUL}, 0)`);
+    ctx.fillStyle = wisp;
+    ctx.fillRect(q.x - r, q.y - r, 2 * r, 2 * r);
+  }
+  paleCutout(2);
+  // Scaled about its own chest, which rides the soul's path; it shrinks into the hood as it is swallowed.
+  const scale = 0.6 * (1 - 0.8 * step.swallow);
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(reaperPale, p.x - chest.x * scale, p.y - chest.y * scale, width * scale, height * scale);
+  ctx.restore();
 }
 
 // A deep left-to-right rainbow across the person box at mask size.
@@ -2462,6 +2730,7 @@ function resetJutsus() {
   resetFireball();
   resetDustCube();
   resetVortex();
+  resetReaper();
   latched = "crowVanish";
   resetClones();
   subBox = null;
@@ -2499,7 +2768,7 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
   if (settings.paused) return replyGesture(id, { recorded: gestureInfo(), error: "jutsus are paused, resume them to record" });
-  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram" && jutsu !== "dustCube" && jutsu !== "vortexVanish") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram" && jutsu !== "dustCube" && jutsu !== "vortexVanish" && jutsu !== "reaperSeal") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
   const now = performance.now();
@@ -2650,7 +2919,7 @@ const CUES: Record<JutsuId, [SoundCue, SoundCue]> = {
   reaperSeal: ["reaper", "reaperEnd"],
 };
 // Played as the charge starts, for the jutsus that have one.
-const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge", dustCube: "dustCubeCharge", vortexVanish: "vortexCharge" };
+const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge", dustCube: "dustCubeCharge", vortexVanish: "vortexCharge", reaperSeal: "reaperCharge" };
 
 function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
@@ -2666,6 +2935,7 @@ function draw(frame: VideoFrame, t: number) {
     resetFireball();
     resetDustCube();
     resetVortex();
+    resetReaper();
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -2709,6 +2979,7 @@ function draw(frame: VideoFrame, t: number) {
   const holoStep = hologram.update(state, t);
   const cubeStep = dustCube.update(state, t);
   const vortexStep = vortex.update(state, t);
+  const reaperStep = reaper.update(state, t);
   if (state !== lastState) {
     stateSinceMs = t;
     dissolveLock.reset();
@@ -2737,6 +3008,7 @@ function draw(frame: VideoFrame, t: number) {
       holoFace = null;
       resetDustCube();
       resetVortex();
+      resetReaper();
     }
     const volume = cueVolume(settings.sound);
     const chargeCue = state === "CHARGING" ? CHARGE_CUES[latched] : undefined;
@@ -2768,6 +3040,8 @@ function draw(frame: VideoFrame, t: number) {
     drawDustCube(t, cubeStep, hands, gesture !== null);
   } else if (latched === "vortexVanish") {
     drawVortex(frame, t, vortexStep);
+  } else if (latched === "reaperSeal") {
+    drawReaper(frame, t, state, reaperStep);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }
@@ -2824,7 +3098,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`JUTSUCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : latched === "dustCube" ? "CUBE " : latched === "vortexVanish" ? "VORTEX " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution" && latched !== "dustCube" && latched !== "vortexVanish") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : latched === "dustCube" ? "CUBE " : latched === "vortexVanish" ? "VORTEX " : latched === "reaperSeal" ? "REAPER " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution" && latched !== "dustCube" && latched !== "vortexVanish") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(templates.crowVanish ? "sign replaced by gesture" : shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
@@ -2844,7 +3118,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
 function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, reaper avg ${avg(reaperMs)} ms over ${reaperMs.length} frames, ${shownFps} fps`);
     if (!fireLite && fireMs.length && Number(avg(fireMs)) > FIRE_LITE_MS) {
       fireLite = true;
       log(`fire over ${FIRE_LITE_MS} ms a frame: flames off, gradients only`);
@@ -2856,6 +3130,10 @@ function report(t: number) {
     if (!vortexLite && vortexMs.length && Number(avg(vortexMs)) > VORTEX_LITE_MS) {
       vortexLite = true;
       log(`vortex over ${VORTEX_LITE_MS} ms a frame: coarser warp grid`);
+    }
+    if (!reaperLite && reaperMs.length && Number(avg(reaperMs)) > REAPER_LITE_MS) {
+      reaperLite = true;
+      log(`reaper over ${REAPER_LITE_MS} ms a frame: fewer smoke puffs`);
     }
     if (!holoLite && holoMs.length && Number(avg(holoMs)) > HOLO_LITE_MS) {
       holoLite = true;
@@ -2872,6 +3150,7 @@ function report(t: number) {
     holoMs = [];
     dustMs = [];
     vortexMs = [];
+    reaperMs = [];
     lastReportMs = t;
   }
 }
@@ -2916,7 +3195,7 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 let soundFiles: Promise<[SoundCue, ArrayBuffer][]> | null = null;
 const loadSoundFiles = () =>
   Promise.all(
-    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd", "hologram", "hologramEnd", "dustCubeCharge", "dustCube", "dustCubeEnd", "vortexCharge", "vortex", "vortexEnd"] as const).map((cue) =>
+    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd", "hologram", "hologramEnd", "dustCubeCharge", "dustCube", "dustCubeEnd", "vortexCharge", "vortex", "vortexEnd", "reaperCharge", "reaper", "reaperEnd"] as const).map((cue) =>
       fetch(`sounds/${cue}.mp3`)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null)
