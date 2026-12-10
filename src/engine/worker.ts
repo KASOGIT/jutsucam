@@ -154,8 +154,6 @@ const hasPlate = () => plate !== null && plateFits(plate, canvas.width, canvas.h
 let latched: JutsuId = "crowVanish";
 // The jutsu the gesture being made would start (IDLE only); null when no gesture is made.
 let candidate: JutsuId | null = null;
-// Whether the jutsus were already reset for the current pause.
-let pausedReset = false;
 const canArm = () => candidate !== null && canStart(candidate, { plate: hasPlate(), segmenter: segmenter !== null, hands: handLandmarker !== null, face: faceLandmarker !== null });
 const machineDeps = { canArm, autoEndMs: () => autoEndMs(latched) };
 let machine = createVanishStateMachine(machineDeps);
@@ -2381,6 +2379,14 @@ function resetJutsus() {
   lastState = "IDLE";
 }
 
+// Called as the pause arrives, not on the next frame: frames may stall, and a resume must start from idle.
+function pauseJutsus() {
+  dropRecording("jutsus paused");
+  resetJutsus();
+  // A sign request in flight would land a pre-pause seal after resume: drop its reply.
+  pendingSignId = null;
+}
+
 async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest) {
   await gesturesLoading;
   // Re-read: another Meet tab may have recorded since this one loaded.
@@ -2564,16 +2570,8 @@ function draw(frame: VideoFrame, t: number) {
     capturePlate(pendingCaptures);
     pendingCaptures = [];
   }
-  // Paused for a serious call: the frame goes out as it came, no model runs, and a cast in progress is dropped.
-  if (settings.paused) {
-    if (!pausedReset) {
-      dropRecording("jutsus paused");
-      resetJutsus();
-      pausedReset = true;
-    }
-    return;
-  }
-  pausedReset = false;
+  // Paused for a serious call (reset in pauseJutsus): the frame goes out as it came and no model runs.
+  if (settings.paused) return;
   // A recorded crow vanish gesture replaces the seal, so the sign model is not run.
   if (!templates.crowVanish) runSigner(frame);
   // One hand model run per frame, shared by the blade, the recorder and the gestures; in IDLE, with
@@ -2837,7 +2835,9 @@ function sendSoundFiles(to: MessagePort) {
 // One page connection at a time: a new pipeline (camera toggle) replaces the previous port.
 self.onmessage = (event: MessageEvent) => {
   if (event.data?.type === SETTINGS) {
+    const wasPaused = settings.paused;
     settings = event.data.settings;
+    if (settings.paused && !wasPaused) pauseJutsus();
     send({ type: "logs", on: settings.consoleLogs });
     return;
   }

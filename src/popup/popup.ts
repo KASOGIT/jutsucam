@@ -102,6 +102,9 @@ let settings: Settings = DEFAULT_SETTINGS;
 function showSettings() {
   paused.checked = settings.paused;
   pausedNote.hidden = !settings.paused;
+  // A hidden element referenced by aria-describedby is still read: describe the switch only while paused.
+  if (settings.paused) paused.setAttribute("aria-describedby", "paused-note");
+  else paused.removeAttribute("aria-describedby");
   chrome.action.setBadgeText({ text: pauseBadge(settings) }).catch(() => {});
   debug.checked = settings.debugOverlay;
   consoleLogs.checked = settings.consoleLogs;
