@@ -1,4 +1,4 @@
-import { pauseBadge, readSettings, SETTINGS_KEY } from "../core/settings";
+import { readSettings, SETTINGS_KEY } from "../core/settings";
 import { CONNECT, ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, SETTINGS, type GestureWorkerReply, type PlateWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { isCallSite } from "../core/callSites";
 import { ENGINE_REPLY_KEY, ENGINE_REQUEST_KEY, readRequest } from "./requestChannel";
@@ -36,13 +36,7 @@ const onRequest = (raw: unknown) => {
   worker.postMessage({ type: request.type, id, jutsu: request.jutsu, delayMs: request.delayMs });
 };
 
-const sendSettings = (raw: unknown) => {
-  const settings = readSettings(raw);
-  worker.postMessage({ type: SETTINGS, settings });
-  // The browser clears the badge on restart; a call tab opening puts a stored pause back on the toolbar icon.
-  // Optional: an extension frame inside a web page may not get the action API in every browser.
-  chrome.action?.setBadgeText({ text: pauseBadge(settings) }).catch(() => {});
-};
+const sendSettings = (raw: unknown) => worker.postMessage({ type: SETTINGS, settings: readSettings(raw) });
 chrome.storage.local.get(SETTINGS_KEY).then((stored) => sendSettings(stored[SETTINGS_KEY]));
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
