@@ -163,7 +163,8 @@ const personLayerCtx = personLayer.getContext("2d")!;
 // Set once loadModels is done: a null segmenter then means it failed, not that it is loading.
 let modelsSettled = false;
 // The segmenter's last smoothed mask: a second caller in the same frame reuses it, one inference per frame.
-let segMemo: { t: number; confidence: Float32Array; width: number; height: number } | null = null;
+// raw: this frame's mask unsmoothed; confidence null when the segmenter gave no mask.
+let segMemo: { t: number; confidence: Float32Array | null; raw: Float32Array; width: number; height: number } | null = null;
 // The picture stands in for the empty room. The camera may change resolution after the capture: a
 // room photo of another aspect counts as missing.
 const hasRoom = () => plate !== null && plateFits(plate, canvas.width, canvas.height);
@@ -372,9 +373,20 @@ function currentBackdrop(): OffscreenCanvas | null {
   return backdrop;
 }
 
+// Each change bumps it, so a slow decode cannot bring back a picture replaced or removed since.
+let pictureGen = 0;
+
 async function setPicture(dataUrl: string | null) {
+  const gen = ++pictureGen;
   const next = dataUrl ? await createImageBitmap(new Blob([dataUrlBytes(dataUrl) as Uint8Array<ArrayBuffer>])) : null;
+  if (gen !== pictureGen) {
+    next?.close();
+    return;
+  }
   picture?.close();
+  // The room's colour match stood still under the picture: measure it afresh.
+  gainTracker.reset();
+  matchedAtMs = -Infinity;
   picture = next;
   backdrop = null;
   backdropMasked = false;
@@ -387,9 +399,10 @@ function drawBackdrop(frame: VideoFrame, t: number, plan: BackdropPlan) {
   const { width, height } = canvas;
   if (plan === "person") {
     try {
-      segmentMask(frame, t, (confidence, mask) => {
+      // The raw mask: the smoothed one lags a moving person's trailing edge, which would show the real room.
+      segmentMask(frame, t, (_, mask, raw) => {
         sizeTo(backdropMask, mask.width, mask.height);
-        backdropAlpha = cutoutAlpha(confidence, backdropAlpha);
+        backdropAlpha = cutoutAlpha(raw, backdropAlpha);
         // Softens the mask's pixel steps, which would show as a staircase once scaled up.
         blurred = blurAlpha(backdropAlpha, mask.width, mask.height, blurred);
         backdropMaskCtx.putImageData(new ImageData(blurred, mask.width, mask.height), 0, 0);
@@ -862,23 +875,28 @@ function drawSharingan(eye: SharinganEye, angle: number, morph: number, g: Offsc
 
 // Runs the segmenter on a small copy of the frame and hands over the smoothed person mask, valid
 // only inside the callback.
-function segmentMask(frame: VideoFrame, t: number, use: (confidence: Float32Array, mask: { width: number; height: number }) => void) {
+function segmentMask(frame: VideoFrame, t: number, use: (confidence: Float32Array, mask: { width: number; height: number }, raw: Float32Array) => void) {
   const height = Math.round((SEG_WIDTH * frame.displayHeight) / frame.displayWidth);
   if (segInput.height !== height) segInput.height = height;
   // The smoothing buffer is dropped on a state change: a memo from before it is stale.
-  if (segMemo?.t === t && segMemo.confidence === smoothBuf) {
-    use(segMemo.confidence, segMemo);
+  // A frame with no mask is memoized too: a second run at the same timestamp would make MediaPipe throw.
+  if (segMemo?.t === t && (segMemo.confidence === null || segMemo.confidence === smoothBuf)) {
+    if (segMemo.confidence) use(segMemo.confidence, segMemo, segMemo.raw);
     return;
   }
   segInputCtx.drawImage(frame, 0, 0, SEG_WIDTH, height);
   segmenter!.segmentForVideo(segInput, t, (result) => {
     const mask = result.confidenceMasks?.[0];
-    if (!mask) return;
+    if (!mask) {
+      segMemo = { t, confidence: null, raw: new Float32Array(0), width: 0, height: 0 };
+      return;
+    }
+    const raw = Float32Array.from(mask.getAsFloat32Array());
     // Half the last mask in each new one steadies the edge.
-    const confidence = smoothMask(smoothBuf, mask.getAsFloat32Array(), MASK_KEEP);
+    const confidence = smoothMask(smoothBuf, raw, MASK_KEEP);
     smoothBuf = confidence;
-    segMemo = { t, confidence, width: mask.width, height: mask.height };
-    use(confidence, mask);
+    segMemo = { t, confidence, raw, width: mask.width, height: mask.height };
+    use(confidence, mask, raw);
   });
 }
 

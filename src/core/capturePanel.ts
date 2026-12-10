@@ -49,8 +49,8 @@ export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
       if (!event.dataUrl && !event.chosen) return state;
       const { picture: _, ...rest } = state;
       const next: PanelState = event.dataUrl ? { ...rest, picture: event.dataUrl } : rest;
-      const done = event.chosen ? { kind: "success" as const, text: event.dataUrl ? "Picture saved." : "Picture removed." } : null;
-      return { ...next, message: !event.dataUrl && !state.hasPlate ? NO_PLATE : done };
+      if (!event.chosen) return { ...next, message: state.message === NO_PLATE ? null : state.message };
+      return { ...next, message: !event.dataUrl && !state.hasPlate ? NO_PLATE : { kind: "success", text: event.dataUrl ? "Picture saved." : "Picture removed." } };
     }
     case "pictureError":
       return { ...state, message: { kind: "error", text: event.text } };

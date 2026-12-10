@@ -104,6 +104,10 @@ describe("capturePanel", () => {
       expect(play({ type: "picture", dataUrl: null, chosen: false })).toEqual(initialPanel);
     });
 
+    it("keeps an engine error when a stored picture is found", () => {
+      expect(play({ type: "status", reply: null }, { type: "picture", dataUrl: PIC, chosen: false }).message).toEqual({ kind: "error", text: NO_ENGINE });
+    });
+
     it("reports a refused picture and keeps the previous one", () => {
       const s = play({ type: "picture", dataUrl: PIC, chosen: false }, { type: "pictureError", text: "Not an image." });
       expect(s).toMatchObject({ picture: PIC, message: { kind: "error", text: "Not an image." } });

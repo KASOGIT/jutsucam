@@ -84,9 +84,13 @@ describe("backdropPlan", () => {
     expect(backdropPlan("IDLE", "fireball", { segmenter: false, settled: true })).toBe("raw");
   });
 
-  it("skips the backdrop while the dust cube or the vortex keeps the room over the whole frame", () => {
-    expect(backdropPlan("VANISHED", "dustCube", ready)).toBe("none");
+  it("skips the backdrop while the vortex keeps the room over the whole frame", () => {
     expect(backdropPlan("VANISHED", "vortexVanish", ready)).toBe("none");
+  });
+
+  it("shows the picture alone under the dust cube's room fade, with no segmenter run", () => {
+    expect(backdropPlan("VANISHED", "dustCube", ready)).toBe("picture");
+    expect(backdropPlan("VANISHED", "dustCube", { segmenter: false, settled: true })).toBe("picture");
   });
 
   it("keeps the backdrop for the other jutsus once vanished, since they show part of the frame", () => {

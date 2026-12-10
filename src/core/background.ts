@@ -46,8 +46,10 @@ export function dataUrlBytes(dataUrl: string): Uint8Array {
 }
 
 export function backdropPlan(state: VanishState, jutsu: JutsuId, models: { segmenter: boolean; settled: boolean }): BackdropPlan {
-  // Gone until the recast: their room covers the frame, so the segmenter can rest.
-  if (state === "VANISHED" && (jutsu === "dustCube" || jutsu === "vortexVanish")) return "none";
+  // Gone until the recast, minutes perhaps: the segmenter can rest. The vortex's room covers the frame;
+  // the dust cube's fades in over 800 ms, so the picture goes under it.
+  if (state === "VANISHED" && jutsu === "vortexVanish") return "none";
+  if (state === "VANISHED" && jutsu === "dustCube") return "picture";
   if (models.segmenter) return "person";
   return models.settled ? "raw" : "picture";
 }
