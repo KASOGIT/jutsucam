@@ -99,6 +99,11 @@ describe("capturePanel", () => {
       expect(s.picture).toBeUndefined();
     });
 
+    it("leaves the message alone when no picture was stored", () => {
+      expect(play({ type: "status", reply: null }, { type: "picture", dataUrl: null, chosen: false }).message).toEqual({ kind: "error", text: NO_ENGINE });
+      expect(play({ type: "picture", dataUrl: null, chosen: false })).toEqual(initialPanel);
+    });
+
     it("reports a refused picture and keeps the previous one", () => {
       const s = play({ type: "picture", dataUrl: PIC, chosen: false }, { type: "pictureError", text: "Not an image." });
       expect(s).toMatchObject({ picture: PIC, message: { kind: "error", text: "Not an image." } });

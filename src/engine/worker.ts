@@ -26,7 +26,8 @@ import { convexHull, createDustCubeController, type Shard, shardFrame, shatterSh
 import { mulberry32 } from "../core/random";
 import { createVortexController, maskOutline, pickPivot, type Pivot, ribbonAlpha, spiralPoints, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
-import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
+import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
+import { BACKGROUND, SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
 import { CROW_FLOATS, createCrowRenderer } from "./crowRenderer";
@@ -148,8 +149,25 @@ let pendingCaptures: number[] = [];
 let lastFrameMs = -Infinity;
 const CAMERA_LIVE_MS = 1000;
 const PREVIEW_WIDTH = 240;
-// The camera may change resolution after the capture: a plate of another aspect counts as missing.
-const hasPlate = () => plate !== null && plateFits(plate, canvas.width, canvas.height);
+// The background picture, and the camera-size crop of it drawn behind the person: a new canvas on
+// each picture or size change, since the vortex caches its room by identity.
+let picture: ImageBitmap | null = null;
+let backdrop: OffscreenCanvas | null = null;
+// The person mask of the backdrop, kept for a frame the segmenter gives none.
+const backdropMask = new OffscreenCanvas(1, 1);
+const backdropMaskCtx = backdropMask.getContext("2d")!;
+let backdropAlpha: Uint8ClampedArray<ArrayBuffer> | undefined;
+let backdropMasked = false;
+const personLayer = new OffscreenCanvas(1, 1);
+const personLayerCtx = personLayer.getContext("2d")!;
+// Set once loadModels is done: a null segmenter then means it failed, not that it is loading.
+let modelsSettled = false;
+// The segmenter's last smoothed mask: a second caller in the same frame reuses it, one inference per frame.
+let segMemo: { t: number; confidence: Float32Array; width: number; height: number } | null = null;
+// The picture stands in for the empty room. The camera may change resolution after the capture: a
+// room photo of another aspect counts as missing.
+const hasRoom = () => plate !== null && plateFits(plate, canvas.width, canvas.height);
+const hasPlate = () => currentBackdrop() !== null || hasRoom();
 // The jutsu the seal starts is the one selected in IDLE, kept until the effect ends.
 let latched: JutsuId = "crowVanish";
 // The jutsu the gesture being made would start (IDLE only); null when no gesture is made.
@@ -281,6 +299,7 @@ function resetSession() {
   for (const id of pendingCaptures) replyPlate(id, null);
   pendingCaptures = [];
   pendingSignId = null;
+  backdropMasked = false;
   resetJutsus();
   // A slow machine stays on gradients for the whole camera session, not just the fireball that tripped it.
   fireLite = false;
@@ -342,7 +361,61 @@ function plateAt(width: number, height: number): Uint8ClampedArray {
   return plateSmall;
 }
 
+function currentBackdrop(): OffscreenCanvas | null {
+  if (!picture) return null;
+  const { width, height } = canvas;
+  if (backdrop?.width !== width || backdrop.height !== height) {
+    backdrop = new OffscreenCanvas(width, height);
+    const { sx, sy, sw, sh } = coverCrop(picture.width, picture.height, width, height);
+    backdrop.getContext("2d")!.drawImage(picture, sx, sy, sw, sh, 0, 0, width, height);
+  }
+  return backdrop;
+}
+
+async function setPicture(dataUrl: string | null) {
+  const next = dataUrl ? await createImageBitmap(new Blob([dataUrlBytes(dataUrl) as Uint8Array<ArrayBuffer>])) : null;
+  picture?.close();
+  picture = next;
+  backdrop = null;
+  backdropMasked = false;
+  log(next ? `background picture ${next.width}x${next.height}` : "background picture removed");
+}
+
+// The person in front of the picture, as the plan says, before the jutsu draws over it.
+function drawBackdrop(frame: VideoFrame, t: number, plan: BackdropPlan) {
+  if (plan === "none" || plan === "raw") return;
+  const { width, height } = canvas;
+  if (plan === "person") {
+    try {
+      segmentMask(frame, t, (confidence, mask) => {
+        sizeTo(backdropMask, mask.width, mask.height);
+        backdropAlpha = cutoutAlpha(confidence, backdropAlpha);
+        // Softens the mask's pixel steps, which would show as a staircase once scaled up.
+        blurred = blurAlpha(backdropAlpha, mask.width, mask.height, blurred);
+        backdropMaskCtx.putImageData(new ImageData(blurred, mask.width, mask.height), 0, 0);
+        backdropMasked = true;
+      });
+    } catch (err) {
+      logError(`segmenter failed, background picture without the person: ${err}`);
+      dispose(segmenter!);
+      segmenter = null;
+      return;
+    }
+  }
+  ctx.drawImage(currentBackdrop()!, 0, 0, width, height);
+  if (plan !== "person" || !backdropMasked) return;
+  sizeTo(personLayer, width, height);
+  personLayerCtx.globalCompositeOperation = "copy";
+  personLayerCtx.drawImage(backdropMask, 0, 0, width, height);
+  personLayerCtx.globalCompositeOperation = "source-in";
+  personLayerCtx.drawImage(frame, 0, 0, width, height);
+  ctx.drawImage(personLayer, 0, 0);
+}
+
 function matchedPlate(): OffscreenCanvas {
+  // A picture is not the room: it is shown as is, with no colour match.
+  const picked = currentBackdrop();
+  if (picked) return picked;
   const gain = gainTracker.update(null);
   const now = performance.now();
   if (plateBase && gain.some((g, c) => Math.abs(g - matchedGain[c]) > GAIN_STEP) && now - matchedAtMs >= GAIN_REBUILD_MS) {
@@ -410,6 +483,7 @@ async function loadModels() {
   } catch (err) {
     logError(`vision models unavailable: ${err}`);
   }
+  modelsSettled = true;
 }
 
 function faceLandmarks(frame: VideoFrame, t: number): NormalizedLandmark[] | null {
@@ -791,6 +865,11 @@ function drawSharingan(eye: SharinganEye, angle: number, morph: number, g: Offsc
 function segmentMask(frame: VideoFrame, t: number, use: (confidence: Float32Array, mask: { width: number; height: number }) => void) {
   const height = Math.round((SEG_WIDTH * frame.displayHeight) / frame.displayWidth);
   if (segInput.height !== height) segInput.height = height;
+  // The smoothing buffer is dropped on a state change: a memo from before it is stale.
+  if (segMemo?.t === t && segMemo.confidence === smoothBuf) {
+    use(segMemo.confidence, segMemo);
+    return;
+  }
   segInputCtx.drawImage(frame, 0, 0, SEG_WIDTH, height);
   segmenter!.segmentForVideo(segInput, t, (result) => {
     const mask = result.confidenceMasks?.[0];
@@ -798,12 +877,14 @@ function segmentMask(frame: VideoFrame, t: number, use: (confidence: Float32Arra
     // Half the last mask in each new one steadies the edge.
     const confidence = smoothMask(smoothBuf, mask.getAsFloat32Array(), MASK_KEEP);
     smoothBuf = confidence;
+    segMemo = { t, confidence, width: mask.width, height: mask.height };
     use(confidence, mask);
   });
 }
 
 // Samples the live background against the plate, at most every everyMs, so the plate matches the room's light.
 function readGain(confidence: Float32Array, mask: { width: number; height: number }, everyMs: number) {
+  if (picture) return;
   const now = performance.now();
   if (segInput.width !== mask.width || segInput.height !== mask.height || now - gainReadMs < everyMs) return;
   gainReadMs = now;
@@ -2492,7 +2573,7 @@ async function capturePlate(ids: number[]) {
   try {
     await plates.save(next);
   } catch (err) {
-    for (const id of ids) replyPlate(id, { has: hasPlate(), error: `plate not saved: ${err}` });
+    for (const id of ids) replyPlate(id, { has: hasRoom(), error: `plate not saved: ${err}` });
     return;
   }
   setPlate(next);
@@ -2649,6 +2730,7 @@ function draw(frame: VideoFrame, t: number) {
     }
   }
   lastState = state;
+  if (picture) drawBackdrop(frame, t, backdropPlan(state, latched, { segmenter: segmenter !== null, settled: modelsSettled }));
   if (latched === "shadowClones") {
     drawClones(frame, t, step);
     drawPuffs(step);
@@ -2841,12 +2923,16 @@ self.onmessage = (event: MessageEvent) => {
     send({ type: "logs", on: settings.consoleLogs });
     return;
   }
+  if (event.data?.type === BACKGROUND) {
+    setPicture(event.data.dataUrl).catch((err) => logError(`background picture not loaded: ${err}`));
+    return;
+  }
   if (event.data?.type === GESTURE_STATUS || event.data?.type === GESTURE_RECORD) {
     onGestureRequest(event.data).catch((err) => replyGesture(event.data.id, { recorded: gestureInfo(), error: String(err) }));
     return;
   }
   if (event.data?.type === PLATE_STATUS || event.data?.type === PLATE_CAPTURE) {
-    onPlateRequest(event.data).catch((err) => replyPlate(event.data.id, { has: hasPlate(), error: String(err) }));
+    onPlateRequest(event.data).catch((err) => replyPlate(event.data.id, { has: hasRoom(), error: String(err) }));
     return;
   }
   if (event.data?.type !== CONNECT) return;

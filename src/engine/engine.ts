@@ -1,5 +1,6 @@
 import { readSettings, SETTINGS_KEY } from "../core/settings";
-import { CONNECT, ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, SETTINGS, type GestureWorkerReply, type PlateWorkerReply, type StatusWorkerMessage } from "./protocol";
+import { BACKGROUND_KEY, readBackground } from "../core/background";
+import { BACKGROUND, CONNECT, ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, SETTINGS, type GestureWorkerReply, type PlateWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { isCallSite } from "../core/callSites";
 import { ENGINE_REPLY_KEY, ENGINE_REQUEST_KEY, readRequest } from "./requestChannel";
 
@@ -38,8 +39,11 @@ const onRequest = (raw: unknown) => {
 
 const sendSettings = (raw: unknown) => worker.postMessage({ type: SETTINGS, settings: readSettings(raw) });
 chrome.storage.local.get(SETTINGS_KEY).then((stored) => sendSettings(stored[SETTINGS_KEY]));
+const sendBackground = (raw: unknown) => worker.postMessage({ type: BACKGROUND, dataUrl: readBackground(raw) });
+chrome.storage.local.get(BACKGROUND_KEY).then((stored) => sendBackground(stored[BACKGROUND_KEY]));
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (changes[SETTINGS_KEY]) sendSettings(changes[SETTINGS_KEY].newValue);
+  if (changes[BACKGROUND_KEY]) sendBackground(changes[BACKGROUND_KEY].newValue);
   if (changes[ENGINE_REQUEST_KEY]) onRequest(changes[ENGINE_REQUEST_KEY].newValue);
 });

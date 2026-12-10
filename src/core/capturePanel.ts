@@ -30,7 +30,7 @@ export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
       const { reply } = event;
       if (!reply) return { ...state, message: NO_ENGINE };
       if (reply.error) return { ...state, message: { kind: "error", text: reply.error } };
-      return { ...state, hasPlate: reply.has, preview: reply.preview, message: reply.has ? null : NO_PLATE };
+      return { ...state, hasPlate: reply.has, preview: reply.preview, message: reply.has || state.picture ? null : NO_PLATE };
     }
     case "start":
       return state.phase === "idle" ? { ...state, phase: "counting", remaining: COUNTDOWN, message: null } : state;
@@ -44,8 +44,15 @@ export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
       if (reply.error) return { ...idle, message: { kind: "error", text: reply.error } };
       return { ...idle, hasPlate: true, preview: reply.preview, message: { kind: "success", text: "Photo saved." } };
     }
-    case "picture":
+    case "picture": {
+      // The popup's first look at storage found none: nothing changed.
+      if (!event.dataUrl && !event.chosen) return state;
+      const { picture: _, ...rest } = state;
+      const next: PanelState = event.dataUrl ? { ...rest, picture: event.dataUrl } : rest;
+      const done = event.chosen ? { kind: "success" as const, text: event.dataUrl ? "Picture saved." : "Picture removed." } : null;
+      return { ...next, message: !event.dataUrl && !state.hasPlate ? NO_PLATE : done };
+    }
     case "pictureError":
-      return state;
+      return { ...state, message: { kind: "error", text: event.text } };
   }
 }

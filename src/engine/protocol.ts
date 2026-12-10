@@ -63,6 +63,8 @@ export const PLATE_CAPTURE = "jutsucam-plate-capture";
 export type PlateCommand = typeof PLATE_STATUS | typeof PLATE_CAPTURE;
 // engine -> worker: the stored settings, sent at load and on every change.
 export const SETTINGS = "jutsucam-settings";
+// engine -> worker: the background picture (a data URL, null once removed), sent at load and on every change.
+export const BACKGROUND = "jutsucam-background";
 export type PlateRequest = { type: PlateCommand; id: number };
 export type PlateWorkerReply = { type: "plate"; id: number; reply: PlateReply | null };
 // The engine's recordings and photo live in its own storage, which the popup cannot reach: the worker
