@@ -1193,19 +1193,27 @@ const ROOM_SWIRL_TURN = 4.5;
 const PERSON_SWIRL_R = 1.5;
 const PERSON_PINCH = 0.97;
 const PERSON_DARK = 0.85;
-const INK_ARMS = 6;
+const INK_ARMS = 3;
 const INK_TURNS = 1.25;
 const INK_REACH = 0.8;
 const INK_SPIN = 0.004;
 // The wind: dark smoky ribbons with torn edges sweeping round the eye, streaked with fibres, and a ring of fine
 // hatch lines, like the speed lines of a hand-drawn whirl.
-const WIND_RIBBONS = 5;
+const WIND_RIBBONS = 4;
 const WIND_SPIN = 0.005;
 const WIND_STEPS = 56;
 const WIND_FILL = "38, 38, 42";
 const WIND_FIBRE = "22, 22, 26";
 const HATCH_TICKS = 54;
-const DOT_SIZE = 1.5;
+// The ink arms start this many eye radii out.
+const INK_FROM = 1.5;
+// The eye seen through the mask, as a share of the hole.
+const EYE_IN_HOLE = 0.85;
+// The room's translucent wave: a ripple in the twist and pale bands, a wavelength of this share of the diagonal.
+const WAVE_LENGTH = 0.08;
+const WAVE_TURN = 0.25;
+const WAVE_LIGHT = 0.28;
+const WAVE_SPEED = 0.006;
 // The spiral mask: pale red lacquer with black carved grooves, lit from the top left. Never orange.
 const LACQUER_LIGHT = "#F2A196";
 const LACQUER_MID = "#D25A52";
@@ -1213,7 +1221,7 @@ const LACQUER_RIM = "#8C2C32";
 const GROOVE = "#100306";
 const GROOVE_SHADOW = "rgba(20, 0, 4, 0.75)";
 const GROOVE_LIGHT = "rgba(255, 160, 140, 0.45)";
-const MASK_HOLE = 1.3;
+const MASK_HOLE = 1.7;
 const MASK_TURNS = 3;
 const MASK_REACH = 0.9;
 // The groove's width as a share of the face width.
@@ -1245,6 +1253,8 @@ function readVortexFace(landmarks: NormalizedLandmark[]) {
   vortexPivot = pickPivot(eyes) ?? vortexPivot;
   vortexEye = eyes[1] ?? vortexEye;
 }
+
+const ovalContour = (c: Point, rx: number, ry: number): Point[] => Array.from({ length: 32 }, (_, i) => ({ x: c.x + rx * Math.cos((i * Math.PI) / 16), y: c.y + ry * Math.sin((i * Math.PI) / 16) }));
 
 // The lacquer's grain: fine noise with faint horizontal brush streaks, tiled over the mask.
 function grainTile(): OffscreenCanvas {
@@ -1350,7 +1360,7 @@ function drawSpiralMask(g: OffscreenCanvasRenderingContext2D, scale: number, alp
   // Through the hole, the left eye turned to the pinwheel Mangekyō, spinning.
   if (vortexEye) {
     const e = vortexEye;
-    drawSharingan({ x: e.x * scale, y: e.y * scale, radius: e.radius * scale, alpha, contour: e.contour.map((p) => ({ x: p.x * scale, y: p.y * scale })) }, vortexSpin, 1, g);
+    drawSharingan({ x: e.x * scale, y: e.y * scale, radius: EYE_IN_HOLE * hole, alpha, contour: ovalContour(eye, 0.95 * hole, 0.76 * hole) }, vortexSpin, 1, g);
   }
   // The gloss: a soft highlight on the forehead and a thin one along the upper rim.
   g.globalCompositeOperation = "screen";
@@ -1369,7 +1379,7 @@ function drawSpiralMask(g: OffscreenCanvasRenderingContext2D, scale: number, alp
 
 // Twirls the room and the person on a small grid: the room winds about the eye, the person twists into ribbons
 // that are pulled into it and darken. Same maths as twirl() and ribbonAlpha(), inlined for the per-pixel loop.
-function vortexGrid(frame: VideoFrame, step: VortexStep, pivot: Pivot, withPerson: boolean) {
+function vortexGrid(frame: VideoFrame, t: number, step: VortexStep, pivot: Pivot, withPerson: boolean) {
   const { width, height } = canvas;
   const gw = vortexLite ? VORTEX_GRID_LITE : VORTEX_GRID;
   const gh = Math.round((gw * height) / width);
@@ -1409,6 +1419,10 @@ function vortexGrid(frame: VideoFrame, step: VortexStep, pivot: Pivot, withPerso
   const roomTurn = ROOM_SWIRL_TURN * step.swirl;
   // Fading the swirled copy in with the swirl, so it does not pop off over the sharp plate when the swirl ends.
   const roomAlpha = Math.min(1, 4 * step.swirl);
+  const waveK = (2 * Math.PI) / (WAVE_LENGTH * diag);
+  const wavePhase = t * WAVE_SPEED;
+  const waveTurn = WAVE_TURN * step.swirl;
+  const waveLight = WAVE_LIGHT * step.swirl;
   const personR = PERSON_SWIRL_R * diag;
   const personTurn = 4 * Math.PI * step.twist;
   const pinch = PERSON_PINCH * step.twist;
@@ -1423,18 +1437,24 @@ function vortexGrid(frame: VideoFrame, step: VortexStep, pivot: Pivot, withPerso
       let red = 0, green = 0, blue = 0, a = 0;
       if (room && r < roomR) {
         let sx = x, sy = y;
+        const near = 1 - r / roomR;
+        // The wave: the twist ripples with the radius, so the room bends in rings that wind with it.
+        const ripple = Math.sin(r * waveK - wavePhase);
         if (r > 0) {
-          const f = (1 - r / roomR) ** 2;
-          const cos = Math.cos(roomTurn * f), sin = Math.sin(roomTurn * f);
+          const turn = (roomTurn + waveTurn * ripple) * near * near;
+          const cos = Math.cos(turn), sin = Math.sin(turn);
           sx = Math.round(cx + dx * cos - dy * sin);
           sy = Math.round(cy + dx * sin + dy * cos);
         }
         if (sx >= 0 && sy >= 0 && sx < gw && sy < gh) {
           const i = (sy * gw + sx) * 4;
-          red = room[i];
-          green = room[i + 1];
-          blue = room[i + 2];
-          a = (1 - r / roomR) * roomAlpha;
+          // Pale translucent bands on the spiral, so the wave shows even on a plain wall.
+          const band = Math.sin(r * waveK * 0.5 + 2 * Math.atan2(dy, dx) - wavePhase);
+          const light = band > 0 ? waveLight * near * band * band : 0;
+          red = room[i] + (255 - room[i]) * light;
+          green = room[i + 1] + (255 - room[i + 1]) * light;
+          blue = room[i + 2] + (255 - room[i + 2]) * light;
+          a = near * roomAlpha;
         }
       }
       if (person) {
@@ -1504,7 +1524,7 @@ function drawWind(c: Pivot, t: number, level: number, diag: number) {
     ctx.fill();
     // Fibres trailing past the ribbon's tail, like streaks of blown dust.
     ctx.strokeStyle = `rgba(${WIND_FIBRE}, 0.55)`;
-    for (const f of [-0.7, -0.2, 0.3, 0.8]) {
+    for (const f of [-0.5, 0.6]) {
       ctx.lineWidth = Math.max(1, 0.0015 * diag);
       ctx.beginPath();
       for (let i = 0; i <= WIND_STEPS; i++) {
@@ -1518,7 +1538,7 @@ function drawWind(c: Pivot, t: number, level: number, diag: number) {
     }
   }
   // Fine hatch ticks on a ring, drawn over a little more than half of it.
-  ctx.strokeStyle = `rgba(${WIND_FIBRE}, 0.5)`;
+  ctx.strokeStyle = `rgba(${WIND_FIBRE}, 0.35)`;
   ctx.lineWidth = Math.max(1, 0.001 * diag);
   const ring = 0.36 * diag;
   ctx.beginPath();
@@ -1583,17 +1603,17 @@ function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
     const person = withPerson && vortexMasked;
     if (step.swirl > 0 || person) {
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(vortexGrid(frame, step, pivot, person), 0, 0, width, height);
+      ctx.drawImage(vortexGrid(frame, t, step, pivot, person), 0, 0, width, height);
       warped = true;
     }
     ctx.restore();
   }
   const diag = Math.hypot(width, height);
-  const dotR = DOT_SIZE * pivot.radius;
+  const dotR = INK_FROM * pivot.radius;
   ctx.save();
   if (step.lines > 0) {
     ctx.globalAlpha = step.lines;
-    ctx.strokeStyle = "rgba(20, 20, 24, 0.75)";
+    ctx.strokeStyle = "rgba(20, 20, 24, 0.5)";
     ctx.lineCap = "round";
     ctx.lineWidth = Math.max(1, 0.0025 * height);
     for (let k = 0; k < INK_ARMS; k++) {
@@ -1604,14 +1624,9 @@ function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
   }
   if (step.blades > 0) drawWind(pivot, t, step.blades, diag);
   if (step.dot > 0) {
-    ctx.globalAlpha = step.dot;
-    ctx.beginPath();
-    ctx.arc(pivot.x, pivot.y, dotR, 0, Math.PI * 2);
-    ctx.fillStyle = "rgb(8, 6, 12)";
-    ctx.fill();
-    ctx.lineWidth = Math.max(1, 0.2 * dotR);
-    ctx.strokeStyle = "rgba(235, 230, 220, 0.8)";
-    ctx.stroke();
+    // The eye stays at the heart of the vortex, over the twisted person, until they are gone.
+    const r = EYE_IN_HOLE * MASK_HOLE * pivot.radius;
+    drawSharingan({ x: pivot.x, y: pivot.y, radius: r, alpha: step.dot, contour: ovalContour(pivot, 0.95 * MASK_HOLE * pivot.radius, 0.76 * MASK_HOLE * pivot.radius) }, vortexSpin, 1);
   }
   ctx.restore();
   // Only the warp frames count toward the lite switch: the mask-only and room-only frames cost next to nothing.
