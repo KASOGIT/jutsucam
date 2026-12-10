@@ -3,9 +3,13 @@ import manifest from "../src/manifest.json";
 import { firefoxManifest } from "../src/core/firefoxManifest";
 
 describe("firefoxManifest", () => {
-  it("adds the gecko add-on id and Firefox 130 as the minimum", () => {
+  it("adds the gecko add-on id, Firefox 130 as the minimum and declares no data collection (required by AMO)", () => {
     expect(firefoxManifest(manifest).browser_specific_settings).toEqual({
-      gecko: { id: "jutsucam@kasogit", strict_min_version: "130.0" },
+      gecko: {
+        id: "jutsucam@kasogit",
+        strict_min_version: "130.0",
+        data_collection_permissions: { required: ["none"] },
+      },
     });
   });
 
