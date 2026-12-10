@@ -1,7 +1,6 @@
 import { build } from "esbuild";
 import { existsSync } from "node:fs";
 import { copyFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { firefoxManifest } from "../src/core/firefoxManifest.ts";
 
 const WASM = "node_modules/@mediapipe/tasks-vision/wasm";
 // `--firefox` writes the Firefox package into dist-firefox/; the Chrome one goes to dist/.
@@ -26,6 +25,8 @@ await build({
   define: { "import.meta.url": "self.location.href" },
 });
 if (firefox) {
+  // Imported only here: loading a .ts file needs Node's type stripping (22.18+), the Chrome build does not.
+  const { firefoxManifest } = await import("../src/core/firefoxManifest.ts");
   const manifest = JSON.parse(await readFile("src/manifest.json", "utf8"));
   await writeFile(`${out}/manifest.json`, `${JSON.stringify(firefoxManifest(manifest), null, 2)}\n`);
 } else {

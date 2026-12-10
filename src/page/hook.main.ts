@@ -168,8 +168,10 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
 }
 
 // Firefox has no MediaStreamTrackProcessor or MediaStreamTrackGenerator on window: a detached video
-// plays the raw track, each new camera frame goes through the engine, and the frame to show is drawn
-// on a canvas whose capture stream is the output track.
+// plays the raw track, each camera frame goes through the engine, and the frame to show is drawn on a
+// canvas whose capture track is the output. requestVideoFrameCallback runs with page rendering, which
+// Firefox throttles in a hidden tab, so a timer takes over while the tab is hidden; captureStream(0)
+// with requestFrame() captures each draw instead of waiting for a rendering tick.
 function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
   const engine = createEngineStep();
   const video = document.createElement("video");
@@ -177,34 +179,61 @@ function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
   video.playsInline = true;
   video.srcObject = new MediaStream([raw]);
   const canvas = document.createElement("canvas");
-  const { width = 640, height = 480 } = raw.getSettings();
+  const { width = 640, height = 480, frameRate = 30 } = raw.getSettings();
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d")!;
-  const [output] = canvas.captureStream().getVideoTracks();
+  const output = canvas.captureStream(0).getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+  // The hook replaces stop() on the output; keep the native one so close() really ends the track.
+  const stopOutput = output.stop.bind(output);
   let closed = false;
-  let handle = 0;
+  let callback = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const onVideoFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
-    if (closed) return;
-    handle = video.requestVideoFrameCallback(onVideoFrame);
-    const frame = engine.step(new VideoFrame(video, { timestamp: Math.round(meta.mediaTime * 1e6) }));
-    if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-      canvas.width = frame.displayWidth;
-      canvas.height = frame.displayHeight;
+  const draw = () => {
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    const frame = engine.step(new VideoFrame(video, { timestamp: Math.round(performance.now() * 1000) }));
+    try {
+      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+        canvas.width = frame.displayWidth;
+        canvas.height = frame.displayHeight;
+      }
+      ctx.drawImage(frame, 0, 0);
+      output.requestFrame();
+    } finally {
+      frame.close();
     }
-    ctx.drawImage(frame, 0, 0);
-    frame.close();
   };
-  handle = video.requestVideoFrameCallback(onVideoFrame);
+  const next = () => {
+    if (closed) return;
+    draw();
+    schedule();
+  };
+  const schedule = () => {
+    if (document.hidden) timer = setTimeout(next, 1000 / frameRate);
+    else callback = video.requestVideoFrameCallback(next);
+  };
+  const unschedule = () => {
+    clearTimeout(timer);
+    video.cancelVideoFrameCallback(callback);
+  };
+  const onVisibility = () => {
+    if (closed) return;
+    unschedule();
+    schedule();
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  schedule();
   video.play().catch((err) => log.error("camera video did not play, the output stays blank", err));
 
   return {
     output,
     close() {
       closed = true;
-      video.cancelVideoFrameCallback(handle);
+      unschedule();
+      document.removeEventListener("visibilitychange", onVisibility);
       video.srcObject = null;
+      stopOutput();
       engine.close();
     },
   };
