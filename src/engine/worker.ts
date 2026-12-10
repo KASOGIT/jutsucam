@@ -255,6 +255,7 @@ let vortexSampleMs = -Infinity;
 let vortexRoomPixels: Uint8ClampedArray | null = null;
 let vortexRoomSource: OffscreenCanvas | null = null;
 let vortexRoomAtMs = -Infinity;
+let lacquerGrain: OffscreenCanvas | undefined;
 const vortexRoom = new OffscreenCanvas(1, 1);
 const vortexRoomCtx = vortexRoom.getContext("2d", { willReadFrequently: true })!;
 const vortexPerson = new OffscreenCanvas(1, 1);
@@ -1196,17 +1197,22 @@ const INK_SPIN = 0.004;
 const BLADE_SIZE = 0.35;
 const BLADE_SPIN = 0.006;
 const DOT_SIZE = 1.5;
-// The spiral mask: bone white with indigo ink, never orange.
-const MASK_FILL = "#EDE6DA";
-const MASK_INK = "#2B2F6B";
+// The spiral mask: deep red lacquer with black carved grooves, lit from the top left. Never orange.
+const LACQUER_LIGHT = "#E04A3C";
+const LACQUER_MID = "#A8182A";
+const LACQUER_RIM = "#3E0610";
+const GROOVE = "#100306";
+const GROOVE_SHADOW = "rgba(20, 0, 4, 0.75)";
+const GROOVE_LIGHT = "rgba(255, 160, 140, 0.45)";
 const MASK_HOLE = 1.3;
 const MASK_TURNS = 3;
 const MASK_REACH = 0.9;
-const MASK_STROKE = 0.015;
+// The groove's width as a share of the face width.
+const MASK_GROOVE = 0.03;
 const MASK_CHEEK = 50;
+const GRAIN_SIZE = 96;
 const PIVOT_FALLBACK = 0.02;
 const PIVOT_HEAD = 0.35;
-const MASK_HOLE_FILL = "rgb(14, 12, 18)";
 
 function resetVortex() {
   vortexPivot = null;
@@ -1227,45 +1233,119 @@ function readVortexFace(landmarks: NormalizedLandmark[]) {
   vortexPivot = pickPivot(sharinganEyes(landmarks, width, height, 1)) ?? vortexPivot;
 }
 
-// The spiral mask over the face: a bone white shell with a hole at the left eye, one inked spiral around it
-// and two marks on the right cheek. Drawn in g's pixels, scale times the canvas's.
+// The lacquer's grain: fine noise with faint horizontal brush streaks, tiled over the mask.
+function grainTile(): OffscreenCanvas {
+  if (lacquerGrain) return lacquerGrain;
+  lacquerGrain = new OffscreenCanvas(GRAIN_SIZE, GRAIN_SIZE);
+  const g = lacquerGrain.getContext("2d")!;
+  const img = g.createImageData(GRAIN_SIZE, GRAIN_SIZE);
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const streak = Array.from({ length: GRAIN_SIZE }, () => rand() - 0.5);
+  for (let y = 0; y < GRAIN_SIZE; y++) {
+    for (let x = 0; x < GRAIN_SIZE; x++) {
+      const v = 128 + 70 * (rand() - 0.5) + 60 * streak[y];
+      const i = (y * GRAIN_SIZE + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return lacquerGrain;
+}
+
+// A line carved into the lacquer: the lit lower wall, the shadowed upper wall, then the dark bottom.
+function carve(g: OffscreenCanvasRenderingContext2D, path: Path2D, width: number) {
+  const off = 0.35 * width;
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  g.save();
+  g.translate(off, off);
+  g.strokeStyle = GROOVE_LIGHT;
+  g.lineWidth = 1.5 * width;
+  g.stroke(path);
+  g.restore();
+  g.save();
+  g.translate(-off, -off);
+  g.strokeStyle = GROOVE_SHADOW;
+  g.lineWidth = 1.4 * width;
+  g.stroke(path);
+  g.restore();
+  g.strokeStyle = GROOVE;
+  g.lineWidth = width;
+  g.stroke(path);
+}
+
+// The spiral mask over the face: a red lacquer shell, shaded like a moulded surface, with grain, a gloss on the
+// forehead and a dark hole at the left eye, one spiral groove carved around it and two carved marks on the right
+// cheek. Drawn in g's pixels, scale times the canvas's.
 function drawSpiralMask(g: OffscreenCanvasRenderingContext2D, scale: number, alpha: number) {
   if (!vortexOutline || !vortexPivot || alpha <= 0) return;
-  const xs = vortexOutline.map((p) => p.x);
-  const ys = vortexOutline.map((p) => p.y);
-  const faceW = (Math.max(...xs) - Math.min(...xs)) * scale;
-  const faceR = ((Math.max(...ys) - Math.min(...ys)) / 2) * scale;
+  const xs = vortexOutline.map((p) => p.x * scale);
+  const ys = vortexOutline.map((p) => p.y * scale);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const faceW = x1 - x0;
+  const faceR = (y1 - y0) / 2;
+  const mid = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
   const eye = { x: vortexPivot.x * scale, y: vortexPivot.y * scale };
   const hole = vortexPivot.radius * MASK_HOLE * scale;
+  const groove = Math.max(1, MASK_GROOVE * faceW);
   const shell = new Path2D();
-  vortexOutline.forEach((p, i) => (i ? shell.lineTo(p.x * scale, p.y * scale) : shell.moveTo(p.x * scale, p.y * scale)));
+  xs.forEach((x, i) => (i ? shell.lineTo(x, ys[i]) : shell.moveTo(x, ys[i])));
   shell.closePath();
-  shell.ellipse(eye.x, eye.y, hole, hole * 0.8, 0, 0, Math.PI * 2);
   g.save();
   g.globalAlpha = alpha;
-  g.fillStyle = MASK_FILL;
-  g.fill(shell, "evenodd");
-  g.fillStyle = MASK_HOLE_FILL;
-  g.beginPath();
-  g.ellipse(eye.x, eye.y, hole, hole * 0.8, 0, 0, Math.PI * 2);
-  g.fill();
-  g.clip(shell, "evenodd");
-  g.strokeStyle = MASK_INK;
-  g.lineCap = "round";
-  g.lineWidth = Math.max(1, MASK_STROKE * faceW);
-  g.beginPath();
-  spiralPoints(eye, hole, MASK_REACH * faceR, MASK_TURNS, 120).forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
-  g.stroke();
+  g.clip(shell);
+  // The moulded shell: lit from the top left, falling into dark at the rim.
+  const body = g.createRadialGradient(mid.x - 0.25 * faceW, mid.y - 0.3 * faceR, 0.05 * faceR, mid.x, mid.y, 1.15 * faceR);
+  body.addColorStop(0, LACQUER_LIGHT);
+  body.addColorStop(0.55, LACQUER_MID);
+  body.addColorStop(1, LACQUER_RIM);
+  g.fillStyle = body;
+  g.fill(shell);
+  // A dark ridge down the nose line and cheekbone shadows give the shell its relief.
+  const relief = g.createLinearGradient(x0, 0, x1, 0);
+  relief.addColorStop(0, "rgba(30, 0, 6, 0.45)");
+  relief.addColorStop(0.3, "rgba(30, 0, 6, 0)");
+  relief.addColorStop(0.7, "rgba(30, 0, 6, 0)");
+  relief.addColorStop(1, "rgba(30, 0, 6, 0.55)");
+  g.fillStyle = relief;
+  g.fill(shell);
+  g.globalCompositeOperation = "overlay";
+  g.globalAlpha = alpha * 0.35;
+  g.fillStyle = g.createPattern(grainTile(), "repeat")!;
+  g.fill(shell);
+  g.globalCompositeOperation = "source-over";
+  g.globalAlpha = alpha;
+  carve(g, new Path2D(spiralPoints(eye, hole * 1.15, MASK_REACH * faceR, MASK_TURNS, 140).reduce((d, p, i) => `${d}${i ? "L" : "M"}${p.x},${p.y}`, "")), groove);
   if (vortexCheek) {
     const c = { x: vortexCheek.x * scale, y: vortexCheek.y * scale };
     const mark = 0.06 * faceW;
-    g.beginPath();
-    for (const dy of [-0.4, 0.4]) {
-      g.moveTo(c.x - mark, c.y + dy * mark);
-      g.lineTo(c.x + mark, c.y + dy * mark - 0.3 * mark);
+    const marks = new Path2D();
+    for (const dy of [-0.5, 0.5]) {
+      marks.moveTo(c.x - mark, c.y + dy * mark);
+      marks.lineTo(c.x + mark, c.y + dy * mark - 0.3 * mark);
     }
-    g.stroke();
+    carve(g, marks, 0.8 * groove);
   }
+  // The eye hole: a raised lip, lit below and shadowed above, around the dark.
+  const lip = new Path2D();
+  lip.ellipse(eye.x, eye.y, hole, hole * 0.8, 0, 0, Math.PI * 2);
+  carve(g, lip, 0.8 * groove);
+  g.fillStyle = GROOVE;
+  g.fill(lip);
+  // The gloss: a soft highlight on the forehead and a thin one along the upper rim.
+  g.globalCompositeOperation = "screen";
+  const gloss = g.createRadialGradient(mid.x - 0.2 * faceW, y0 + 0.28 * faceR, 0, mid.x - 0.2 * faceW, y0 + 0.28 * faceR, 0.45 * faceR);
+  gloss.addColorStop(0, "rgba(255, 220, 210, 0.55)");
+  gloss.addColorStop(1, "rgba(255, 220, 210, 0)");
+  g.fillStyle = gloss;
+  g.fill(shell);
+  g.globalCompositeOperation = "source-over";
+  // The rim: a dark inner edge, half the stroke inside the clip.
+  g.strokeStyle = "rgba(20, 0, 4, 0.7)";
+  g.lineWidth = 2.5 * groove;
+  g.stroke(shell);
   g.restore();
 }
 
