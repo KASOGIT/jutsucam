@@ -37,6 +37,13 @@ describe("canStart", () => {
     expect(canStart("dustCube", { plate: true, segmenter: true, hands: false, face: true })).toBe(false);
   });
 
+  it("needs the segmenter, the face and the empty room for the vortex vanish", () => {
+    expect(canStart("vortexVanish", { plate: true, segmenter: true, hands: false, face: true })).toBe(true);
+    expect(canStart("vortexVanish", { plate: false, segmenter: true, hands: true, face: true })).toBe(false);
+    expect(canStart("vortexVanish", { plate: true, segmenter: false, hands: true, face: true })).toBe(false);
+    expect(canStart("vortexVanish", { plate: true, segmenter: true, hands: true, face: false })).toBe(false);
+  });
+
   it("needs both the segmenter and the face model for the hologram", () => {
     expect(canStart("hologram", { ...none, segmenter: true, face: true })).toBe(true);
     expect(canStart("hologram", { plate: true, segmenter: false, hands: true, face: true })).toBe(false);

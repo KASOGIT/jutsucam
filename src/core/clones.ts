@@ -48,6 +48,8 @@ export function canStart(jutsu: JutsuId, ready: Ready): boolean {
       return ready.segmenter && ready.face;
     case "dustCube":
       return ready.hands && ready.plate;
+    case "vortexVanish":
+      return ready.segmenter && ready.face && ready.plate;
   }
 }
 

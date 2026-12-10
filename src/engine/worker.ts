@@ -24,6 +24,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
+import { createVortexController, maskOutline, pickPivot, type Pivot, ribbonAlpha, spiralPoints, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
 import { SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
@@ -242,6 +243,31 @@ let cubeShards: Shard[] | null = null;
 let cubeShatterMs: number | null = null;
 let dustMs: number[] = [];
 let dustLite = false;
+// Vortex vanish: the eye it turns about and the face, frozen while no face model runs; the warp grid's layers.
+const vortex = createVortexController();
+let vortexPivot: Pivot | null = null;
+let vortexOutline: Point[] | null = null;
+let vortexCheek: Point | null = null;
+// The left eye seen through the mask, and the spin of its pinwheel.
+let vortexEye: SharinganEye | null = null;
+let vortexSpin = 0;
+// Whether cutMask holds a mask from this cast, and when the last one was taken.
+let vortexMasked = false;
+let vortexSampleMs = -Infinity;
+// The plate at grid size, with the canvas and colour rebuild it came from.
+let vortexRoomPixels: Uint8ClampedArray | null = null;
+let vortexRoomSource: OffscreenCanvas | null = null;
+let vortexRoomAtMs = -Infinity;
+let lacquerGrain: OffscreenCanvas | undefined;
+const vortexRoom = new OffscreenCanvas(1, 1);
+const vortexRoomCtx = vortexRoom.getContext("2d", { willReadFrequently: true })!;
+const vortexPerson = new OffscreenCanvas(1, 1);
+const vortexPersonCtx = vortexPerson.getContext("2d", { willReadFrequently: true })!;
+const vortexOut = new OffscreenCanvas(1, 1);
+const vortexOutCtx = vortexOut.getContext("2d")!;
+let vortexPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
+let vortexMs: number[] = [];
+let vortexLite = false;
 
 let lastState = "IDLE";
 let tomoeSpin = createTomoeSpin();
@@ -270,7 +296,9 @@ function resetSession() {
   fireLite = false;
   holoLite = false;
   dustLite = false;
+  vortexLite = false;
   resetDustCube();
+  resetVortex();
   latched = "crowVanish";
   resetClones();
   fps = createFpsCounter();
@@ -284,6 +312,7 @@ function resetSession() {
   fireMs = [];
   holoMs = [];
   dustMs = [];
+  vortexMs = [];
   boltOrigins = null;
   crows = null;
   feathers = null;
@@ -708,57 +737,57 @@ function drawFlare(eye: SharinganEye, flare: number) {
   ctx.restore();
 }
 
-// Iris clipped to the eye opening so the lids cover it: red disk, dark rims, pupil, three tomoe.
-function drawSharingan(eye: SharinganEye, angle: number, morph: number) {
+// Iris clipped to the eye opening so the lids cover it, drawn on g (the frame by default): red disk, dark rims, pupil, three tomoe.
+function drawSharingan(eye: SharinganEye, angle: number, morph: number, g: OffscreenCanvasRenderingContext2D = ctx) {
   const { x, y, radius: r } = eye;
   if (r < 1) return;
-  ctx.save();
-  ctx.beginPath();
-  eye.contour.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  ctx.closePath();
-  ctx.clip();
-  ctx.globalAlpha = eye.alpha;
-  const iris = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.save();
+  g.beginPath();
+  eye.contour.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+  g.closePath();
+  g.clip();
+  g.globalAlpha = eye.alpha;
+  const iris = g.createRadialGradient(x, y, 0, x, y, r);
   iris.addColorStop(0, "#ff2a2a");
   iris.addColorStop(0.75, "#c00010");
   iris.addColorStop(1, "#4a0004");
-  ctx.fillStyle = iris;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#140000";
-  ctx.lineWidth = r * 0.1;
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.95, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.lineWidth = r * 0.05;
-  ctx.fillStyle = "#050000";
+  g.fillStyle = iris;
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = "#140000";
+  g.lineWidth = r * 0.1;
+  g.beginPath();
+  g.arc(x, y, r * 0.95, 0, Math.PI * 2);
+  g.stroke();
+  g.lineWidth = r * 0.05;
+  g.fillStyle = "#050000";
   if (morph > 0) {
     // The blades grow out of the pupil as the tomoe merge into them.
-    ctx.globalAlpha = eye.alpha * morph;
+    g.globalAlpha = eye.alpha * morph;
     for (const blade of pinwheelBlades(x, y, r * (0.4 + 0.6 * morph), angle)) {
-      ctx.beginPath();
-      blade.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-      ctx.closePath();
-      ctx.fill();
+      g.beginPath();
+      blade.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+      g.closePath();
+      g.fill();
     }
   }
   const tomoeAlpha = eye.alpha * (1 - morph);
   // The tomoe and their ring slide in toward the pupil as they merge.
   const rr = r * (1 - 0.6 * morph);
-  ctx.globalAlpha = tomoeAlpha * 0.7;
-  ctx.beginPath();
-  ctx.arc(x, y, rr * TOMOE_RING, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.globalAlpha = eye.alpha;
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.25, 0, Math.PI * 2);
-  ctx.fill();
+  g.globalAlpha = tomoeAlpha * 0.7;
+  g.beginPath();
+  g.arc(x, y, rr * TOMOE_RING, 0, Math.PI * 2);
+  g.stroke();
+  g.globalAlpha = eye.alpha;
+  g.beginPath();
+  g.arc(x, y, r * 0.25, 0, Math.PI * 2);
+  g.fill();
   if (morph >= 1) {
-    ctx.restore();
+    g.restore();
     return;
   }
-  ctx.globalAlpha = tomoeAlpha;
+  g.globalAlpha = tomoeAlpha;
   const d = rr * 0.14;
   for (const p of tomoePoints(x, y, rr, angle)) {
     const a = Math.atan2(p.y - y, p.x - x);
@@ -766,18 +795,18 @@ function drawSharingan(eye: SharinganEye, angle: number, morph: number) {
     const back = { x: Math.sin(a), y: -Math.cos(a) };
     const tipAngle = a - 0.8;
     const tip = { x: x + rr * TOMOE_RING * 1.1 * Math.cos(tipAngle), y: y + rr * TOMOE_RING * 1.1 * Math.sin(tipAngle) };
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, d, 0, Math.PI * 2);
-    ctx.fill();
+    g.beginPath();
+    g.arc(p.x, p.y, d, 0, Math.PI * 2);
+    g.fill();
     // The comma tail trails behind the spin, curving outward along the ring.
-    ctx.beginPath();
-    ctx.moveTo(p.x + n.x * d, p.y + n.y * d);
-    ctx.quadraticCurveTo(p.x + back.x * d * 1.8 + n.x * d * 1.1, p.y + back.y * d * 1.8 + n.y * d * 1.1, tip.x, tip.y);
-    ctx.quadraticCurveTo(p.x + back.x * d * 1.2 - n.x * d * 0.4, p.y + back.y * d * 1.2 - n.y * d * 0.4, p.x - n.x * d, p.y - n.y * d);
-    ctx.closePath();
-    ctx.fill();
+    g.beginPath();
+    g.moveTo(p.x + n.x * d, p.y + n.y * d);
+    g.quadraticCurveTo(p.x + back.x * d * 1.8 + n.x * d * 1.1, p.y + back.y * d * 1.8 + n.y * d * 1.1, tip.x, tip.y);
+    g.quadraticCurveTo(p.x + back.x * d * 1.2 - n.x * d * 0.4, p.y + back.y * d * 1.2 - n.y * d * 0.4, p.x - n.x * d, p.y - n.y * d);
+    g.closePath();
+    g.fill();
   }
-  ctx.restore();
+  g.restore();
 }
 
 // Runs the segmenter on a small copy of the frame and hands over the smoothed person mask, valid
@@ -1154,6 +1183,455 @@ const VOID_RGB = [6, 6, 14];
 const CUBE_FACES = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
 // The boom's cloud: puffs around the middle, as [x, y, radius] shares of the ball's radius.
 const BOOM_PUFFS = [[0, 0, 1], [-0.35, -0.2, 0.7], [0.4, -0.25, 0.65], [0.3, 0.35, 0.7], [-0.3, 0.35, 0.6], [0, -0.45, 0.55], [0.5, 0.1, 0.5]];
+
+const VORTEX_LITE_MS = 8;
+// The warp grid: this many cells across, rows to the frame's aspect.
+const VORTEX_GRID = 384;
+const VORTEX_GRID_LITE = 256;
+const ROOM_SWIRL_R = 0.75;
+const ROOM_SWIRL_TURN = 4.5;
+const PERSON_SWIRL_R = 1.5;
+const PERSON_PINCH = 0.97;
+const PERSON_DARK = 0.85;
+const INK_ARMS = 3;
+const INK_TURNS = 1.25;
+const INK_REACH = 0.8;
+const INK_SPIN = 0.004;
+// The wind: dark smoky ribbons with torn edges sweeping round the eye, streaked with fibres, and a ring of fine
+// hatch lines, like the speed lines of a hand-drawn whirl.
+const WIND_RIBBONS = 4;
+const WIND_SPIN = 0.005;
+const WIND_STEPS = 56;
+const WIND_FILL = "38, 38, 42";
+const WIND_FIBRE = "22, 22, 26";
+const HATCH_TICKS = 54;
+// The ink arms start this many eye radii out.
+const INK_FROM = 1.5;
+// The eye seen through the mask, as a share of the hole.
+const EYE_IN_HOLE = 0.85;
+// The room's translucent wave: a ripple in the twist and pale bands, a wavelength of this share of the diagonal.
+const WAVE_LENGTH = 0.08;
+const WAVE_TURN = 0.25;
+const WAVE_LIGHT = 0.28;
+const WAVE_SPEED = 0.006;
+// The spiral mask: pale red lacquer with black carved grooves, lit from the top left. Never orange.
+const LACQUER_LIGHT = "#F2A196";
+const LACQUER_MID = "#D25A52";
+const LACQUER_RIM = "#8C2C32";
+const GROOVE = "#100306";
+const GROOVE_SHADOW = "rgba(20, 0, 4, 0.75)";
+const GROOVE_LIGHT = "rgba(255, 160, 140, 0.45)";
+const MASK_HOLE = 1.7;
+const MASK_TURNS = 3;
+const MASK_REACH = 0.9;
+// The groove's width as a share of the face width.
+const MASK_GROOVE = 0.03;
+const MASK_CHEEK = 50;
+const GRAIN_SIZE = 96;
+const EYE_SPIN = 0.003;
+const PIVOT_FALLBACK = 0.02;
+const PIVOT_HEAD = 0.35;
+
+function resetVortex() {
+  vortexPivot = null;
+  vortexOutline = null;
+  vortexCheek = null;
+  vortexEye = null;
+  vortexMasked = false;
+  vortexSampleMs = -Infinity;
+  vortexRoomPixels = null;
+  vortexRoomSource = null;
+}
+
+// The face oval, the eye and the right cheek in canvas pixels, kept for the frames that run no face model.
+function readVortexFace(landmarks: NormalizedLandmark[]) {
+  const { width, height } = canvas;
+  const px = landmarks.map((p) => ({ x: p.x * width, y: p.y * height }));
+  vortexOutline = maskOutline(px);
+  vortexCheek = px[MASK_CHEEK];
+  const eyes = sharinganEyes(landmarks, width, height, 1);
+  vortexPivot = pickPivot(eyes) ?? vortexPivot;
+  vortexEye = eyes[1] ?? vortexEye;
+}
+
+const ovalContour = (c: Point, rx: number, ry: number): Point[] => Array.from({ length: 32 }, (_, i) => ({ x: c.x + rx * Math.cos((i * Math.PI) / 16), y: c.y + ry * Math.sin((i * Math.PI) / 16) }));
+
+// The lacquer's grain: fine noise with faint horizontal brush streaks, tiled over the mask.
+function grainTile(): OffscreenCanvas {
+  if (lacquerGrain) return lacquerGrain;
+  lacquerGrain = new OffscreenCanvas(GRAIN_SIZE, GRAIN_SIZE);
+  const g = lacquerGrain.getContext("2d")!;
+  const img = g.createImageData(GRAIN_SIZE, GRAIN_SIZE);
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const streak = Array.from({ length: GRAIN_SIZE }, () => rand() - 0.5);
+  for (let y = 0; y < GRAIN_SIZE; y++) {
+    for (let x = 0; x < GRAIN_SIZE; x++) {
+      const v = 128 + 70 * (rand() - 0.5) + 60 * streak[y];
+      const i = (y * GRAIN_SIZE + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return lacquerGrain;
+}
+
+// A line carved into the lacquer: the lit lower wall, the shadowed upper wall, then the dark bottom.
+function carve(g: OffscreenCanvasRenderingContext2D, path: Path2D, width: number) {
+  const off = 0.35 * width;
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  g.save();
+  g.translate(off, off);
+  g.strokeStyle = GROOVE_LIGHT;
+  g.lineWidth = 1.5 * width;
+  g.stroke(path);
+  g.restore();
+  g.save();
+  g.translate(-off, -off);
+  g.strokeStyle = GROOVE_SHADOW;
+  g.lineWidth = 1.4 * width;
+  g.stroke(path);
+  g.restore();
+  g.strokeStyle = GROOVE;
+  g.lineWidth = width;
+  g.stroke(path);
+}
+
+// The spiral mask over the face: a red lacquer shell, shaded like a moulded surface, with grain, a gloss on the
+// forehead and a dark hole at the left eye, one spiral groove carved around it and two carved marks on the right
+// cheek. Drawn in g's pixels, scale times the canvas's.
+function drawSpiralMask(g: OffscreenCanvasRenderingContext2D, scale: number, alpha: number) {
+  if (!vortexOutline || !vortexPivot || alpha <= 0) return;
+  const xs = vortexOutline.map((p) => p.x * scale);
+  const ys = vortexOutline.map((p) => p.y * scale);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const faceW = x1 - x0;
+  const faceR = (y1 - y0) / 2;
+  const mid = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+  const eye = { x: vortexPivot.x * scale, y: vortexPivot.y * scale };
+  const hole = vortexPivot.radius * MASK_HOLE * scale;
+  const groove = Math.max(1, MASK_GROOVE * faceW);
+  const shell = new Path2D();
+  xs.forEach((x, i) => (i ? shell.lineTo(x, ys[i]) : shell.moveTo(x, ys[i])));
+  shell.closePath();
+  g.save();
+  g.globalAlpha = alpha;
+  g.clip(shell);
+  // The moulded shell: lit from the top left, falling into dark at the rim.
+  const body = g.createRadialGradient(mid.x - 0.25 * faceW, mid.y - 0.3 * faceR, 0.05 * faceR, mid.x, mid.y, 1.15 * faceR);
+  body.addColorStop(0, LACQUER_LIGHT);
+  body.addColorStop(0.55, LACQUER_MID);
+  body.addColorStop(1, LACQUER_RIM);
+  g.fillStyle = body;
+  g.fill(shell);
+  // A dark ridge down the nose line and cheekbone shadows give the shell its relief.
+  const relief = g.createLinearGradient(x0, 0, x1, 0);
+  relief.addColorStop(0, "rgba(30, 0, 6, 0.35)");
+  relief.addColorStop(0.3, "rgba(30, 0, 6, 0)");
+  relief.addColorStop(0.7, "rgba(30, 0, 6, 0)");
+  relief.addColorStop(1, "rgba(30, 0, 6, 0.45)");
+  g.fillStyle = relief;
+  g.fill(shell);
+  g.globalCompositeOperation = "overlay";
+  g.globalAlpha = alpha * 0.35;
+  g.fillStyle = g.createPattern(grainTile(), "repeat")!;
+  g.fill(shell);
+  g.globalCompositeOperation = "source-over";
+  g.globalAlpha = alpha;
+  carve(g, new Path2D(spiralPoints(eye, hole * 1.15, MASK_REACH * faceR, MASK_TURNS, 140).reduce((d, p, i) => `${d}${i ? "L" : "M"}${p.x},${p.y}`, "")), groove);
+  if (vortexCheek) {
+    const c = { x: vortexCheek.x * scale, y: vortexCheek.y * scale };
+    const mark = 0.06 * faceW;
+    const marks = new Path2D();
+    for (const dy of [-0.5, 0.5]) {
+      marks.moveTo(c.x - mark, c.y + dy * mark);
+      marks.lineTo(c.x + mark, c.y + dy * mark - 0.3 * mark);
+    }
+    carve(g, marks, 0.8 * groove);
+  }
+  // The eye hole: a raised lip, lit below and shadowed above, around the dark.
+  const lip = new Path2D();
+  lip.ellipse(eye.x, eye.y, hole, hole * 0.8, 0, 0, Math.PI * 2);
+  carve(g, lip, 0.8 * groove);
+  g.fillStyle = GROOVE;
+  g.fill(lip);
+  // Through the hole, the left eye turned to the pinwheel Mangekyō, spinning.
+  if (vortexEye) {
+    const e = vortexEye;
+    drawSharingan({ x: e.x * scale, y: e.y * scale, radius: EYE_IN_HOLE * hole, alpha, contour: ovalContour(eye, 0.95 * hole, 0.76 * hole) }, vortexSpin, 1, g);
+  }
+  // The gloss: a soft highlight on the forehead and a thin one along the upper rim.
+  g.globalCompositeOperation = "screen";
+  const gloss = g.createRadialGradient(mid.x - 0.2 * faceW, y0 + 0.28 * faceR, 0, mid.x - 0.2 * faceW, y0 + 0.28 * faceR, 0.45 * faceR);
+  gloss.addColorStop(0, "rgba(255, 220, 210, 0.55)");
+  gloss.addColorStop(1, "rgba(255, 220, 210, 0)");
+  g.fillStyle = gloss;
+  g.fill(shell);
+  g.globalCompositeOperation = "source-over";
+  // The rim: a dark inner edge, half the stroke inside the clip.
+  g.strokeStyle = "rgba(20, 0, 4, 0.7)";
+  g.lineWidth = 2.5 * groove;
+  g.stroke(shell);
+  g.restore();
+}
+
+// Twirls the room and the person on a small grid: the room winds about the eye, the person twists into ribbons
+// that are pulled into it and darken. Same maths as twirl() and ribbonAlpha(), inlined for the per-pixel loop.
+function vortexGrid(frame: VideoFrame, t: number, step: VortexStep, pivot: Pivot, withPerson: boolean) {
+  const { width, height } = canvas;
+  const gw = vortexLite ? VORTEX_GRID_LITE : VORTEX_GRID;
+  const gh = Math.round((gw * height) / width);
+  const scale = gw / width;
+  const cx = pivot.x * scale;
+  const cy = pivot.y * scale;
+  const diag = Math.hypot(gw, gh);
+  sizeTo(vortexPerson, gw, gh);
+  sizeTo(vortexOut, gw, gh);
+  let room: Uint8ClampedArray | null = null;
+  if (step.swirl > 0) {
+    // The plate is still: rebuild its small copy only when its colour or the grid changes.
+    const source = hasPlate() ? matchedPlate() : null;
+    if (!vortexRoomPixels || vortexRoom.width !== gw || vortexRoom.height !== gh || vortexRoomSource !== source || vortexRoomAtMs !== matchedAtMs) {
+      sizeTo(vortexRoom, gw, gh);
+      if (source) vortexRoomCtx.drawImage(source, 0, 0, gw, gh);
+      else vortexRoomCtx.fillRect(0, 0, gw, gh);
+      vortexRoomPixels = vortexRoomCtx.getImageData(0, 0, gw, gh).data;
+      vortexRoomSource = source;
+      vortexRoomAtMs = matchedAtMs;
+    }
+    room = vortexRoomPixels;
+  }
+  let person: Uint8ClampedArray | null = null;
+  if (withPerson) {
+    vortexPersonCtx.globalCompositeOperation = "copy";
+    vortexPersonCtx.drawImage(frame, 0, 0, gw, gh);
+    vortexPersonCtx.globalCompositeOperation = "destination-in";
+    vortexPersonCtx.drawImage(cutMask, 0, 0, gw, gh);
+    vortexPersonCtx.globalCompositeOperation = "source-over";
+    drawSpiralMask(vortexPersonCtx, scale, step.mask);
+    person = vortexPersonCtx.getImageData(0, 0, gw, gh).data;
+  }
+  if (vortexPixels?.length !== gw * gh * 4) vortexPixels = new Uint8ClampedArray(gw * gh * 4);
+  const out = vortexPixels;
+  const roomR = ROOM_SWIRL_R * diag;
+  const roomTurn = ROOM_SWIRL_TURN * step.swirl;
+  // Fading the swirled copy in with the swirl, so it does not pop off over the sharp plate when the swirl ends.
+  const roomAlpha = Math.min(1, 4 * step.swirl);
+  const waveK = (2 * Math.PI) / (WAVE_LENGTH * diag);
+  const wavePhase = t * WAVE_SPEED;
+  const waveTurn = WAVE_TURN * step.swirl;
+  const waveLight = WAVE_LIGHT * step.swirl;
+  const personR = PERSON_SWIRL_R * diag;
+  const personTurn = 4 * Math.PI * step.twist;
+  const pinch = PERSON_PINCH * step.twist;
+  const ribbons = step.ribbons;
+  const shade = 1 - PERSON_DARK * step.dark;
+  for (let y = 0; y < gh; y++) {
+    for (let x = 0; x < gw; x++) {
+      const o = (y * gw + x) * 4;
+      const dx = x - cx;
+      const dy = y - cy;
+      const r = Math.sqrt(dx * dx + dy * dy);
+      let red = 0, green = 0, blue = 0, a = 0;
+      if (room && r < roomR) {
+        let sx = x, sy = y;
+        const near = 1 - r / roomR;
+        // The wave: the twist ripples with the radius, so the room bends in rings that wind with it.
+        const ripple = Math.sin(r * waveK - wavePhase);
+        if (r > 0) {
+          const turn = (roomTurn + waveTurn * ripple) * near * near;
+          const cos = Math.cos(turn), sin = Math.sin(turn);
+          sx = Math.round(cx + dx * cos - dy * sin);
+          sy = Math.round(cy + dx * sin + dy * cos);
+        }
+        if (sx >= 0 && sy >= 0 && sx < gw && sy < gh) {
+          const i = (sy * gw + sx) * 4;
+          // Pale translucent bands on the spiral, so the wave shows even on a plain wall.
+          const band = Math.sin(r * waveK * 0.5 + 2 * Math.atan2(dy, dx) - wavePhase);
+          const light = band > 0 ? waveLight * near * band * band : 0;
+          red = room[i] + (255 - room[i]) * light;
+          green = room[i + 1] + (255 - room[i + 1]) * light;
+          blue = room[i + 2] + (255 - room[i + 2]) * light;
+          a = near * roomAlpha;
+        }
+      }
+      if (person) {
+        let sx = x, sy = y;
+        if (personTurn > 0 && r > 0 && r < personR) {
+          const f = (1 - r / personR) ** 2;
+          const k = 1 + (pinch * f) / (1 - pinch);
+          const cos = Math.cos(personTurn * f), sin = Math.sin(personTurn * f);
+          sx = Math.round(cx + (dx * cos - dy * sin) * k);
+          sy = Math.round(cy + (dx * sin + dy * cos) * k);
+        }
+        if (sx >= 0 && sy >= 0 && sx < gw && sy < gh) {
+          const i = (sy * gw + sx) * 4;
+          let pa = person[i + 3] / 255;
+          if (pa > 0 && ribbons > 0) pa *= ribbonAlpha(dx, dy, ribbons);
+          if (pa > 0) {
+            // Person over room, both straight alpha.
+            const total = pa + a * (1 - pa);
+            red = (person[i] * shade * pa + red * a * (1 - pa)) / total;
+            green = (person[i + 1] * shade * pa + green * a * (1 - pa)) / total;
+            blue = (person[i + 2] * shade * pa + blue * a * (1 - pa)) / total;
+            a = total;
+          }
+        }
+      }
+      out[o] = red;
+      out[o + 1] = green;
+      out[o + 2] = blue;
+      out[o + 3] = a * 255;
+    }
+  }
+  vortexOutCtx.putImageData(new ImageData(out, gw, gh), 0, 0);
+  return vortexOut;
+}
+
+// Ragged smoky ribbons and fine hatch lines whirling round the eye.
+function drawWind(c: Pivot, t: number, level: number, diag: number) {
+  const spin = t * WIND_SPIN;
+  const at = (r: number, a: number) => ({ x: c.x + r * Math.cos(a), y: c.y + r * Math.sin(a) });
+  ctx.save();
+  ctx.lineCap = "round";
+  for (let k = 0; k < WIND_RIBBONS; k++) {
+    const phase = (k * 2 * Math.PI) / WIND_RIBBONS + spin * (1 + 0.15 * (k % 2));
+    const r0 = (0.04 + 0.03 * (k % 2)) * diag;
+    const r1 = (0.3 + 0.06 * (k % 3)) * diag;
+    const span = (1.1 + 0.15 * (k % 3)) * Math.PI;
+    const thick = (0.022 + 0.01 * ((k * 2) % 3)) * diag;
+    const outer: Point[] = [];
+    const inner: Point[] = [];
+    for (let i = 0; i <= WIND_STEPS; i++) {
+      const u = i / WIND_STEPS;
+      const a = phase + span * u;
+      const r = r0 + (r1 - r0) * u;
+      const w = thick * Math.sin(Math.PI * u) ** 0.7;
+      // Torn edges: two out-of-step ripples on each side, drifting with time.
+      const jagOut = 0.35 * Math.sin(u * 41 + k * 5 + t * 0.012) + 0.2 * Math.sin(u * 97 + k * 13);
+      const jagIn = 0.3 * Math.sin(u * 53 + k * 7 - t * 0.01) + 0.2 * Math.sin(u * 83 + k * 3);
+      outer.push(at(r + w * (0.5 + 0.5 * jagOut), a));
+      inner.push(at(r - w * (0.5 + 0.4 * jagIn), a));
+    }
+    ctx.globalAlpha = level;
+    ctx.fillStyle = `rgba(${WIND_FILL}, 0.62)`;
+    ctx.beginPath();
+    outer.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    for (let i = inner.length - 1; i >= 0; i--) ctx.lineTo(inner[i].x, inner[i].y);
+    ctx.closePath();
+    ctx.fill();
+    // Fibres trailing past the ribbon's tail, like streaks of blown dust.
+    ctx.strokeStyle = `rgba(${WIND_FIBRE}, 0.55)`;
+    for (const f of [-0.5, 0.6]) {
+      ctx.lineWidth = Math.max(1, 0.0015 * diag);
+      ctx.beginPath();
+      for (let i = 0; i <= WIND_STEPS; i++) {
+        const u = 0.15 + (i / WIND_STEPS) * (1.0 + 0.1 * f);
+        const r = r0 + (r1 - r0) * u + f * thick * 0.5;
+        const p = at(r, phase + span * u);
+        if (i) ctx.lineTo(p.x, p.y);
+        else ctx.moveTo(p.x, p.y);
+      }
+      ctx.stroke();
+    }
+  }
+  // Fine hatch ticks on a ring, drawn over a little more than half of it.
+  ctx.strokeStyle = `rgba(${WIND_FIBRE}, 0.35)`;
+  ctx.lineWidth = Math.max(1, 0.001 * diag);
+  const ring = 0.36 * diag;
+  ctx.beginPath();
+  for (let i = 0; i < HATCH_TICKS; i++) {
+    const a = -spin * 0.6 + (i / HATCH_TICKS) * 1.2 * Math.PI;
+    const len = (0.02 + 0.015 * Math.abs(Math.sin(i * 2.3))) * diag;
+    const p = at(ring, a);
+    const q = at(ring + len, a + 0.04);
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(q.x, q.y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+// The person is masked, then twisted into a vortex about the left eye and sucked into a dark dot as ink lines
+// and pale blades whirl and the room swirls; the empty room holds until the recast runs it back.
+function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
+  if (step.mask <= 0 && step.plate <= 0) return;
+  const withPerson = step.plate > 0 && step.ribbons < 1;
+  // The cut-out feeds the warp; while the face shows it only places a pivot (when no face is found) and samples
+  // the room's light for the plate, which needs no more than one mask per colour rebuild.
+  const sample = step.face && (!vortexPivot || t - vortexSampleMs >= GAIN_REBUILD_MS);
+  if (segmenter && (withPerson || sample)) {
+    try {
+      segmentMask(frame, t, (confidence, mask) => {
+        sizeTo(cutMask, mask.width, mask.height);
+        cutPixels = cutoutAlpha(confidence, cutPixels);
+        cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
+        personAt = personBox(confidence, mask.width, mask.height);
+        if (hasPlate()) readGain(confidence, mask, GAIN_REBUILD_MS);
+        vortexMasked = true;
+        vortexSampleMs = t;
+      });
+    } catch (err) {
+      logError(`segmenter failed, vortex off: ${err}`);
+      dispose(segmenter);
+      segmenter = null;
+    }
+  }
+  const landmarks = step.face ? faceLandmarks(frame, t) : null;
+  const start = performance.now();
+  const { width, height } = canvas;
+  if (landmarks) readVortexFace(landmarks);
+  vortexSpin = t * EYE_SPIN;
+  if (!vortexPivot && personAt) {
+    const s = width / cutMask.width;
+    vortexPivot = { x: ((personAt.x0 + personAt.x1) / 2) * s, y: personAt.y0 * s, radius: PIVOT_FALLBACK * height };
+  }
+  // Neither a face nor a person seen in the charge: turn about where a head usually is.
+  const pivot = vortexPivot ?? { x: width / 2, y: PIVOT_HEAD * height, radius: PIVOT_FALLBACK * height };
+  // The mask sits on the live face while the live frame shows; under the room it rides the twisted person.
+  if (step.plate < 1) drawSpiralMask(ctx, 1, step.mask);
+  let warped = false;
+  if (step.plate > 0) {
+    ctx.save();
+    ctx.globalAlpha = step.plate;
+    ctx.fillStyle = "#000";
+    if (hasPlate()) ctx.drawImage(matchedPlate(), 0, 0, width, height);
+    else ctx.fillRect(0, 0, width, height);
+    // A frame the segmenter returned no mask for reuses the last one, so the person does not flicker out.
+    const person = withPerson && vortexMasked;
+    if (step.swirl > 0 || person) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(vortexGrid(frame, t, step, pivot, person), 0, 0, width, height);
+      warped = true;
+    }
+    ctx.restore();
+  }
+  const diag = Math.hypot(width, height);
+  const dotR = INK_FROM * pivot.radius;
+  ctx.save();
+  if (step.lines > 0) {
+    ctx.globalAlpha = step.lines;
+    ctx.strokeStyle = "rgba(20, 20, 24, 0.5)";
+    ctx.lineCap = "round";
+    ctx.lineWidth = Math.max(1, 0.0025 * height);
+    for (let k = 0; k < INK_ARMS; k++) {
+      ctx.beginPath();
+      spiralPoints(pivot, dotR, INK_REACH * diag, INK_TURNS, 60, (k * 2 * Math.PI) / INK_ARMS + t * INK_SPIN).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.stroke();
+    }
+  }
+  if (step.blades > 0) drawWind(pivot, t, step.blades, diag);
+  if (step.dot > 0) {
+    // The eye stays at the heart of the vortex, over the twisted person, until they are gone.
+    const r = EYE_IN_HOLE * MASK_HOLE * pivot.radius;
+    drawSharingan({ x: pivot.x, y: pivot.y, radius: r, alpha: step.dot, contour: ovalContour(pivot, 0.95 * MASK_HOLE * pivot.radius, 0.76 * MASK_HOLE * pivot.radius) }, vortexSpin, 1);
+  }
+  ctx.restore();
+  // Only the warp frames count toward the lite switch: the mask-only and room-only frames cost next to nothing.
+  if (warped) vortexMs.push(performance.now() - start);
+}
 
 function resetDustCube() {
   cubeHands.reset();
@@ -1899,7 +2377,7 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
   }
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
-  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram" && jutsu !== "dustCube") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram" && jutsu !== "dustCube" && jutsu !== "vortexVanish") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
   const now = performance.now();
@@ -2041,9 +2519,10 @@ const CUES: Record<JutsuId, [SoundCue, SoundCue]> = {
   fireball: ["fireball", "fireballEnd"],
   hologram: ["hologram", "hologramEnd"],
   dustCube: ["dustCube", "dustCubeEnd"],
+  vortexVanish: ["vortex", "vortexEnd"],
 };
 // Played as the charge starts, for the jutsus that have one.
-const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge", dustCube: "dustCubeCharge" };
+const CHARGE_CUES: Partial<Record<JutsuId, SoundCue>> = { fireball: "fireballCharge", dustCube: "dustCubeCharge", vortexVanish: "vortexCharge" };
 
 function draw(frame: VideoFrame, t: number) {
   if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
@@ -2058,6 +2537,7 @@ function draw(frame: VideoFrame, t: number) {
     subPuffs = null;
     resetFireball();
     resetDustCube();
+    resetVortex();
   }
   const { width, height } = canvas;
   ctx.drawImage(frame, 0, 0, width, height);
@@ -2073,8 +2553,8 @@ function draw(frame: VideoFrame, t: number) {
   // The dust cube starts only from a recorded gesture, so the gestures already run them while it forms and aims.
   const needHands = recording !== null || (latched === "lightningBlade" && !idle);
   const gesturesOn = Object.keys(templates).length > 0;
-  // The dust cube's person stays gone until the recast, minutes perhaps: wait for it at the idle rate.
-  const waiting = idle || (lastState === "VANISHED" && latched === "dustCube");
+  // The dust cube's and the vortex's person stays gone until the recast, minutes perhaps: wait for it at the idle rate.
+  const waiting = idle || (lastState === "VANISHED" && (latched === "dustCube" || latched === "vortexVanish"));
   const runHands = needHands || (gesturesOn && (!waiting || t - lastHandRunMs >= IDLE_HAND_MS));
   if (runHands) lastHandRunMs = t;
   const hands = runHands ? handPoints(frame, t) : [];
@@ -2098,6 +2578,7 @@ function draw(frame: VideoFrame, t: number) {
   const fireStep = fireball.update(state, t);
   const holoStep = hologram.update(state, t);
   const cubeStep = dustCube.update(state, t);
+  const vortexStep = vortex.update(state, t);
   if (state !== lastState) {
     stateSinceMs = t;
     dissolveLock.reset();
@@ -2125,6 +2606,7 @@ function draw(frame: VideoFrame, t: number) {
       holoBox = null;
       holoFace = null;
       resetDustCube();
+      resetVortex();
     }
     const volume = cueVolume(settings.sound);
     const chargeCue = state === "CHARGING" ? CHARGE_CUES[latched] : undefined;
@@ -2153,6 +2635,8 @@ function draw(frame: VideoFrame, t: number) {
     drawHologram(frame, t, holoStep);
   } else if (latched === "dustCube") {
     drawDustCube(t, cubeStep, hands, gesture !== null);
+  } else if (latched === "vortexVanish") {
+    drawVortex(frame, t, vortexStep);
   } else {
     drawCrowVanish(frame, t, state, effect);
   }
@@ -2176,7 +2660,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   if (crowsOn) drawSprites(effect, state === "REAPPEAR");
 }
 
-const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire", hologram: "holo", dustCube: "cube" };
+const JUTSU_SHORT: Record<RecordedJutsu, string> = { crowVanish: "vanish", shadowClones: "clones", lightningBlade: "blade", substitution: "subst", fireball: "fire", hologram: "holo", dustCube: "cube", vortexVanish: "vortex" };
 
 // Probe readout for the recorded gestures: live hand count, then per recording its hand count, the
 // distance to the live pose and the longest stretch in the last 5 s where the live count differed.
@@ -2209,7 +2693,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
   ctx.fillText(`JUTSUCAM (${mode})  ${shownFps} fps`, 40, height - 40);
   ctx.font = "bold 64px sans-serif";
   ctx.fillStyle = state === "IDLE" ? "white" : "red";
-  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : latched === "dustCube" ? "CUBE " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution" && latched !== "dustCube") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
+  ctx.fillText(`${latched === "shadowClones" ? "CLONES " : latched === "lightningBlade" ? "BLADE " : latched === "substitution" ? "SUBST " : latched === "fireball" ? "FIRE " : latched === "hologram" ? "HOLO " : latched === "dustCube" ? "CUBE " : latched === "vortexVanish" ? "VORTEX " : ""}${state}${sealed ? "  SEAL" : ""}${(latched !== "crowVanish" && latched !== "substitution" && latched !== "dustCube" && latched !== "vortexVanish") || hasPlate() ? "" : plate ? "  PLATE ASPECT" : "  NO PLATE"}`, 40, 90);
   ctx.font = "bold 40px monospace";
   ctx.fillStyle = "yellow";
   ctx.fillText(templates.crowVanish ? "sign replaced by gesture" : shownSign ? `sign ${signName(shownSign.classId)} ${shownSign.score.toFixed(2)}` : `sign model ${signerState}`, 40, 150);
@@ -2229,7 +2713,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
 function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, ${shownFps} fps`);
     if (!fireLite && fireMs.length && Number(avg(fireMs)) > FIRE_LITE_MS) {
       fireLite = true;
       log(`fire over ${FIRE_LITE_MS} ms a frame: flames off, gradients only`);
@@ -2237,6 +2721,10 @@ function report(t: number) {
     if (!dustLite && dustMs.length && Number(avg(dustMs)) > DUST_LITE_MS) {
       dustLite = true;
       log(`dust cube over ${DUST_LITE_MS} ms a frame: fewer motes, no edge glow`);
+    }
+    if (!vortexLite && vortexMs.length && Number(avg(vortexMs)) > VORTEX_LITE_MS) {
+      vortexLite = true;
+      log(`vortex over ${VORTEX_LITE_MS} ms a frame: coarser warp grid`);
     }
     if (!holoLite && holoMs.length && Number(avg(holoMs)) > HOLO_LITE_MS) {
       holoLite = true;
@@ -2252,6 +2740,7 @@ function report(t: number) {
     fireMs = [];
     holoMs = [];
     dustMs = [];
+    vortexMs = [];
     lastReportMs = t;
   }
 }
@@ -2296,7 +2785,7 @@ function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {
 let soundFiles: Promise<[SoundCue, ArrayBuffer][]> | null = null;
 const loadSoundFiles = () =>
   Promise.all(
-    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd", "hologram", "hologramEnd", "dustCubeCharge", "dustCube", "dustCubeEnd"] as const).map((cue) =>
+    (["vanish", "reappear", "clones", "clonesPop", "blade", "bladeEnd", "substitution", "substitutionEnd", "fireballCharge", "fireball", "fireballEnd", "hologram", "hologramEnd", "dustCubeCharge", "dustCube", "dustCubeEnd", "vortexCharge", "vortex", "vortexEnd"] as const).map((cue) =>
       fetch(`sounds/${cue}.mp3`)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null)
