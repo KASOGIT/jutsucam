@@ -1,5 +1,5 @@
 import { initialPanel, panelReducer, type PanelEvent, type PlateReply } from "../core/capturePanel";
-import { DEFAULT_SETTINGS, readSettings, SETTINGS_KEY, type EyesStyle, type Settings } from "../core/settings";
+import { DEFAULT_SETTINGS, pauseBadge, readSettings, SETTINGS_KEY, type EyesStyle, type Settings } from "../core/settings";
 import { ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
 import type { RecordedJutsu } from "../core/gesture";
 import { jutsuStatus, nextTab, readEngineStatus, type EngineStatus } from "../core/popupView";
@@ -102,6 +102,8 @@ let settings: Settings = DEFAULT_SETTINGS;
 function showSettings() {
   paused.checked = settings.paused;
   pausedNote.hidden = !settings.paused;
+  // The background owns the badge; this covers a suspended Firefox event page that a storage change may not wake.
+  chrome.action.setBadgeText({ text: pauseBadge(settings) }).catch(() => {});
   // A hidden element referenced by aria-describedby is still read: describe the switch only while paused.
   if (settings.paused) paused.setAttribute("aria-describedby", "paused-note");
   else paused.removeAttribute("aria-describedby");
