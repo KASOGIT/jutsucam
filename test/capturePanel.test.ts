@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialPanel, panelReducer, type PanelEvent, type PanelState } from "../src/core/capturePanel";
+import { initialPanel, panelReducer, shownPhoto, type PanelEvent, type PanelState } from "../src/core/capturePanel";
 
 const play = (...events: PanelEvent[]): PanelState => events.reduce(panelReducer, initialPanel);
 
@@ -8,7 +8,7 @@ const NO_PLATE = "No empty-room photo yet: crow vanish needs one.";
 
 describe("capturePanel", () => {
   it("starts idle with no plate and no message", () => {
-    expect(initialPanel).toEqual({ phase: "idle", remaining: 0, hasPlate: false, message: null });
+    expect(initialPanel).toEqual({ phase: "idle", remaining: 0, hasPlate: false, usePicture: true, message: null });
   });
 
   it("warns when the engine has no plate", () => {
@@ -41,7 +41,7 @@ describe("capturePanel", () => {
 
   it("saves the plate and shows its preview on success", () => {
     const s = play({ type: "status", reply: { has: true, preview: "data:old" } }, { type: "start" }, { type: "tick" }, { type: "tick" }, { type: "tick" }, { type: "captured", reply: { has: true, preview: "data:x" } });
-    expect(s).toEqual({ phase: "idle", remaining: 0, hasPlate: true, preview: "data:x", message: { kind: "success", text: "Photo saved." } });
+    expect(s).toEqual({ phase: "idle", remaining: 0, hasPlate: true, usePicture: true, preview: "data:x", message: { kind: "success", text: "Photo saved." } });
   });
 
   it("reports the engine's error and keeps the previous plate", () => {
@@ -102,6 +102,35 @@ describe("capturePanel", () => {
     it("leaves the message alone when no picture was stored", () => {
       expect(play({ type: "status", reply: null }, { type: "picture", dataUrl: null, chosen: false }).message).toEqual({ kind: "error", text: NO_ENGINE });
       expect(play({ type: "picture", dataUrl: null, chosen: false })).toEqual(initialPanel);
+    });
+
+    it("asks for a room photo when switched to the room with none captured, and stops once switched back", () => {
+      const off = play({ type: "status", reply: { has: false } }, { type: "picture", dataUrl: PIC, chosen: false }, { type: "usePicture", on: false });
+      expect(off).toMatchObject({ picture: PIC, usePicture: false, message: { kind: "warn", text: NO_PLATE } });
+      expect(panelReducer(off, { type: "usePicture", on: true })).toMatchObject({ usePicture: true, message: null });
+    });
+
+    it("switches to the captured room without a warning", () => {
+      const s = play({ type: "status", reply: { has: true, preview: "data:room" } }, { type: "picture", dataUrl: PIC, chosen: false }, { type: "usePicture", on: false });
+      expect(s).toMatchObject({ picture: PIC, usePicture: false, message: null });
+    });
+
+    it("warns about a missing room photo from the status while the picture is switched off", () => {
+      expect(play({ type: "usePicture", on: false }, { type: "picture", dataUrl: PIC, chosen: false }, { type: "status", reply: { has: false } }).message).toEqual({ kind: "warn", text: NO_PLATE });
+    });
+
+    it("switches to a newly chosen picture", () => {
+      const off = play({ type: "usePicture", on: false });
+      expect(off.usePicture).toBe(false);
+      expect(panelReducer(off, { type: "picture", dataUrl: PIC, chosen: true }).usePicture).toBe(true);
+    });
+
+    it("shows the photo in use: the picture when switched on, else the room", () => {
+      const both = play({ type: "status", reply: { has: true, preview: "data:room" } }, { type: "picture", dataUrl: PIC, chosen: false });
+      expect(shownPhoto(both)).toBe(PIC);
+      expect(shownPhoto(panelReducer(both, { type: "usePicture", on: false }))).toBe("data:room");
+      expect(shownPhoto(play({ type: "picture", dataUrl: PIC, chosen: false }, { type: "usePicture", on: false }))).toBeUndefined();
+      expect(shownPhoto(play({ type: "status", reply: { has: true, preview: "data:room" } }))).toBe("data:room");
     });
 
     it("keeps an engine error when a stored picture is found", () => {

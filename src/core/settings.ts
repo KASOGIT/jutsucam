@@ -7,7 +7,8 @@ export type LightningBladeSettings = { dim: boolean; faceLight: boolean; sparks:
 export type ShadowClonesSettings = { chakra: boolean; charm: boolean };
 export type SoundSettings = { enabled: boolean; volume: number; monitor: boolean };
 // paused: jutsus off for a serious call, the camera goes out untouched until turned back on.
-export type Settings = { paused: boolean; debugOverlay: boolean; consoleLogs: boolean; sound: SoundSettings; jutsus: { crowVanish: CrowVanishSettings; shadowClones: ShadowClonesSettings; lightningBlade: LightningBladeSettings } };
+// usePicture: the stored background picture is used (else the captured room photo, and no backdrop).
+export type Settings = { paused: boolean; usePicture: boolean; debugOverlay: boolean; consoleLogs: boolean; sound: SoundSettings; jutsus: { crowVanish: CrowVanishSettings; shadowClones: ShadowClonesSettings; lightningBlade: LightningBladeSettings } };
 
 // chrome.storage.local key, shared by the popup (writes) and the engine (reads).
 export const SETTINGS_KEY = "settings";

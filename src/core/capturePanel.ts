@@ -7,6 +7,7 @@ export type PanelState = {
   preview?: string;
   // The background picture (a data URL): it also stands in for the empty-room photo.
   picture?: string;
+  usePicture: boolean;
   message: PanelMessage | null;
 };
 export type PanelEvent =
@@ -15,9 +16,14 @@ export type PanelEvent =
   | { type: "tick" }
   | { type: "captured"; reply: PlateReply | null }
   | { type: "picture"; dataUrl: string | null; chosen: boolean }
-  | { type: "pictureError"; text: string };
+  | { type: "pictureError"; text: string }
+  | { type: "usePicture"; on: boolean };
 
-export const initialPanel: PanelState = { phase: "idle", remaining: 0, hasPlate: false, message: null };
+export const initialPanel: PanelState = { phase: "idle", remaining: 0, hasPlate: false, usePicture: true, message: null };
+
+export function shownPhoto(state: PanelState): string | undefined {
+  return undefined;
+}
 
 const COUNTDOWN = 3;
 const NO_ENGINE: PanelMessage = { kind: "error", text: "Open a Meet, Discord or Teams call with the camera on." };
@@ -54,5 +60,7 @@ export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
     }
     case "pictureError":
       return { ...state, message: { kind: "error", text: event.text } };
+    case "usePicture":
+      return state;
   }
 }
