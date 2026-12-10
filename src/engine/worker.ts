@@ -2369,7 +2369,9 @@ function gestureInfo(): GestureReply["recorded"] {
 }
 
 async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest) {
+  log(`gesture request ${type} ${jutsu ?? ""}, camera frame ${Math.round(performance.now() - lastFrameMs)} ms ago`);
   await gesturesLoading;
+  log("gesture request: stored gestures loaded");
   // Re-read: another Meet tab may have recorded since this one loaded.
   if (type === GESTURE_STATUS) {
     setRecordings(await gestureStore.load());

@@ -1,11 +1,12 @@
 import { readSettings, SETTINGS_KEY } from "../core/settings";
-import { CONNECT, ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, SETTINGS, type GestureWorkerReply, type PlateWorkerReply, type StatusWorkerMessage } from "./protocol";
+import { CONNECT, ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, SETTINGS, type GestureWorkerReply, type PlateWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { isCallSite } from "../core/callSites";
+import { ENGINE_REPLY_KEY, ENGINE_REQUEST_KEY, readRequest } from "./requestChannel";
 
 // Extension-origin page inside a call site: hands the page's port to a worker that runs the engine, and
-// relays the popup's plate and gesture commands to it.
+// relays the popup's plate and gesture commands to it (through chrome.storage, see requestChannel.ts).
 const worker = new Worker("worker.js");
-const pending = new Map<number, (reply: unknown) => void>();
+const pending = new Map<number, string>();
 let nextId = 0;
 
 window.addEventListener("message", (event) => {
@@ -21,22 +22,24 @@ worker.onmessage = (event: MessageEvent<PlateWorkerReply | GestureWorkerReply | 
     chrome.storage.local.set(update).catch(() => {});
     return;
   }
-  const respond = pending.get(event.data.id);
+  const requestId = pending.get(event.data.id);
   pending.delete(event.data.id);
-  // Several Meet tabs may answer a capture: only the one with a live camera replies.
-  if (respond && event.data.reply) respond(event.data.reply);
+  // Several call tabs may answer a capture: only the one with a live camera replies.
+  if (requestId && event.data.reply) chrome.storage.local.set({ [ENGINE_REPLY_KEY]: { id: requestId, reply: event.data.reply } }).catch(() => {});
 };
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (sender.id !== chrome.runtime.id || ![PLATE_STATUS, PLATE_CAPTURE, GESTURE_STATUS, GESTURE_RECORD].includes(msg?.type)) return;
+const onRequest = (raw: unknown) => {
+  const request = readRequest(raw);
+  if (!request) return;
   const id = nextId++;
-  pending.set(id, sendResponse);
-  worker.postMessage({ type: msg.type, id, jutsu: msg.jutsu, delayMs: msg.delayMs });
-  return true;
-});
+  pending.set(id, request.id);
+  worker.postMessage({ type: request.type, id, jutsu: request.jutsu, delayMs: request.delayMs });
+};
 
 const sendSettings = (raw: unknown) => worker.postMessage({ type: SETTINGS, settings: readSettings(raw) });
 chrome.storage.local.get(SETTINGS_KEY).then((stored) => sendSettings(stored[SETTINGS_KEY]));
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes[SETTINGS_KEY]) sendSettings(changes[SETTINGS_KEY].newValue);
+  if (area !== "local") return;
+  if (changes[SETTINGS_KEY]) sendSettings(changes[SETTINGS_KEY].newValue);
+  if (changes[ENGINE_REQUEST_KEY]) onRequest(changes[ENGINE_REQUEST_KEY].newValue);
 });
