@@ -167,10 +167,11 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
   };
 }
 
-// Firefox has no MediaStreamTrackProcessor or MediaStreamTrackGenerator on window: a detached video
+// Firefox has no MediaStreamTrackProcessor or MediaStreamTrackGenerator on window: a video in the page
 // plays the raw track, a timer at the camera's frame rate sends each frame through the engine, and the
 // frame to show is drawn on a canvas whose capture track is the output. Not requestVideoFrameCallback:
-// Firefox fires it only for a video it paints, so on this detached one it stopped after the first frame.
+// Firefox fires it only for a video it paints. The video sits in the page as a 1px, almost transparent
+// dot: detached, Firefox treats it as invisible and every read returned the camera's first frame.
 // captureStream(0) with requestFrame() captures each draw instead of waiting for a rendering tick.
 function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
   const engine = createEngineStep();
@@ -178,6 +179,8 @@ function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
   video.muted = true;
   video.playsInline = true;
   video.srcObject = new MediaStream([raw]);
+  video.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;opacity:0.01;pointer-events:none;z-index:-1";
+  document.documentElement.appendChild(video);
   const canvas = document.createElement("canvas");
   const { width = 640, height = 480, frameRate = 30 } = raw.getSettings();
   canvas.width = width;
@@ -216,6 +219,7 @@ function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
       closed = true;
       clearInterval(timer);
       video.srcObject = null;
+      video.remove();
       stopOutput();
       engine.close();
     },
