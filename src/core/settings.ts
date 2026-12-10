@@ -17,6 +17,7 @@ const EYES: EyesStyle[] = ["mangekyo", "sharingan", "none"];
 
 export const DEFAULT_SETTINGS: Settings = {
   paused: false,
+  usePicture: true,
   debugOverlay: false,
   consoleLogs: false,
   sound: { enabled: true, volume: 1, monitor: true },
@@ -36,6 +37,7 @@ export function readSettings(raw: unknown): Settings {
   const volume = typeof sound.volume === "number" && !Number.isNaN(sound.volume) ? Math.min(1, Math.max(0, sound.volume)) : d.sound.volume;
   return {
     paused: bool(stored.paused, d.paused),
+    usePicture: bool(stored.usePicture, d.usePicture),
     debugOverlay: bool(stored.debugOverlay, d.debugOverlay),
     consoleLogs: bool(stored.consoleLogs, d.consoleLogs),
     sound: { enabled: bool(sound.enabled, d.sound.enabled), volume, monitor: bool(sound.monitor, d.sound.monitor) },

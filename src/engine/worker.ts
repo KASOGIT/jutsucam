@@ -152,6 +152,8 @@ const PREVIEW_WIDTH = 240;
 // The background picture, and the camera-size crop of it drawn behind the person: a new canvas on
 // each picture or size change, since the vortex caches its room by identity.
 let picture: ImageBitmap | null = null;
+// Stored but switched off in the popup: the captured room is used and no backdrop is drawn.
+const pictureOn = () => (settings.usePicture ? picture : null);
 let backdrop: OffscreenCanvas | null = null;
 // The person mask of the backdrop, kept for a frame the segmenter gives none.
 const backdropMask = new OffscreenCanvas(1, 1);
@@ -363,12 +365,13 @@ function plateAt(width: number, height: number): Uint8ClampedArray {
 }
 
 function currentBackdrop(): OffscreenCanvas | null {
-  if (!picture) return null;
+  const shown = pictureOn();
+  if (!shown) return null;
   const { width, height } = canvas;
   if (backdrop?.width !== width || backdrop.height !== height) {
     backdrop = new OffscreenCanvas(width, height);
-    const { sx, sy, sw, sh } = coverCrop(picture.width, picture.height, width, height);
-    backdrop.getContext("2d")!.drawImage(picture, sx, sy, sw, sh, 0, 0, width, height);
+    const { sx, sy, sw, sh } = coverCrop(shown.width, shown.height, width, height);
+    backdrop.getContext("2d")!.drawImage(shown, sx, sy, sw, sh, 0, 0, width, height);
   }
   return backdrop;
 }
@@ -902,7 +905,7 @@ function segmentMask(frame: VideoFrame, t: number, use: (confidence: Float32Arra
 
 // Samples the live background against the plate, at most every everyMs, so the plate matches the room's light.
 function readGain(confidence: Float32Array, mask: { width: number; height: number }, everyMs: number) {
-  if (picture) return;
+  if (pictureOn()) return;
   const now = performance.now();
   if (segInput.width !== mask.width || segInput.height !== mask.height || now - gainReadMs < everyMs) return;
   gainReadMs = now;
@@ -2748,7 +2751,7 @@ function draw(frame: VideoFrame, t: number) {
     }
   }
   lastState = state;
-  if (picture) drawBackdrop(frame, t, backdropPlan(state, latched, { segmenter: segmenter !== null, settled: modelsSettled }));
+  if (pictureOn()) drawBackdrop(frame, t, backdropPlan(state, latched, { segmenter: segmenter !== null, settled: modelsSettled }));
   if (latched === "shadowClones") {
     drawClones(frame, t, step);
     drawPuffs(step);
@@ -2936,7 +2939,14 @@ function sendSoundFiles(to: MessagePort) {
 self.onmessage = (event: MessageEvent) => {
   if (event.data?.type === SETTINGS) {
     const wasPaused = settings.paused;
+    const wasShown = pictureOn();
     settings = event.data.settings;
+    // Switched between the picture and the room: the room's colour match starts afresh.
+    if (pictureOn() !== wasShown) {
+      gainTracker.reset();
+      matchedAtMs = -Infinity;
+      backdropMasked = false;
+    }
     if (settings.paused && !wasPaused) pauseJutsus();
     send({ type: "logs", on: settings.consoleLogs });
     return;
