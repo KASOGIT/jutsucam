@@ -168,10 +168,10 @@ function createEnginePipeline(raw: MediaStreamTrack): Pipeline {
 }
 
 // Firefox has no MediaStreamTrackProcessor or MediaStreamTrackGenerator on window: a detached video
-// plays the raw track, each camera frame goes through the engine, and the frame to show is drawn on a
-// canvas whose capture track is the output. requestVideoFrameCallback runs with page rendering, which
-// Firefox throttles in a hidden tab, so a timer takes over while the tab is hidden; captureStream(0)
-// with requestFrame() captures each draw instead of waiting for a rendering tick.
+// plays the raw track, a timer at the camera's frame rate sends each frame through the engine, and the
+// frame to show is drawn on a canvas whose capture track is the output. Not requestVideoFrameCallback:
+// Firefox fires it only for a video it paints, so on this detached one it stopped after the first frame.
+// captureStream(0) with requestFrame() captures each draw instead of waiting for a rendering tick.
 function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
   const engine = createEngineStep();
   const video = document.createElement("video");
@@ -187,8 +187,6 @@ function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
   // The hook replaces stop() on the output; keep the native one so close() really ends the track.
   const stopOutput = output.stop.bind(output);
   let closed = false;
-  let callback = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
 
   const draw = () => {
     if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
@@ -204,34 +202,19 @@ function createCanvasPipeline(raw: MediaStreamTrack): Pipeline {
       frame.close();
     }
   };
-  const next = () => {
-    if (closed) return;
-    draw();
-    schedule();
-  };
-  const schedule = () => {
-    if (document.hidden) timer = setTimeout(next, 1000 / frameRate);
-    else callback = video.requestVideoFrameCallback(next);
-  };
-  const unschedule = () => {
-    clearTimeout(timer);
-    video.cancelVideoFrameCallback(callback);
-  };
-  const onVisibility = () => {
-    if (closed) return;
-    unschedule();
-    schedule();
-  };
-  document.addEventListener("visibilitychange", onVisibility);
-  schedule();
-  video.play().catch((err) => log.error("camera video did not play, the output stays blank", err));
+  const timer = setInterval(() => {
+    if (!closed) draw();
+  }, 1000 / frameRate);
+  // Meet often closes a pipeline before its video starts: that aborted play() is expected.
+  video.play().catch((err) => {
+    if (!closed) log.error("camera video did not play, the output stays blank", err);
+  });
 
   return {
     output,
     close() {
       closed = true;
-      unschedule();
-      document.removeEventListener("visibilitychange", onVisibility);
+      clearInterval(timer);
       video.srcObject = null;
       stopOutput();
       engine.close();
@@ -249,7 +232,6 @@ const kind = pipelineKind({
   trackProcessor: typeof MediaStreamTrackProcessor === "function",
   trackGenerator: typeof MediaStreamTrackGenerator === "function",
   videoFrame: typeof VideoFrame === "function",
-  videoFrameCallback: "requestVideoFrameCallback" in HTMLVideoElement.prototype,
   canvasCapture: "captureStream" in HTMLCanvasElement.prototype,
 });
 
@@ -263,5 +245,5 @@ if (kind) {
   });
 } else {
   // No engine connects here, so the setting never arrives: print it as an error.
-  log.error("no camera pipeline in this browser (needs insertable streams, or VideoFrame, requestVideoFrameCallback and canvas capture), camera left untouched");
+  log.error("no camera pipeline in this browser (needs insertable streams, or VideoFrame and canvas capture), camera left untouched");
 }

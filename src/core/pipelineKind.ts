@@ -6,12 +6,11 @@ export type PipelineFeatures = {
   trackProcessor: boolean;
   trackGenerator: boolean;
   videoFrame: boolean;
-  videoFrameCallback: boolean;
   canvasCapture: boolean;
 };
 
 export function pipelineKind(f: PipelineFeatures): PipelineKind | null {
   if (f.trackProcessor && f.trackGenerator) return "insertable";
-  if (f.videoFrame && f.videoFrameCallback && f.canvasCapture) return "canvas";
+  if (f.videoFrame && f.canvasCapture) return "canvas";
   return null;
 }

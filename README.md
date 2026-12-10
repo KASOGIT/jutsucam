@@ -30,7 +30,7 @@ Chrome and Firefox extension that turns hand gestures into effects on your camer
 
 ## Install
 
-Requires Node.js and Chrome, or Firefox 132 or later (the Firefox build needs Node.js 22.18 or later).
+Requires Node.js and Chrome, or Firefox 130 or later (the Firefox build needs Node.js 22.18 or later).
 
 ```sh
 git clone https://github.com/KASOGIT/jutsucam.git

@@ -20,7 +20,7 @@ await build({
   outdir: out,
   bundle: true,
   format: "iife",
-  target: firefox ? "firefox132" : "chrome120",
+  target: firefox ? "firefox130" : "chrome120",
   // onnxruntime-web locates its wasm through import.meta.url, which an iife bundle does not have.
   define: { "import.meta.url": "self.location.href" },
 });

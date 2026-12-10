@@ -3,9 +3,9 @@ import manifest from "../src/manifest.json";
 import { firefoxManifest } from "../src/core/firefoxManifest";
 
 describe("firefoxManifest", () => {
-  it("adds the gecko add-on id and Firefox 132 as the minimum", () => {
+  it("adds the gecko add-on id and Firefox 130 as the minimum", () => {
     expect(firefoxManifest(manifest).browser_specific_settings).toEqual({
-      gecko: { id: "jutsucam@kasogit", strict_min_version: "132.0" },
+      gecko: { id: "jutsucam@kasogit", strict_min_version: "130.0" },
     });
   });
 

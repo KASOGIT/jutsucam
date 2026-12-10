@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { pipelineKind, type PipelineFeatures } from "../src/core/pipelineKind";
 
-const chrome: PipelineFeatures = { trackProcessor: true, trackGenerator: true, videoFrame: true, videoFrameCallback: true, canvasCapture: true };
+const chrome: PipelineFeatures = { trackProcessor: true, trackGenerator: true, videoFrame: true, canvasCapture: true };
 const firefox: PipelineFeatures = { ...chrome, trackProcessor: false, trackGenerator: false };
 
 describe("pipelineKind", () => {
@@ -10,7 +10,7 @@ describe("pipelineKind", () => {
   });
 
   it("uses insertable streams even without the canvas features", () => {
-    expect(pipelineKind({ trackProcessor: true, trackGenerator: true, videoFrame: false, videoFrameCallback: false, canvasCapture: false })).toBe("insertable");
+    expect(pipelineKind({ trackProcessor: true, trackGenerator: true, videoFrame: false, canvasCapture: false })).toBe("insertable");
   });
 
   it("falls back to the canvas pipeline in Firefox", () => {
@@ -21,11 +21,11 @@ describe("pipelineKind", () => {
     expect(pipelineKind({ ...chrome, [key]: false })).toBe("canvas");
   });
 
-  it.each(["videoFrame", "videoFrameCallback", "canvasCapture"] as const)("has no pipeline without insertable streams and %s", (key) => {
+  it.each(["videoFrame", "canvasCapture"] as const)("has no pipeline without insertable streams and %s", (key) => {
     expect(pipelineKind({ ...firefox, [key]: false })).toBeNull();
   });
 
   it("has no pipeline when nothing is there", () => {
-    expect(pipelineKind({ trackProcessor: false, trackGenerator: false, videoFrame: false, videoFrameCallback: false, canvasCapture: false })).toBeNull();
+    expect(pipelineKind({ trackProcessor: false, trackGenerator: false, videoFrame: false, canvasCapture: false })).toBeNull();
   });
 });
