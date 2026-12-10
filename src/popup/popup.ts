@@ -206,6 +206,8 @@ function showGestureMessage(text: string, kind: "warn" | "error" | "success" | "
 
 async function record(row: (typeof gestureRows)[number]) {
   for (const r of gestureRows) r.button.disabled = true;
+  // Shown under the button pressed: at the bottom of the list it is out of view.
+  row.button.after(gestureMessage);
   // The empty-room photo would catch the pose.
   button.disabled = true;
   // Asked at once with the countdown as a delay, so the engine blocks every jutsu while you get in pose.
