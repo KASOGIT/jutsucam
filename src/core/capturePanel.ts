@@ -5,13 +5,17 @@ export type PanelState = {
   remaining: number;
   hasPlate: boolean;
   preview?: string;
+  // The background picture (a data URL): it also stands in for the empty-room photo.
+  picture?: string;
   message: PanelMessage | null;
 };
 export type PanelEvent =
   | { type: "status"; reply: PlateReply | null }
   | { type: "start" }
   | { type: "tick" }
-  | { type: "captured"; reply: PlateReply | null };
+  | { type: "captured"; reply: PlateReply | null }
+  | { type: "picture"; dataUrl: string | null; chosen: boolean }
+  | { type: "pictureError"; text: string };
 
 export const initialPanel: PanelState = { phase: "idle", remaining: 0, hasPlate: false, message: null };
 
@@ -40,5 +44,8 @@ export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
       if (reply.error) return { ...idle, message: { kind: "error", text: reply.error } };
       return { ...idle, hasPlate: true, preview: reply.preview, message: { kind: "success", text: "Photo saved." } };
     }
+    case "picture":
+    case "pictureError":
+      return state;
   }
 }

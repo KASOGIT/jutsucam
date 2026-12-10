@@ -68,4 +68,45 @@ describe("capturePanel", () => {
       text: "storage unavailable",
     });
   });
+
+  describe("background picture", () => {
+    const PIC = "data:image/jpeg;base64,PIC";
+
+    it("keeps a picture stored earlier without a message", () => {
+      expect(play({ type: "picture", dataUrl: PIC, chosen: false })).toMatchObject({ picture: PIC, message: null });
+    });
+
+    it("confirms a picture the user just chose", () => {
+      expect(play({ type: "picture", dataUrl: PIC, chosen: true })).toMatchObject({ picture: PIC, message: { kind: "success", text: "Picture saved." } });
+    });
+
+    it("does not ask for a room photo while a picture stands in for it", () => {
+      expect(play({ type: "picture", dataUrl: PIC, chosen: false }, { type: "status", reply: { has: false } }).message).toBeNull();
+      expect(play({ type: "status", reply: { has: false } }, { type: "picture", dataUrl: PIC, chosen: false }).message).toBeNull();
+    });
+
+    it("asks for a room photo again once the picture is removed and no room was captured", () => {
+      const withPicture = play({ type: "status", reply: { has: false } }, { type: "picture", dataUrl: PIC, chosen: false });
+      expect(withPicture.message).toBeNull();
+      const s = panelReducer(withPicture, { type: "picture", dataUrl: null, chosen: true });
+      expect(s.picture).toBeUndefined();
+      expect(s.message).toEqual({ kind: "warn", text: NO_PLATE });
+    });
+
+    it("goes back to the room photo once the picture is removed", () => {
+      const s = play({ type: "status", reply: { has: true, preview: "data:room" } }, { type: "picture", dataUrl: PIC, chosen: false }, { type: "picture", dataUrl: null, chosen: true });
+      expect(s).toMatchObject({ hasPlate: true, preview: "data:room", message: { kind: "success", text: "Picture removed." } });
+      expect(s.picture).toBeUndefined();
+    });
+
+    it("reports a refused picture and keeps the previous one", () => {
+      const s = play({ type: "picture", dataUrl: PIC, chosen: false }, { type: "pictureError", text: "Not an image." });
+      expect(s).toMatchObject({ picture: PIC, message: { kind: "error", text: "Not an image." } });
+    });
+
+    it("keeps the picture across a room capture", () => {
+      const s = play({ type: "picture", dataUrl: PIC, chosen: false }, { type: "start" }, { type: "tick" }, { type: "tick" }, { type: "tick" }, { type: "captured", reply: { has: true, preview: "data:x" } });
+      expect(s).toMatchObject({ picture: PIC, hasPlate: true, preview: "data:x" });
+    });
+  });
 });
