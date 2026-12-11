@@ -24,7 +24,7 @@ import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
 import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
-import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../core/dustCube";
+import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, dustBusy, type DustCubeStep, dustTimes, type Mote, MOTE_MS, moteColor, moteFrame, pathMask, SHARDS_PER_EDGE, SHATTER_MS, sparkleFrame, spawnMotes, throwAnchor, voidBytes } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
 import { createReaperController, HOOD_WIDTH, reaperAnchors, type ReaperAnchors, type ReaperStep, soulPoint } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
@@ -33,7 +33,7 @@ import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../cor
 import { BACKGROUND, SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
-import { CROW_FLOATS, createCompositor, type Compositor } from "./compositor";
+import { CROW_FLOATS, createCompositor, type Compositor, type DustFrame } from "./compositor";
 import { compositePlan } from "../core/compositePlan";
 import { FIRE_FLOATS, FIRE_KIND, fireActive, type FireLight, fireLight, shockRing, streamBalls } from "../core/fireShape";
 import { emissiveSize, IDENTITY_LEVELS, levels, smoothLevels, type Levels } from "../core/post";
@@ -300,7 +300,8 @@ let holoBox: Box | null = null;
 let holoFace: Box | null = null;
 let cloudSprite: OffscreenCanvas | undefined;
 // Dust cube: its own clasp anchor, frozen when the charge ends; the spin, frozen when the cube lands; the
-// cube's outline and dust times on a small grid; the void drawn at grid size; the motes; and a lighter mode.
+// cube's outline and dust times on a small grid; the void drawn at grid size (2D) or its mask bytes (GL);
+// the motes and their colours; the GL overlay and glass; and a lighter mode.
 const dustCube = createDustCubeController();
 const cubeHands = createBladeAnchor();
 const cubeSmooth = createAnchorSmoother();
@@ -318,6 +319,17 @@ let cubeVoidDust = -1;
 let cubePuff: OffscreenCanvas | undefined;
 let cubeShards: Shard[] | null = null;
 let cubeShatterMs: number | null = null;
+let cubeVoidBytes: Uint8Array | undefined;
+// The void mask's grid size and a count bumped when it is rebuilt, so the compositor uploads it once per cast.
+let cubeVoidSize = { width: 1, height: 1, key: 0 };
+let cubeMoteColors: string[] = [];
+const cubeGrid = new OffscreenCanvas(1, 1);
+const cubeGridCtx = cubeGrid.getContext("2d", { willReadFrequently: true })!;
+const cubeOverlay = new OffscreenCanvas(1, 1);
+const cubeOverCtx = cubeOverlay.getContext("2d")!;
+let cubeOverUsed = false;
+let cubeGlass: DustFrame["glass"] = null;
+let dustQueued = false;
 let dustMs: number[] = [];
 let dustLite = false;
 // Vortex vanish: the eye it turns about and the face, frozen while no face model runs; the warp's layers.
@@ -644,7 +656,7 @@ let boltCount = 0;
 const bladeShade = new OffscreenCanvas(1, 1);
 const bladeShadeCtx = bladeShade.getContext("2d")!;
 
-// Palette 0 the blade, 1 the genjutsu lightning (see BOLT_FRAGMENT).
+// Palette 0 the blade, 1 the genjutsu lightning, 2 the dust cube glass edges (see BOLT_FRAGMENT).
 function queueBolt(x0: number, y0: number, x1: number, y1: number, w: number, alpha: number, caps: number, cuts: readonly number[] = NO_CUTS, palette = 0) {
   if (boltCount === BOLT_MAX || alpha <= 0) return;
   boltBuf.set([x0, y0, x1, y1, w, alpha, caps, palette, ...cuts], boltCount * BOLT_FLOATS);
@@ -926,13 +938,19 @@ function drawSparks(anchor: Anchor | null, t: number, power: number, spawn: bool
   sparks = alive;
 }
 
+// The 2D fallbacks take over: the hologram's 2D cut-out was not kept up on GL frames, so it waits for a mask.
+function loseCompositor() {
+  compositor = null;
+  holoMasked = false;
+}
+
 // Built at connect, before the models load, so the shader compile and the atlas do not stall a frame.
 function ensureCompositor() {
   if (compositor !== undefined) return;
   try {
     compositor = createCompositor(() => {
       log("compositor: WebGL context lost, 2D output");
-      compositor = null;
+      loseCompositor();
     });
     log(compositor ? `compositor ready, ${compositor.matteStatus}` : "compositor: no WebGL2, 2D output, sprites off");
   } catch (err) {
@@ -1419,6 +1437,8 @@ function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
       holoBand = edgeBand(confidence, w, h, seedA, holoBand);
       holoBandB = edgeBand(confidence, w, h, seedB, holoBandB);
       holoMorphK = k;
+      // On GL the 2D edge only feeds the glow tap: skip it when there is no bloom.
+      const edgeOn = !compositor || compositor.bloomReady;
       if (compositor) {
         holoMask = holoBytes(confidence, holoBand, holoBandB, holoMask ?? undefined);
         holoMaskSize = { width: w, height: h };
@@ -1427,13 +1447,15 @@ function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
         cutPixels = cutoutAlpha(confidence, cutPixels);
         cutMaskCtx.putImageData(new ImageData(cutPixels, w, h), 0, 0);
       }
-      holoPixels = holoPixels && holoPixels.length === holoBand.length * 4 ? holoPixels : new Uint8ClampedArray(holoBand.length * 4);
-      for (let i = 0; i < holoBand.length; i++) {
-        holoPixels[i * 4] = holoPixels[i * 4 + 1] = holoPixels[i * 4 + 2] = 255;
-        holoPixels[i * 4 + 3] = (holoBand[i] * (1 - k) + holoBandB[i] * k) * 255;
+      if (edgeOn) {
+        holoPixels = holoPixels && holoPixels.length === holoBand.length * 4 ? holoPixels : new Uint8ClampedArray(holoBand.length * 4);
+        for (let i = 0; i < holoBand.length; i++) {
+          holoPixels[i * 4] = holoPixels[i * 4 + 1] = holoPixels[i * 4 + 2] = 255;
+          holoPixels[i * 4 + 3] = (holoBand[i] * (1 - k) + holoBandB[i] * k) * 255;
+        }
+        sizeTo(holoEdge, w, h);
+        holoEdgeCtx.putImageData(new ImageData(holoPixels, w, h), 0, 0);
       }
-      sizeTo(holoEdge, w, h);
-      holoEdgeCtx.putImageData(new ImageData(holoPixels, w, h), 0, 0);
       personAt = personBox(confidence, w, h);
       holoMasked = true;
       drawMs = performance.now() - start;
@@ -1451,8 +1473,8 @@ function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
   if (personAt) holoBox = smoothBox(holoBox, personAt, HOLO_EASE);
   const face = landmarks && landmarkBox(landmarks);
   if (face) holoFace = smoothBox(holoFace, face, HOLO_EASE);
-  tintEdge(holoGreen, holoGreenCtx, HOLO_GREEN);
   const glowCtx = glow();
+  if (!compositor || glowCtx) tintEdge(holoGreen, holoGreenCtx, HOLO_GREEN);
   if (glowCtx) {
     glowCtx.save();
     glowCtx.globalAlpha = 0.6 * step.level;
@@ -2178,7 +2200,8 @@ const CUBE_IN_HANDS = 0.9;
 // The cap on a glow's blur, in pixels: its cost grows with it.
 const GLOW_MAX = 24;
 const PUFF_SIZE = 128;
-const SHARDS_PER_EDGE = 3;
+// A GL mote streaks from where it was this long ago.
+const MOTE_STREAK_MS = 40;
 // White glass with a pale pink edge, like the reference frames.
 const GLASS_FACE = "255, 240, 248";
 const GLASS_EDGE = "255, 225, 240";
@@ -2560,10 +2583,14 @@ function resetDustCube() {
   cubeVoidDust = -1;
   cubeShards = null;
   cubeShatterMs = null;
+  // The full-size overlay is a few MB: give it back between casts.
+  sizeTo(cubeOverlay, 1, 1);
 }
 
 // A glass cube grows between the clasped hands with arcs and sparkles around it, is thrown at the screen and
 // lands around the person, its middle booms white, and everything inside crumbles into motes over a dark void.
+// With the compositor (and no debug overlay) the void, room, glass and flash are one GL pass, the edges go
+// to the bolt layer and everything else is drawn on the overlay; the 2D canvas gets none of it.
 function drawDustCube(t: number, step: DustCubeStep, hands: NormalizedLandmark[][], gesture: boolean) {
   if (step.cube <= 0 && step.void <= 0 && step.room <= 0 && step.shatter <= 0 && step.flash <= 0) return;
   const start = performance.now();
@@ -2574,189 +2601,259 @@ function drawDustCube(t: number, step: DustCubeStep, hands: NormalizedLandmark[]
   }
   // The spin runs until the cube lands, then holds, so the dust outline matches the cube.
   if (step.throw < 1) cubeSpin = 0.6 + t / 900;
+  const gpu = glReveal();
+  if (gpu) {
+    sizeTo(cubeOverlay, width, height);
+    cubeOverCtx.clearRect(0, 0, width, height);
+    cubeOverUsed = false;
+    cubeGlass = null;
+    boltCount = 0;
+  }
   const clasp = cubeAnchor ?? launchPoint(null, width, height);
   const inHands = { ...clasp, r: clasp.r * CUBE_IN_HANDS };
   const target = cubeTarget(clasp, width, height);
   // Without a fitting room the void stays, so the person never shows through before the shatter.
   const voidLevel = hasPlate() ? step.void : Math.max(step.void, step.room);
-  if (step.boom > 0 && voidLevel > 0) drawCubeDust(t, { ...step, void: voidLevel }, target);
+  const room = hasPlate() ? step.room : 0;
+  const landed = step.boom > 0 && voidLevel > 0;
+  if (landed) drawCubeDust(t, { ...step, void: voidLevel }, target, room, gpu);
   // Gone: the empty room, over the void as it fades, until the recast.
-  if (step.room > 0 && hasPlate()) {
+  if (!gpu && room > 0) {
     ctx.save();
-    ctx.globalAlpha = step.room;
+    ctx.globalAlpha = room;
     ctx.drawImage(matchedPlate(), 0, 0, width, height);
     ctx.restore();
   }
   // The recast: the cube reforms where it landed, over the room.
   if (step.room > 0 && step.cube > 0) {
-    drawGlassCube(target, step.cube, 0.5 * step.cube, false);
+    drawGlassCube(target, step.cube, 0.5 * step.cube, gpu);
   } else if (step.cube > 0) {
     const thrown = step.throw > 0 || !step.hands;
     const at = thrown ? throwAnchor(inHands, target, step.throw) : { ...inHands, r: inHands.r * step.cube };
-    drawGlassCube(at, thrown ? step.cube : 1, thrown ? 1 - step.boom : step.cube, !thrown);
+    drawGlassCube(at, thrown ? step.cube : 1, thrown ? 1 - step.boom : step.cube, gpu);
     if (step.hands) drawOrbit(inHands, step.cube, t);
   }
   if (step.boom > 0 && step.dust < 1) drawBoom(target, step.boom, 1 - step.dust);
   // The shatter's flash, not the throw's: only the recast flashes with the boom already done.
   if (step.shatter > 0 || (step.flash > 0 && step.boom === 1)) cubeShatterMs ??= t;
-  if (cubeShatterMs !== null) drawShards(target, t - cubeShatterMs);
-  if (step.flash > 0) {
+  if (cubeShatterMs !== null && t - cubeShatterMs < SHATTER_MS) drawShards(target, t - cubeShatterMs);
+  if (gpu && compositor) {
+    if (boltCount) compositor.bolt(boltBuf, boltCount);
+    compositor.dust({
+      mask: landed && cubeVoidBytes ? cubeVoidBytes : null,
+      maskWidth: cubeVoidSize.width,
+      maskHeight: cubeVoidSize.height,
+      maskKey: cubeVoidSize.key,
+      plate: room > 0 ? matchedPlate() : null,
+      plateKey: matchedAtMs,
+      over: cubeOverUsed ? cubeOverlay : null,
+      dust: step.dust,
+      void: voidLevel,
+      room,
+      flash: step.flash,
+      glass: cubeGlass,
+    });
+    dustQueued = true;
+  } else if (step.flash > 0) {
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     ctx.fillStyle = `rgba(255, 255, 255, ${0.7 * step.flash})`;
     ctx.fillRect(0, 0, width, height);
     ctx.restore();
   }
-  dustMs.push(performance.now() - start);
+  // Frames holding the void or the room alone are cheap: counting them would keep the lite mode off.
+  if (dustBusy(step, cubeDustStartMs === null ? null : t - cubeDustStartMs)) dustMs.push(performance.now() - start);
 }
 
-// Inside the landed cube's outline the frame turns into a dark void from the middle outward, shedding motes.
-function drawCubeDust(t: number, step: DustCubeStep, target: Anchor) {
+const dustGridRows = () => Math.max(1, Math.round((DUST_GRID * canvas.height) / canvas.width));
+
+// The layer the cube's overlay parts go on: the GL overlay with the compositor, else the frame.
+function cubeLayer(): OffscreenCanvasRenderingContext2D {
+  if (!glReveal()) return ctx;
+  cubeOverUsed = true;
+  return cubeOverCtx;
+}
+
+// Inside the landed cube's outline the frame turns into a dark void from the middle outward, shedding motes
+// coloured by what they broke off from. On GL only the times and motes are built here; the pass draws the void.
+function drawCubeDust(t: number, step: DustCubeStep, target: Anchor, room: number, gpu: boolean) {
   const { width, height } = canvas;
   const gw = DUST_GRID;
-  const gh = Math.max(1, Math.round((DUST_GRID * height) / width));
+  const gh = dustGridRows();
   if (!cubeTimes) {
     const k = gw / width;
     const hull = convexHull(cubeVertices(target, cubeSpin).map((p) => ({ x: p.x * k, y: p.y * k })));
     cubePath = pathMask(hull, gw, gh, cubePath);
     cubeTimes = dustTimes(cubePath, gw, gh, { x: target.x * k, y: target.y * k }, DUST_NOISE);
     cubeMotes = spawnMotes(cubeTimes, gw, gh, dustLite ? MOTES_LITE : MOTES, mulberry32(Math.floor(t)));
+    sizeTo(cubeGrid, gw, gh);
+    cubeGridCtx.drawImage(canvas, 0, 0, gw, gh);
+    const pixels = cubeGridCtx.getImageData(0, 0, gw, gh).data;
+    cubeMoteColors = cubeMotes.map((m) => `rgb(${moteColor(pixels, gw, gh, m).map((c) => Math.round(c * 255)).join(", ")})`);
+    cubeVoidBytes = voidBytes(cubeTimes, cubeVoidBytes);
+    cubeVoidSize = { width: gw, height: gh, key: cubeVoidSize.key + 1 };
   }
   if (step.dust > 0) cubeDustStartMs ??= t;
-  // Past the crumble the void layer stops changing: rebuild it only while the dust moves.
-  if (step.dust !== cubeVoidDust) {
-    cubeVoidDust = step.dust;
-    const dust = (cubeAlpha = dustAlpha(cubeTimes, step.dust, cubeAlpha));
-    cubeVoidPixels = cubeVoidPixels && cubeVoidPixels.length === dust.length * 4 ? cubeVoidPixels : new Uint8ClampedArray(dust.length * 4);
-    for (let i = 0; i < dust.length; i++) {
-      cubeVoidPixels[i * 4] = VOID_RGB[0];
-      cubeVoidPixels[i * 4 + 1] = VOID_RGB[1];
-      cubeVoidPixels[i * 4 + 2] = VOID_RGB[2];
-      cubeVoidPixels[i * 4 + 3] = dust[i];
+  if (!gpu) {
+    // Past the crumble the void layer stops changing: rebuild it only while the dust moves.
+    if (step.dust !== cubeVoidDust) {
+      cubeVoidDust = step.dust;
+      const dust = (cubeAlpha = dustAlpha(cubeTimes, step.dust, cubeAlpha));
+      cubeVoidPixels = cubeVoidPixels && cubeVoidPixels.length === dust.length * 4 ? cubeVoidPixels : new Uint8ClampedArray(dust.length * 4);
+      for (let i = 0; i < dust.length; i++) {
+        cubeVoidPixels[i * 4] = VOID_RGB[0];
+        cubeVoidPixels[i * 4 + 1] = VOID_RGB[1];
+        cubeVoidPixels[i * 4 + 2] = VOID_RGB[2];
+        cubeVoidPixels[i * 4 + 3] = dust[i];
+      }
+      sizeTo(cubeVoid, gw, gh);
+      cubeVoidCtx.putImageData(new ImageData(cubeVoidPixels, gw, gh), 0, 0);
     }
-    sizeTo(cubeVoid, gw, gh);
-    cubeVoidCtx.putImageData(new ImageData(cubeVoidPixels, gw, gh), 0, 0);
+    ctx.save();
+    ctx.globalAlpha = step.void;
+    ctx.drawImage(cubeVoid, 0, 0, width, height);
+    ctx.restore();
   }
-  ctx.save();
-  ctx.globalAlpha = step.void;
-  ctx.drawImage(cubeVoid, 0, 0, width, height);
-  ctx.restore();
-  if (cubeDustStartMs !== null) drawMotes(t - cubeDustStartMs, step.void);
+  // The room covers the motes as it fades in: on 2D the plate drawn after them does it, on GL they sit over it.
+  const clock = cubeDustStartMs === null ? null : t - cubeDustStartMs;
+  if (clock !== null && clock < DUST_MS + MOTE_MS) drawMotes(clock, gpu ? step.void * (1 - room) : step.void, gpu);
 }
 
-function drawMotes(clockMs: number, level: number) {
+// Each mote its own size and colour: a streak from where it was 40 ms ago on GL, a square on 2D.
+function drawMotes(clockMs: number, level: number, gpu: boolean) {
   const { width, height } = canvas;
-  const size = Math.max(2, width / 400);
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-  ctx.fillStyle = "rgb(240, 232, 238)";
-  for (const mote of cubeMotes) {
-    const f = moteFrame(mote, clockMs - mote.at * DUST_MS);
-    if (!f) continue;
-    ctx.globalAlpha = f.alpha * level;
-    ctx.fillRect(f.x * width - size / 2, f.y * height - size / 2, size, size);
-  }
-  ctx.restore();
+  const base = Math.max(2, width / 400);
+  const g = cubeLayer();
+  g.save();
+  g.lineCap = "round";
+  cubeMotes.forEach((mote, i) => {
+    const age = clockMs - mote.at * DUST_MS;
+    const f = moteFrame(mote, age);
+    if (!f) return;
+    const size = base * mote.size;
+    g.globalAlpha = f.alpha * level;
+    if (gpu) {
+      const from = moteFrame(mote, Math.max(0, age - MOTE_STREAK_MS))!;
+      g.strokeStyle = cubeMoteColors[i];
+      g.lineWidth = size;
+      g.beginPath();
+      g.moveTo(from.x * width, from.y * height);
+      g.lineTo(f.x * width, f.y * height);
+      g.stroke();
+    } else {
+      g.fillStyle = cubeMoteColors[i];
+      g.fillRect(f.x * width - size / 2, f.y * height - size / 2, size, size);
+    }
+  });
+  g.restore();
 }
 
-// The glass: faint pale faces, thin bright pink-white edges, and a white core.
-function drawGlassCube(at: Anchor, alpha: number, core: number, pinkGlow: boolean) {
+// The glass. GL: the pass refracts, tints and lights it inside its outline, its edges go to the bolt layer
+// (white core, pink halo). 2D: faint pale faces and thin pink-white edges. Both: a white core.
+function drawGlassCube(at: Anchor, alpha: number, core: number, gpu: boolean) {
   const v = cubeVertices(at, cubeSpin);
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-  ctx.globalAlpha = alpha;
-  CUBE_FACES.forEach((face, i) => {
-    ctx.fillStyle = `rgba(${GLASS_FACE}, ${i === 0 ? 0.12 : 0.06})`;
-    ctx.beginPath();
-    face.forEach((k, j) => (j ? ctx.lineTo(v[k].x, v[k].y) : ctx.moveTo(v[k].x, v[k].y)));
-    ctx.closePath();
-    ctx.fill();
-  });
-  ctx.strokeStyle = `rgba(${GLASS_EDGE}, 0.95)`;
-  ctx.lineWidth = Math.max(1.5, Math.min(4, at.r * 0.03));
-  // The pink glow only in the hands: across the frame it costs too much on the CPU canvas.
-  if (!dustLite && pinkGlow) {
-    ctx.shadowColor = GLASS_GLOW;
-    ctx.shadowBlur = Math.min(GLOW_MAX, at.r * 0.3);
-  }
+  const width = Math.max(1.5, Math.min(4, at.r * 0.03));
   const edges = new Path2D();
   for (const [a, b] of CUBE_EDGES) {
     edges.moveTo(v[a].x, v[a].y);
     edges.lineTo(v[b].x, v[b].y);
   }
-  ctx.stroke(edges);
-  ctx.shadowBlur = 0;
-  const g = glow();
-  if (g) {
-    g.globalAlpha = alpha;
-    g.lineWidth = ctx.lineWidth;
-    g.strokeStyle = `rgba(${GLASS_EDGE}, 0.95)`;
-    g.stroke(edges);
+  if (gpu) {
+    cubeGlass = { x: at.x, y: at.y, r: at.r, alpha, hull: convexHull(v) };
+    for (const [a, b] of CUBE_EDGES) queueBolt(v[a].x, v[a].y, v[b].x, v[b].y, width, 0.95 * alpha, 3, NO_CUTS, 2);
+  } else {
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = alpha;
+    CUBE_FACES.forEach((face, i) => {
+      ctx.fillStyle = `rgba(${GLASS_FACE}, ${i === 0 ? 0.12 : 0.06})`;
+      ctx.beginPath();
+      face.forEach((k, j) => (j ? ctx.lineTo(v[k].x, v[k].y) : ctx.moveTo(v[k].x, v[k].y)));
+      ctx.closePath();
+      ctx.fill();
+    });
+    ctx.strokeStyle = `rgba(${GLASS_EDGE}, 0.95)`;
+    ctx.lineWidth = width;
+    ctx.stroke(edges);
+    ctx.restore();
+  }
+  const gl = glow();
+  if (gl) {
+    gl.globalAlpha = alpha;
+    gl.lineWidth = width;
+    gl.strokeStyle = `rgba(${GLASS_EDGE}, 0.95)`;
+    gl.stroke(edges);
   }
   if (core > 0) {
+    const g = cubeLayer();
     const r = Math.max(1, at.r * 0.75 * core);
-    const glow = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, r);
-    glow.addColorStop(0, "rgba(255, 255, 255, 1)");
-    glow.addColorStop(0.4, "rgba(255, 255, 255, 0.85)");
-    glow.addColorStop(1, `rgba(${GLASS_FACE}, 0)`);
-    ctx.fillStyle = glow;
-    ctx.fillRect(at.x - r, at.y - r, r * 2, r * 2);
+    const disc = g.createRadialGradient(at.x, at.y, 0, at.x, at.y, r);
+    disc.addColorStop(0, "rgba(255, 255, 255, 1)");
+    disc.addColorStop(0.4, "rgba(255, 255, 255, 0.85)");
+    disc.addColorStop(1, `rgba(${GLASS_FACE}, 0)`);
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    g.globalAlpha = alpha;
+    g.fillStyle = disc;
+    g.fillRect(at.x - r, at.y - r, r * 2, r * 2);
+    g.restore();
     glowDisc(at.x, at.y, r * 0.5, "255, 255, 255", alpha);
   }
-  ctx.restore();
 }
 
 // Two thin glowing arcs orbiting the charging cube on tilted ellipses, and sparkles drifting around it.
 function drawOrbit(at: Anchor, level: number, t: number) {
   const r = at.r * Math.max(0.3, level);
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-  ctx.globalAlpha = level;
-  ctx.strokeStyle = `rgba(${GLASS_EDGE}, 0.85)`;
-  ctx.lineWidth = Math.max(1, r * 0.05);
-  ctx.lineCap = "round";
+  const g = cubeLayer();
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  g.globalAlpha = level;
+  g.strokeStyle = `rgba(${GLASS_EDGE}, 0.85)`;
+  g.lineWidth = Math.max(1, r * 0.05);
+  g.lineCap = "round";
   if (!dustLite) {
-    ctx.shadowColor = GLASS_GLOW;
-    ctx.shadowBlur = Math.min(GLOW_MAX, r * 0.25);
+    g.shadowColor = GLASS_GLOW;
+    g.shadowBlur = Math.min(GLOW_MAX, r * 0.25);
   }
   for (const [speed, tilt, phase] of [[1 / 500, 0.5, 0], [-1 / 650, -0.7, 2]]) {
     const a = t * speed + phase;
-    ctx.beginPath();
-    ctx.ellipse(at.x, at.y, r * 1.8, r * 0.55, tilt, a, a + Math.PI * 1.1);
-    ctx.stroke();
+    g.beginPath();
+    g.ellipse(at.x, at.y, r * 1.8, r * 0.55, tilt, a, a + Math.PI * 1.1);
+    g.stroke();
   }
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = "rgb(255, 235, 245)";
+  g.shadowBlur = 0;
+  g.fillStyle = "rgb(255, 235, 245)";
   const size = Math.max(1.5, r * 0.07);
   const count = dustLite ? SPARKLES_LITE : SPARKLES;
   for (let i = 0; i < count; i++) {
     const f = sparkleFrame(i, t);
-    ctx.globalAlpha = level * f.alpha;
-    ctx.fillRect(at.x + Math.cos(f.angle) * f.radius * r - size / 2, at.y + Math.sin(f.angle) * f.radius * r * 0.7 - size / 2, size, size);
+    g.globalAlpha = level * f.alpha;
+    g.fillRect(at.x + Math.cos(f.angle) * f.radius * r - size / 2, at.y + Math.sin(f.angle) * f.radius * r * 0.7 - size / 2, size, size);
   }
-  ctx.restore();
+  g.restore();
 }
 
 // The reformed cube breaking: glass pieces flying out from its middle, spinning and fading.
 function drawShards(target: Anchor, ageMs: number) {
   cubeShards ??= shatterShards(convexHull(cubeVertices(target, cubeSpin)), target, SHARDS_PER_EDGE, mulberry32(Math.floor(target.x * 31 + target.y)));
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-  ctx.fillStyle = `rgba(${GLASS_FACE}, 0.2)`;
-  ctx.strokeStyle = `rgba(${GLASS_EDGE}, 0.95)`;
-  ctx.lineWidth = 2;
+  const g = cubeLayer();
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  g.fillStyle = `rgba(${GLASS_FACE}, 0.2)`;
+  g.strokeStyle = `rgba(${GLASS_EDGE}, 0.95)`;
+  g.lineWidth = 2;
   for (const shard of cubeShards) {
     const f = shardFrame(shard, ageMs);
     if (!f) continue;
-    ctx.globalAlpha = f.alpha;
-    ctx.setTransform(Math.cos(f.angle), Math.sin(f.angle), -Math.sin(f.angle), Math.cos(f.angle), f.x, f.y);
-    ctx.beginPath();
-    shard.points.forEach((p, j) => (j ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    g.globalAlpha = f.alpha;
+    g.setTransform(Math.cos(f.angle), Math.sin(f.angle), -Math.sin(f.angle), Math.cos(f.angle), f.x, f.y);
+    g.beginPath();
+    shard.points.forEach((p, j) => (j ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+    g.closePath();
+    g.fill();
+    g.stroke();
   }
-  ctx.restore();
+  g.restore();
 }
 
 // One soft white puff, drawn once and scaled into the boom's cloud.
@@ -2778,13 +2875,14 @@ function puffSprite(): OffscreenCanvas {
 function drawBoom(at: Anchor, grow: number, level: number) {
   const ball = at.r * (0.3 + 0.9 * grow);
   const sprite = puffSprite();
-  ctx.save();
-  ctx.globalAlpha = level;
+  const g = cubeLayer();
+  g.save();
+  g.globalAlpha = level;
   for (const [dx, dy, k] of dustLite ? BOOM_PUFFS.slice(0, 3) : BOOM_PUFFS) {
     const r = ball * k;
-    ctx.drawImage(sprite, at.x + dx * ball - r, at.y + dy * ball - r, r * 2, r * 2);
+    g.drawImage(sprite, at.x + dx * ball - r, at.y + dy * ball - r, r * 2, r * 2);
   }
-  ctx.restore();
+  g.restore();
 }
 
 function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
@@ -3404,6 +3502,7 @@ function resetJutsus() {
   subPuffs = null;
   logFailed = false;
   sizeTo(holoLayer, 1, 1);
+  sizeTo(holoOverlay, 1, 1);
   holoBox = null;
   holoFace = null;
   holoMasked = false;
@@ -3683,6 +3782,7 @@ function draw(frame: VideoFrame, t: number) {
       resetFireball();
       // The full-size hologram layer is a few MB: give it back between casts.
       sizeTo(holoLayer, 1, 1);
+      sizeTo(holoOverlay, 1, 1);
       holoBox = null;
       holoFace = null;
       holoMasked = false;
@@ -3776,9 +3876,10 @@ function present() {
   glowFrame = false;
   const warp = vortexFrame;
   vortexFrame = false;
-  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp, bolt: compositor?.boltQueued ?? 0, reveal: revealQueued, holo: holoQueued });
+  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp, bolt: compositor?.boltQueued ?? 0, reveal: revealQueued, holo: holoQueued, dust: dustQueued });
   revealQueued = false;
   holoQueued = false;
+  dustQueued = false;
   const uploadMs = matteUploadMs;
   matteFrame = false;
   matteUploadMs = 0;
@@ -3798,11 +3899,11 @@ function present() {
     else {
       // The loss event may not reach a worker canvas: give up here too, so the next session retries.
       log("compositor: WebGL context lost, 2D output");
-      compositor = null;
+      loseCompositor();
     }
   } catch (err) {
     logError(`compositor failed, 2D output: ${err}`);
-    compositor = null;
+    loseCompositor();
   }
   glFrameMs = performance.now() - start + uploadMs;
 }

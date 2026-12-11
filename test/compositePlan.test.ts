@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compositePlan } from "../src/core/compositePlan";
 
 // A frame where the GPU matte could draw the person: everything set for it.
-const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame", emissive: false, fire: 0, vortex: false, bolt: 0, reveal: false, holo: false } as const;
+const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame", emissive: false, fire: 0, vortex: false, bolt: 0, reveal: false, holo: false, dust: false } as const;
 
 describe("compositePlan", () => {
   it("leaves from the 2D canvas without GL, sprites or not", () => {
@@ -71,6 +71,14 @@ describe("compositePlan", () => {
     expect(plan.base).toBe("scene");
     expect(compositePlan({ ...ready, vortex: true, fire: 1, bolt: 3, emissive: true, sprites: 1 }).layers).toEqual(["base", "vortex", "fire", "bolt", "bloom", "sprites"]);
     expect(compositePlan({ ...ready, gl: false, bolt: 3 }).layers).toEqual(["base"]);
+  });
+
+  it("puts the dust cube right on the scene base, after the hologram and before the vortex", () => {
+    const plan = compositePlan({ ...ready, dust: true, emissive: true, bolt: 12 });
+    expect(plan.layers).toEqual(["base", "dust", "bolt", "bloom"]);
+    expect(plan.base).toBe("scene");
+    expect(compositePlan({ ...ready, dust: true, holo: true, vortex: true }).layers).toEqual(["base", "holo", "dust", "vortex"]);
+    expect(compositePlan({ ...ready, gl: false, dust: true }).layers).toEqual(["base"]);
   });
 
   it("puts the hologram right on the scene base, after the reveal and before the vortex", () => {
