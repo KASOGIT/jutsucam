@@ -1,4 +1,4 @@
-import { type VortexParams } from "../core/vortex";
+import { RIBBON, type VortexParams } from "../core/vortex";
 import { FIRE_FLOATS, FIRE_RAMP, type FireLight } from "../core/fireShape";
 import { atlasCell, ATLAS_COLUMNS, crowFrontOutline, crowOutline, wingPose, type Point } from "../core/crowShape";
 import type { CompositePlan } from "../core/compositePlan";
@@ -204,8 +204,8 @@ vec4 at(sampler2D t, vec2 p) {
 }
 float ribbon(vec2 d, float threshold) {
   float r = max(1e-6, length(d));
-  float band = 0.5 + 0.5 * cos(5.0 * (atan(d.y, d.x) + 1.2 * log(r)));
-  return clamp((band - threshold + 0.15 * (1.0 - threshold)) / 0.15, 0.0, 1.0);
+  float band = 0.5 + 0.5 * cos(${RIBBON.arms.toFixed(1)} * (atan(d.y, d.x) + ${RIBBON.wind.toFixed(2)} * log(r)));
+  return clamp((band - threshold + ${RIBBON.soft.toFixed(2)} * (1.0 - threshold)) / ${RIBBON.soft.toFixed(2)}, 0.0, 1.0);
 }
 mat2 turn(float a) {
   return mat2(cos(a), sin(a), -sin(a), cos(a));
@@ -583,6 +583,7 @@ export function createCompositor(onLost: () => void) {
   const overTex = texture(gl, gl.LINEAR);
   let roomShown: OffscreenCanvas | null = null;
   let roomKey: unknown = null;
+  const vortexSizes = new Map<WebGLTexture, [number, number]>();
   const fireVao = gl.createVertexArray();
   gl.bindVertexArray(fireVao);
   gl.bindBuffer(gl.ARRAY_BUFFER, corners);
@@ -889,7 +890,7 @@ export function createCompositor(onLost: () => void) {
       return inputs(camera, raw, width, height, guide, shown);
     },
     // This frame's vortex: the room (re-uploaded when it or its key changes), the person and the
-    // overlay canvases (each null when absent), the warp parameters and the dot.
+    // overlay canvases (each null when absent), the warp parameters, the dot and the ms since the cast began.
     vortex(next: VortexFrame) {
       vortexFrame = next;
     },
@@ -984,10 +985,17 @@ export function createCompositor(onLost: () => void) {
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
         gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
         gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+        // Same-size uploads go through texSubImage2D, so the full-size layers are not re-allocated each frame.
         const bindAt = (unit: number, tex: WebGLTexture, src: OffscreenCanvas | null, fresh: boolean) => {
           gl.activeTexture(gl.TEXTURE0 + unit);
           gl.bindTexture(gl.TEXTURE_2D, tex);
-          if (src && fresh) upload(gl, src);
+          if (!src || !fresh) return;
+          const size = vortexSizes.get(tex);
+          if (size && size[0] === src.width && size[1] === src.height) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+          else {
+            upload(gl, src);
+            vortexSizes.set(tex, [src.width, src.height]);
+          }
         };
         const roomFresh = vf.room !== roomShown || vf.roomKey !== roomKey;
         bindAt(0, roomTex, vf.room, roomFresh);
@@ -1009,7 +1017,7 @@ export function createCompositor(onLost: () => void) {
         gl.uniform4f(uv.wave, k.waveK, k.wavePhase % (2 * Math.PI), k.waveTurn, k.waveLight);
         gl.uniform4f(uv.personA, k.personR, k.personTurn, k.pinch, k.shade);
         gl.uniform4f(uv.flags, k.ribbons, vf.room ? 1 : 0, vf.person ? 1 : 0, vf.over ? 1 : 0);
-        gl.uniform3f(uv.core, k.core, vf.dotRadius, (vf.tMs / 1000) % 60);
+        gl.uniform3f(uv.core, k.core, vf.dotRadius, vf.tMs / 1000);
         setPost(uv.post);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);

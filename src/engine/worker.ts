@@ -312,6 +312,13 @@ const vortexPersonCtx = vortexPerson.getContext("2d")!;
 const vortexOver = new OffscreenCanvas(1, 1);
 const vortexOverCtx = vortexOver.getContext("2d")!;
 let vortexFrame = false;
+// Black stands in for the room when no plate was captured, so the pale wave bands still show on the void.
+const vortexBlack = new OffscreenCanvas(1, 1);
+const vortexBlackCtx = vortexBlack.getContext("2d")!;
+vortexBlackCtx.fillStyle = "#000";
+vortexBlackCtx.fillRect(0, 0, 1, 1);
+// When this cast's vortex began: the streak noise runs on it, kept small for float precision.
+let vortexT0: number | null = null;
 let vortexMs: number[] = [];
 // Reaper seal: the person at full size, the ghost's body at half size, the blue soul cut-out at mask size,
 // the anchors.
@@ -1944,6 +1951,7 @@ function resetVortex() {
   vortexEye = null;
   vortexMasked = false;
   vortexSampleMs = -Infinity;
+  vortexT0 = null;
 }
 
 // The face oval, the eye and the right cheek in canvas pixels, kept for the frames that run no face model.
@@ -2243,7 +2251,8 @@ function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
       vortexPersonCtx.globalCompositeOperation = "source-over";
       drawSpiralMask(vortexPersonCtx, 1, step.mask);
     }
-    const room = warp ? (hasPlate() ? matchedPlate() : null) : null;
+    const room = warp ? (hasPlate() ? matchedPlate() : vortexBlack) : null;
+    vortexT0 ??= t;
     compositor.vortex({
       room,
       roomKey: matchedAtMs,
@@ -2253,7 +2262,7 @@ function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
       pivot,
       dotRadius: eyeR,
       plate: step.plate,
-      tMs: t,
+      tMs: t - vortexT0,
     });
     vortexFrame = true;
   }

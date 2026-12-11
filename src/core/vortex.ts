@@ -23,9 +23,10 @@ const LIVE_AT = 1300;
 const OUT_AT = 1600;
 const OUT_MS = 400;
 // The ribbons: 5 spiral arms, wound by 1.2 radians per e-fold of radius, with a soft edge.
-const ARMS = 5;
-const WIND = 1.2;
-const SOFT = 0.15;
+export const RIBBON = { arms: 5, wind: 1.2, soft: 0.15 };
+const ARMS = RIBBON.arms;
+const WIND = RIBBON.wind;
+const SOFT = RIBBON.soft;
 // The face oval landmarks, clockwise from the forehead; the chin and its two neighbours sharpen the mask.
 const FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
 const CHIN = 152;
