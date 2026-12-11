@@ -79,6 +79,11 @@ Design A (chosen over camera texture plus effect layers, which breaks every back
 ## Spec (literals, G3 stage 2)
 Decision, developer 2026-12-11: background matte in GL plus a CPU guided upsample for the cut-outs ("Matte + CPU upsample"). Under design A every effect blends on the 2D canvas, so GL owns the person-over-backdrop composite only on frames where nothing draws after the backdrop; the jutsus' own edges are fixed at their stage 4 port. No sharing of MediaPipe's GL context: coefficients come from the CPU mask (deviation from stage 2 as first written).
 
+Measured 2026-12-11 in a Meet call, hologram on (part 1 as below, with floor, ceiling and edge-band skip): matte 9.8 ms a run over 60 warm runs (frame readback 3.5 ms, filter 6.3 ms) against a 4 ms budget; the hologram fell to 16 fps. The filter runs about 2.5x slower in the engine worker than in Node. Part 1 was removed (history on branch `feat/g3-stage2-mask`, commits 0b8b8f6 to 1364a29).
+
+Decision, developer 2026-12-11: full GPU matte. The whole guided filter runs in the WebGL compositor (box sums in shaders on the mask, the matte at full res), first for the background picture with light wrap; the cut-outs take the GPU matte at each jutsu's stage 4 port. Spec below the part 1 record, after the planner's design.
+
+Part 1 as it was built (kept for the maths: the GPU version must meet the same cases):
 Part 1, CPU guided upsample (fast guided filter, He et al.):
 - `src/core/guidedMask.ts`:
   - `lumaOf(rgba, out?)`: Float32 0..1, Rec. 601 (0.299, 0.587, 0.114).

@@ -33,7 +33,6 @@ import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
 import { CROW_FLOATS, createCompositor, type Compositor } from "./compositor";
 import { compositePlan } from "../core/compositePlan";
-import { guidedCoefficients, guidedUpsample, lumaOf } from "../core/guidedMask";
 
 const canvas = new OffscreenCanvas(1, 1);
 // Buffer transport reads the pixels back every frame.
@@ -171,25 +170,6 @@ const backdropMask = new OffscreenCanvas(1, 1);
 const backdropMaskCtx = backdropMask.getContext("2d")!;
 let backdropAlpha: Uint8ClampedArray<ArrayBuffer> | undefined;
 let backdropMasked = false;
-const backdropFine = new OffscreenCanvas(1, 1);
-let backdropFineOk = false;
-// The guided matte: the 256 px mask fitted to the frame's luma and applied at 640 px wide.
-const MATTE_WIDTH = 640;
-const MATTE_LITE_MS = 4;
-const fineInput = new OffscreenCanvas(MATTE_WIDTH, 360);
-const fineInputCtx = fineInput.getContext("2d", { willReadFrequently: true })!;
-const coarseInput = new OffscreenCanvas(1, 1);
-const coarseInputCtx = coarseInput.getContext("2d", { willReadFrequently: true })!;
-let lumaAt = NaN;
-let fineLuma: Float32Array | undefined;
-let coarseLuma: Float32Array | undefined;
-let matteMask: Float32Array | undefined;
-let matteCoef: Float32Array | undefined;
-let mattePixels: Uint8ClampedArray<ArrayBuffer> | undefined;
-let matteLite = false;
-let matteMs: number[] = [];
-// Where a matte run spends its time: frame readback, the filter, the write back.
-let matteSplit = [0, 0, 0];
 const personLayer = new OffscreenCanvas(1, 1);
 const personLayerCtx = personLayer.getContext("2d")!;
 // Set once loadModels is done: a null segmenter then means it failed, not that it is loading.
@@ -219,10 +199,6 @@ let ringNext = 0;
 const cutMask = new OffscreenCanvas(1, 1);
 const cutMaskCtx = cutMask.getContext("2d")!;
 let cutPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
-// The cut-out matte at 640 px, snapped to the person's real edge; cutMatte() falls back to cutMask.
-const cutFine = new OffscreenCanvas(1, 1);
-let cutFineOk = false;
-const cutMatte = () => (cutFineOk ? cutFine : cutMask);
 const cloneCanvas = new OffscreenCanvas(1, 1);
 const cloneCtx = cloneCanvas.getContext("2d")!;
 const chakraTint = new OffscreenCanvas(1, 1);
@@ -360,7 +336,6 @@ function resetSession() {
   dustLite = false;
   vortexLite = false;
   reaperLite = false;
-  matteLite = false;
   fps = createFpsCounter();
   signMs = [];
   segMs = [];
@@ -375,8 +350,6 @@ function resetSession() {
   vortexMs = [];
   reaperMs = [];
   glMs = [];
-  matteMs = [];
-  matteSplit = [0, 0, 0];
   identityChecked = false;
   if (plateCanvas) resetPlateMatch();
   // A compositor lost to a GPU reset gets another try with the next camera session.
@@ -463,12 +436,9 @@ function drawBackdrop(frame: VideoFrame, t: number, plan: BackdropPlan) {
       segmentMask(frame, t, (_, mask, raw) => {
         sizeTo(backdropMask, mask.width, mask.height);
         backdropAlpha = cutoutAlpha(raw, backdropAlpha);
-        backdropFineOk = refineMatte(frame, t, backdropAlpha, mask.width, mask.height, backdropFine);
-        if (!backdropFineOk) {
-          // Softens the mask's pixel steps, which would show as a staircase once scaled up.
-          blurred = blurAlpha(backdropAlpha, mask.width, mask.height, blurred);
-          backdropMaskCtx.putImageData(new ImageData(blurred, mask.width, mask.height), 0, 0);
-        }
+        // Softens the mask's pixel steps, which would show as a staircase once scaled up.
+        blurred = blurAlpha(backdropAlpha, mask.width, mask.height, blurred);
+        backdropMaskCtx.putImageData(new ImageData(blurred, mask.width, mask.height), 0, 0);
         backdropMasked = true;
       });
     } catch (err) {
@@ -482,7 +452,7 @@ function drawBackdrop(frame: VideoFrame, t: number, plan: BackdropPlan) {
   if (plan !== "person" || !backdropMasked) return;
   sizeTo(personLayer, width, height);
   personLayerCtx.globalCompositeOperation = "copy";
-  personLayerCtx.drawImage(backdropFineOk ? backdropFine : backdropMask, 0, 0, width, height);
+  personLayerCtx.drawImage(backdropMask, 0, 0, width, height);
   personLayerCtx.globalCompositeOperation = "source-in";
   personLayerCtx.drawImage(frame, 0, 0, width, height);
   ctx.drawImage(personLayer, 0, 0);
@@ -959,38 +929,6 @@ function segmentMask(frame: VideoFrame, t: number, use: (confidence: Float32Arra
   });
 }
 
-// Draws the guided matte of `alpha` (RGBA at mask size, alpha channel used) into `target` at 640 px
-// wide. Call inside a segmentMask callback, where segInput still holds this frame. False in lite
-// mode: the caller then draws its mask-size canvas as before.
-function refineMatte(frame: VideoFrame, t: number, alpha: Uint8ClampedArray, w: number, h: number, target: OffscreenCanvas): boolean {
-  if (matteLite) return false;
-  const start = performance.now();
-  const fh = Math.round((MATTE_WIDTH * frame.displayHeight) / frame.displayWidth);
-  if (lumaAt !== t || fineInput.height !== fh || coarseInput.width !== w || coarseInput.height !== h) {
-    sizeTo(fineInput, MATTE_WIDTH, fh);
-    fineInputCtx.drawImage(frame, 0, 0, MATTE_WIDTH, fh);
-    fineLuma = lumaOf(fineInputCtx.getImageData(0, 0, MATTE_WIDTH, fh).data, fineLuma);
-    sizeTo(coarseInput, w, h);
-    coarseInputCtx.drawImage(segInput, 0, 0);
-    coarseLuma = lumaOf(coarseInputCtx.getImageData(0, 0, w, h).data, coarseLuma);
-    lumaAt = t;
-  }
-  const read = performance.now();
-  if (matteMask?.length !== w * h) matteMask = new Float32Array(w * h);
-  for (let i = 0; i < matteMask.length; i++) matteMask[i] = alpha[i * 4 + 3] / 255;
-  matteCoef = guidedCoefficients(matteMask, coarseLuma!, w, h, 2, 0.001, matteCoef);
-  mattePixels = guidedUpsample(matteCoef, w, h, fineLuma!, MATTE_WIDTH, fh, mattePixels);
-  const filtered = performance.now();
-  sizeTo(target, MATTE_WIDTH, fh);
-  target.getContext("2d")!.putImageData(new ImageData(mattePixels, MATTE_WIDTH, fh), 0, 0);
-  const end = performance.now();
-  matteSplit[0] += read - start;
-  matteSplit[1] += filtered - read;
-  matteSplit[2] += end - filtered;
-  matteMs.push(end - start);
-  return true;
-}
-
 // Samples the live background against the plate, at most every everyMs, so the plate matches the room's light.
 function readGain(confidence: Float32Array, mask: { width: number; height: number }, everyMs: number) {
   if (pictureOn()) return;
@@ -1082,7 +1020,6 @@ function cutOut(frame: VideoFrame, t: number): boolean {
     sizeTo(cutMask, mask.width, mask.height);
     cutPixels = cutoutAlpha(confidence, cutPixels);
     cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
-    cutFineOk = refineMatte(frame, t, cutPixels, mask.width, mask.height, cutFine);
     personAt = personBox(confidence, mask.width, mask.height);
     masked = true;
   });
@@ -1093,7 +1030,7 @@ function cutOut(frame: VideoFrame, t: number): boolean {
   sizeTo(slot, width, height);
   const g = slot.getContext("2d")!;
   g.globalCompositeOperation = "copy";
-  g.drawImage(cutMatte(), 0, 0, width, height);
+  g.drawImage(cutMask, 0, 0, width, height);
   g.globalCompositeOperation = "source-in";
   g.drawImage(frame, 0, 0, width, height);
   ringStamps[ringNext] = t;
@@ -1158,7 +1095,6 @@ function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
       sizeTo(cutMask, w, h);
       cutPixels = cutoutAlpha(confidence, cutPixels);
       cutMaskCtx.putImageData(new ImageData(cutPixels, w, h), 0, 0);
-      cutFineOk = refineMatte(frame, t, cutPixels, w, h, cutFine);
       holoBand = edgeBand(confidence, w, h, HOLO_EDGE_SEED, holoBand);
       holoPixels = holoPixels && holoPixels.length === holoBand.length * 4 ? holoPixels : new Uint8ClampedArray(holoBand.length * 4);
       for (let i = 0; i < holoBand.length; i++) {
@@ -1187,7 +1123,7 @@ function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
   const g = holoLayerCtx;
   sizeTo(holoLayer, width, height);
   g.clearRect(0, 0, width, height);
-  g.drawImage(cutMatte(), 0, 0, width, height);
+  g.drawImage(cutMask, 0, 0, width, height);
   // A faint green trace of the person inside the silhouette, so the face and hands still read.
   g.globalCompositeOperation = "source-atop";
   g.globalAlpha = 0.15;
@@ -1279,7 +1215,6 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
         // Over a background picture the smoothed edge lags a moving person and lets the real room show: cut raw.
         cutPixels = cutoutAlpha(pictureOn() ? raw : confidence, cutPixels);
         cutMaskCtx.putImageData(new ImageData(cutPixels, w, h), 0, 0);
-        cutFineOk = refineMatte(frame, t, cutPixels, w, h, cutFine);
         personAt = personBox(confidence, w, h);
         // The room photo takes the light of the moment the person leaves it.
         if (hasPlate()) readGain(confidence, mask, GAIN_REBUILD_MS);
@@ -1322,7 +1257,7 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
     if (step.mood > 0) nightMood(g, width, height, step.mood);
     // After the blends, which also paint the empty pixels.
     g.globalCompositeOperation = "destination-in";
-    g.drawImage(cutMatte(), 0, 0, width, height);
+    g.drawImage(cutMask, 0, 0, width, height);
     g.globalCompositeOperation = "source-over";
     ctx.save();
     ctx.globalAlpha = step.body;
@@ -2295,7 +2230,6 @@ function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
         sizeTo(cutMask, mask.width, mask.height);
         cutPixels = cutoutAlpha(confidence, cutPixels);
         cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
-        cutFineOk = false;
         personAt = personBox(confidence, mask.width, mask.height);
         if (hasPlate()) readGain(confidence, mask, GAIN_REBUILD_MS);
         vortexMasked = true;
@@ -3508,12 +3442,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
 function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, reaper avg ${avg(reaperMs)} ms over ${reaperMs.length} frames, gl avg ${avg(glMs)} ms over ${glMs.length} frames, matte avg ${avg(matteMs)} ms over ${matteMs.length} runs (read ${(matteSplit[0] / (matteMs.length || 1)).toFixed(1)}, filter ${(matteSplit[1] / (matteMs.length || 1)).toFixed(1)}, write ${(matteSplit[2] / (matteMs.length || 1)).toFixed(1)}), ${shownFps} fps`);
-    // Not on a handful of runs: the first ones run before the JIT has warmed the filter up.
-    if (!matteLite && matteMs.length >= 30 && Number(avg(matteMs)) > MATTE_LITE_MS) {
-      matteLite = true;
-      log(`matte over ${MATTE_LITE_MS} ms a run: coarse mask`);
-    }
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, reaper avg ${avg(reaperMs)} ms over ${reaperMs.length} frames, gl avg ${avg(glMs)} ms over ${glMs.length} frames, ${shownFps} fps`);
     if (!fireLite && fireMs.length && Number(avg(fireMs)) > FIRE_LITE_MS) {
       fireLite = true;
       log(`fire over ${FIRE_LITE_MS} ms a frame: flames off, gradients only`);
@@ -3551,8 +3480,6 @@ function report(t: number) {
     vortexMs = [];
     reaperMs = [];
     glMs = [];
-    matteMs = [];
-    matteSplit = [0, 0, 0];
     lastReportMs = t;
   }
 }
