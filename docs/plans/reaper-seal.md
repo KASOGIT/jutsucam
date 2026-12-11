@@ -42,6 +42,11 @@ Developer, 2026-12-11, round 3, after a second look with another reference frame
 - Soul brighter, cloudier, more contrast: a white-hot core over a wide blue cloud, cloudy puffs drifting inside.
 - Ten hands instead of one arm: about ten pale clawed hands reach out of the veil behind the person at once, grab the soul and pull it up together.
 
+Developer, 2026-12-11, round 4:
+- The hands bring the soul into the veil, not up to the demon's head: the soul's path ends at the veil point, 2.8 hw below the head, held at least 1 hw above the frame bottom (`anchors.veil`). The reappear soul descends from there.
+- After the grab the veil closes around the soul: VANISH veil = min(ghost, 1 - ramp(e - 1900, 300)).
+- Asked for a blade in the demon's mouth: declined, with the hair, horns, dark skin and veil it completes the anime character; alternatives offered.
+
 ## Spec (round 3 replaces round 2 where they differ)
 - Anchors: demon height = 1.4 box heights; head y = chin y - 1.0 face height, else box top + 0.04 box height, at least 1.0 hw; the rest as below.
 - `ReaperStep = {mood, ghost, veil, flames, beads, hands, soul, glow, drain, body}`; `veil` is how far the veil is spread (1 wide open), `hands` how far the hands reach.

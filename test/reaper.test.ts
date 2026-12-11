@@ -62,11 +62,17 @@ describe("createReaperController", () => {
     expect(vanish(1850).body).toBeCloseTo(0.7, 6);
     expect(vanish(1900)).toMatchObject({ soul: 1, glow: 1 });
     expect(vanish(2050).glow).toBeCloseTo(0.5, 6);
-    expect(vanish(2200)).toMatchObject({ body: 0, glow: 0, hands: 0, ghost: 1, veil: 1, mood: 1 });
+    expect(vanish(2200)).toMatchObject({ body: 0, glow: 0, hands: 0, ghost: 1, mood: 1 });
+  });
+
+  it("closes the veil around the soul as it is taken, from 1900 to 2200", () => {
+    expect(vanish(1900).veil).toBe(1);
+    expect(vanish(2050).veil).toBeCloseTo(0.5, 6);
+    expect(vanish(2200).veil).toBe(0);
   });
 
   it("lets the demon, flames, beads and mood go over the last 300 ms, leaving the empty room", () => {
-    expect(vanish(2350)).toMatchObject({ mood: 0.5, ghost: 0.5, veil: 0.5, flames: 0.5, beads: 0.5 });
+    expect(vanish(2350)).toMatchObject({ mood: 0.5, ghost: 0.5, veil: 0, flames: 0.5, beads: 0.5 });
     expect(vanish(2500)).toEqual({ ...gone, soul: 1, drain: 1 });
     expect(at([["VANISHED", 0], ["VANISHED", 60000]])).toEqual(gone);
   });
@@ -129,7 +135,7 @@ describe("reaperAnchors", () => {
   const box = { x0: 100, y0: 100, x1: 300, y1: 500 };
   const face = { chinX: 210, chinY: 220, height: 100 };
   // Demon 1.4 x 400 = 560 tall, head half width 0.17 x 560 = 95.2.
-  const expectAnchors = (got: ReturnType<typeof reaperAnchors>, want: { chest: [number, number]; hood: [number, number]; height: number; side: number }) => {
+  const expectAnchors = (got: ReturnType<typeof reaperAnchors>, want: { chest: [number, number]; hood: [number, number]; veil?: [number, number]; height: number; side: number }) => {
     expect(got).not.toBeNull();
     expect(got!.chest.x).toBeCloseTo(want.chest[0], 6);
     expect(got!.chest.y).toBeCloseTo(want.chest[1], 6);
@@ -137,11 +143,15 @@ describe("reaperAnchors", () => {
     expect(got!.hood.y).toBeCloseTo(want.hood[1], 6);
     expect(got!.height).toBeCloseTo(want.height, 6);
     expect(got!.side).toBe(want.side);
+    if (want.veil) {
+      expect(got!.veil.x).toBeCloseTo(want.veil[0], 6);
+      expect(got!.veil.y).toBeCloseTo(want.veil[1], 6);
+    }
   };
 
   it("puts the chest 1.2 face heights below the chin, the head beside yours on the roomier side, a face height above the chin", () => {
-    // Head x = 210 + (0.45 x 200 + 95.2); head y = 220 - 1.0 x 100.
-    expectAnchors(reaperAnchors(face, box, W, H), { chest: [210, 340], hood: [395.2, 120], height: 560, side: 1 });
+    // Head x = 210 + (0.45 x 200 + 95.2); head y = 220 - 1.0 x 100; the veil, where the soul goes, 2.8 hw below.
+    expectAnchors(reaperAnchors(face, box, W, H), { chest: [210, 340], hood: [395.2, 120], veil: [395.2, 120 + 2.8 * 95.2], height: 560, side: 1 });
   });
 
   it("falls back to 35 % down the person box, and 4 % down it for the head, without a face", () => {
@@ -152,14 +162,16 @@ describe("reaperAnchors", () => {
     // Head near the top, torso cut by the frame bottom: box 500 x 662, demon 926.8 tall, hw 157.556; the head
     // y 400 - 260 = 140 is held at one hw from the top.
     const webcam = reaperAnchors({ chinX: 650, chinY: 400, height: 260 }, { x0: 400, y0: 58, x1: 900, y1: 720 }, W, H)!;
-    expectAnchors(webcam, { chest: [650, 712], hood: [650 - (225 + 157.556), 157.556], height: 926.8, side: -1 });
+    // The veil 2.8 hw below the head would be 598.7: under 720 - 157.556, kept.
+    expectAnchors(webcam, { chest: [650, 712], hood: [650 - (225 + 157.556), 157.556], veil: [650 - (225 + 157.556), 157.556 * 3.8], height: 926.8, side: -1 });
     expect(webcam.hood.x).toBeLessThan(400);
   });
 
   it("keeps the head inside the frame when the person fills it", () => {
     // Box 1280 x 720: demon 1008 tall, hw 171.36; head clamped to 1.4 hw from the left edge, 1 hw from the top.
     const full = reaperAnchors(null, { x0: 0, y0: 0, x1: W, y1: H }, W, H)!;
-    expectAnchors(full, { chest: [640, 252], hood: [1.4 * 171.36, 171.36], height: 1008, side: -1 });
+    // The veil, 171.36 x 3.8 = 651.2, is held 1 hw above the frame bottom: 720 - 171.36.
+    expectAnchors(full, { chest: [640, 252], hood: [1.4 * 171.36, 171.36], veil: [1.4 * 171.36, 720 - 171.36], height: 1008, side: -1 });
     // Box 1100 wide, centre 550: head x 550 + 495 + 171.36 would pass 1280 - 1.4 hw.
     const right = reaperAnchors(null, { x0: 0, y0: 0, x1: 1100, y1: H }, W, H)!;
     expect(right.side).toBe(1);
