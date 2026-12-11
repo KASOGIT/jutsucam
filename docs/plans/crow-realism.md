@@ -47,6 +47,7 @@ Crows: option B. Global: G3, staged so each step ships and is checked in a call 
 Developer, 2026-12-11:
 - Crows: option B, hero peak 432 px kept, bank roll included (7th instance float).
 - Global: G3, the whole composite in WebGL2, in four stages (below). This is the architecture change and pattern deviation the earlier plans declined; it is decided here. WebGL2 on the worker's OffscreenCanvas, not WebGPU (Chrome and Firefox support across OSes is not solid enough).
+- Stage 1 (2026-12-11): design A; buffer exit by `gl.readPixels`; debug text under the sprites is fine; Firefox prints `transport: buffer` (developer), so both browsers in Meet take the readPixels exit. If `gl avg` in buffer mode blows the drawing budget, stop and rethink: no escape hatch C.
 - Order: crows (B) first, on the current renderer, then G3 stage 1. Stage 1 absorbs the crow renderer into the compositor.
 
 ## G3 stages
@@ -59,7 +60,7 @@ Rules for every stage: the maths stays in `src/core/` (timings, state machines, 
 
 ## Spec (literals, G3 stage 1)
 Code facts (verified):
-- Frames arrive as a transferred VideoFrame or a `{buffer, init}` pixel buffer, picked by a probe at connect (`protocol.ts:11-13`, `engineClient.ts:44`, `worker.ts:3487-3491`). Meet in Chrome uses `buffer` (`vanish-jutsu.md:135`); the Firefox transport is not recorded.
+- Frames arrive as a transferred VideoFrame or a `{buffer, init}` pixel buffer, picked by a probe at connect (`protocol.ts:11-13`, `engineClient.ts:44`, `worker.ts:3487-3491`). Meet in Chrome uses `buffer` (`vanish-jutsu.md:135`); Firefox also prints `buffer` (developer, 2026-12-11).
 - Exit: frame mode `new VideoFrame(canvas)` (`worker.ts:3464`), buffer mode `ctx.getImageData` every frame (`worker.ts:3468`).
 - Layers in order: camera (`:3245`), background picture (`:3331`), the latched effect (`:3332-3351`), GL sprites, debug text (`:3353`). Effects draw straight on the main ctx with backdrop blends (`color` `:584`, `screen` `:671`, `lighter` at `:591`, `:769`, `:1051` and more). There are no separate effect layers: splitting them is stage 4 work. Sprites (crows `:751`, smoke `:2659`) are always the effect's last draw.
 
@@ -102,6 +103,4 @@ Design A (chosen over camera texture plus effect layers, which breaks every back
 - G3 stages 2 and 3: pure parameters (bloom levels, grain amplitude, wrap width at a frame size) tested under Node; the look and `gl avg` checked in a call.
 
 ## Open questions
-1. Buffer exit: `gl.readPixels` (sync, recommended) or `packFrame(new VideoFrame(glCanvas))` (async, unverified in Firefox)? Also: what does `[jutsucam] transport:` print in Firefox?
-2. Debug text ends up under the sprites unless a second "over" layer is added. Acceptable for a developer overlay?
-3. If `gl avg` costs too much in buffer mode: ship escape hatch C (GL only on sprite frames, stage 2 cannot build on it) or stop and rethink?
+None.
