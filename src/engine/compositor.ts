@@ -791,7 +791,7 @@ export function createCompositor(onLost: () => void) {
     get fireQueued() {
       return fireQueued;
     },
-    // Fire instances for this frame (FIRE_FLOATS each), its light, and the clock the flames move on.
+    // Fire instances for this frame (FIRE_FLOATS each), its light, and the ms since the cast began.
     fire(data: Float32Array, count: number, light: FireLight | null, tMs: number) {
       const need = (fireQueued + count) * FIRE_FLOATS;
       if (fireQueue.length < need) {
@@ -802,7 +802,8 @@ export function createCompositor(onLost: () => void) {
       fireQueue.set(data.subarray(0, count * FIRE_FLOATS), fireQueued * FIRE_FLOATS);
       fireQueued += count;
       fireLight = light;
-      fireTime = (tMs / 1000) % 1000;
+      // Time since the cast began; wrapped at 60 s so the noise coordinates stay in float precision.
+      fireTime = (tMs / 1000) % 60;
     },
     sprites(data: Float32Array, count: number) {
       const need = (queued + count) * CROW_FLOATS;

@@ -2783,6 +2783,7 @@ function resetFireball() {
   embers = [];
   lastEmberMs = -Infinity;
   firePuffs = null;
+  fireT0 = null;
 }
 
 const EMBER_EVERY_MS = 30;
@@ -2793,6 +2794,8 @@ const EMBER_TAIL_MS = 60;
 const fireBuf = new Float32Array(FIRE_MAX * FIRE_FLOATS);
 let fireCount = 0;
 let fireLit: FireLight | null = null;
+// The flames' clock starts with each cast: a large time would push the noise past float precision.
+let fireT0: number | null = null;
 
 function queueFire(at: Anchor, alpha: number, kind: number, progress = 0) {
   if (fireCount === FIRE_MAX || alpha <= 0) return;
@@ -2837,10 +2840,13 @@ function drawFireball(frame: VideoFrame, t: number, step: FireballStep) {
     }
   }
   ctx.restore();
-  if (compositor && fireCount) compositor.fire(fireBuf, fireCount, fireLit, t);
-  if (fireActive(step)) fireMs.push(performance.now() - start);
+  const on = fireActive(step);
+  if (!on) fireT0 = null;
+  else fireT0 ??= t;
+  if (compositor && fireCount) compositor.fire(fireBuf, fireCount, fireLit, t - (fireT0 ?? t));
   if (step.puffMs === null) {
     firePuffs = null;
+    if (on) fireMs.push(performance.now() - start);
     return;
   }
   if (fireMode === "side" && fireAim) {
@@ -2848,6 +2854,7 @@ function drawFireball(frame: VideoFrame, t: number, step: FireballStep) {
     firePuffs ??= [spawnPuff(end.x, end.y, 1.5 * end.r, Math.random)];
   } else firePuffs ??= FIRE_PUFF_AT.map((f) => spawnPuff(f * width, 0.55 * height, 0.35 * width, Math.random));
   renderPuffs(firePuffs, step.puffMs);
+  fireMs.push(performance.now() - start);
 }
 
 // The detached ball `u` of the way from the jet tip to the frame edge the head points at.
