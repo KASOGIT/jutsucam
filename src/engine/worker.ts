@@ -1341,6 +1341,7 @@ function drawOni(t: number, head: Point, hw: number, step: ReaperStep) {
   }
   ctx.stroke();
   drawOniHair(t, x, y, hw);
+  drawSashBlade(x, y, hw);
   drawOniFace(x, y, hw);
   for (const [corner, s] of [[left, -1], [right, 1]] as [Point, number][]) drawClaw(corner, hw * 0.3, s > 0 ? Math.PI * 0.6 : Math.PI * 0.4, s);
   ctx.restore();
@@ -1447,6 +1448,53 @@ function drawOniFace(x: number, y: number, hw: number) {
     ctx.closePath();
   }
   ctx.fill();
+}
+
+// A dark cord across the veil below the face, a short blade tucked into it at a slant: wrapped grip, round
+// guard, a pale steel blade with a bright edge.
+function drawSashBlade(x: number, y: number, hw: number) {
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.strokeStyle = `rgb(${HORN})`;
+  ctx.lineWidth = Math.max(2, hw * 0.07);
+  ctx.beginPath();
+  ctx.moveTo(x - hw * 1.5, y + hw * 2.0);
+  ctx.quadraticCurveTo(x, y + hw * 2.35, x + hw * 1.5, y + hw * 2.1);
+  ctx.stroke();
+  ctx.translate(x + hw * 0.45, y + hw * 2.2);
+  ctx.rotate(-0.55);
+  ctx.lineWidth = Math.max(1, hw * 0.015);
+  ctx.strokeStyle = `rgba(${ONI_DARK}, 0.9)`;
+  // Grip, wrapped.
+  ctx.fillStyle = `rgb(${ONI_DARK})`;
+  ctx.fillRect(-hw * 0.5, -hw * 0.05, hw * 0.45, hw * 0.1);
+  ctx.strokeStyle = "rgba(200, 190, 170, 0.6)";
+  ctx.beginPath();
+  for (let k = 1; k < 5; k++) {
+    ctx.moveTo(-hw * 0.5 + k * hw * 0.09, -hw * 0.05);
+    ctx.lineTo(-hw * 0.5 + k * hw * 0.09 + hw * 0.04, hw * 0.05);
+  }
+  ctx.stroke();
+  // Guard.
+  ctx.fillStyle = `rgb(${HORN})`;
+  ctx.beginPath();
+  ctx.ellipse(-hw * 0.04, 0, hw * 0.035, hw * 0.1, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Blade.
+  const steel = ctx.createLinearGradient(0, -hw * 0.05, 0, hw * 0.05);
+  steel.addColorStop(0, "rgb(235, 240, 245)");
+  steel.addColorStop(1, "rgb(150, 158, 170)");
+  ctx.fillStyle = steel;
+  ctx.strokeStyle = `rgba(${ONI_DARK}, 0.8)`;
+  ctx.beginPath();
+  ctx.moveTo(0, -hw * 0.045);
+  ctx.lineTo(hw * 0.95, -hw * 0.035);
+  ctx.quadraticCurveTo(hw * 1.1, -hw * 0.02, hw * 1.15, hw * 0.04);
+  ctx.lineTo(0, hw * 0.045);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
 }
 
 // A dark clawed hand: a knuckled fist with four long curved black claws, turned to angle.

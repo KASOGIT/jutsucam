@@ -45,7 +45,7 @@ Developer, 2026-12-11, round 3, after a second look with another reference frame
 Developer, 2026-12-11, round 4:
 - The hands bring the soul into the veil, not up to the demon's head: the soul's path ends at the veil point, 2.8 hw below the head, held at least 1 hw above the frame bottom (`anchors.veil`). The reappear soul descends from there.
 - After the grab the veil closes around the soul: VANISH veil = min(ghost, 1 - ramp(e - 1900, 300)).
-- Asked for a blade in the demon's mouth: declined, with the hair, horns, dark skin and veil it completes the anime character; alternatives offered.
+- Asked for a blade in the demon's mouth: declined, with the hair, horns, dark skin and veil it completes the anime character; alternatives offered; the developer picked a short blade tucked in a dark cord across the veil, below the face.
 
 ## Spec (round 3 replaces round 2 where they differ)
 - Anchors: demon height = 1.4 box heights; head y = chin y - 1.0 face height, else box top + 0.04 box height, at least 1.0 hw; the rest as below.
