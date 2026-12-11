@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { convexHull, createDustCubeController, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, dustAlpha, dustTimes, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../src/core/dustCube";
+import { convexHull, createDustCubeController, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, dustAlpha, dustBusy, dustTimes, DUST_MS, GLASS, MOTE_MS, moteColor, moteFrame, pathMask, SHARDS_PER_EDGE, sparkleFrame, spawnMotes, throwAnchor, voidBytes } from "../src/core/dustCube";
 import { autoEndMs } from "../src/core/fireball";
 
 // Timeline from the plan: charge 1000; VANISH throw 0-600, boom 600-900, flash 600-800, dust 900-2300;
@@ -278,7 +278,7 @@ describe("motes", () => {
   });
 
   it("drifts and fades over its life, and is gone before it starts and after it ends", () => {
-    const mote = { x: 0.5, y: 0.5, at: 0, vx: 0.1, vy: -0.2 };
+    const mote = { x: 0.5, y: 0.5, at: 0, vx: 0.1, vy: -0.2, size: 1 };
     expect(moteFrame(mote, -1)).toBeNull();
     const a = moteFrame(mote, 0)!;
     const b = moteFrame(mote, 400)!;
@@ -344,5 +344,71 @@ describe("shatter", () => {
     expect(half.angle).toBeCloseTo(1.5, 6);
     expect(half.alpha).toBeCloseTo(0.5, 6);
     expect(shardFrame(shard, 1000)).toBeNull();
+  });
+});
+
+describe("voidBytes", () => {
+  it("packs the dust time and whether the pixel is inside the cube", () => {
+    const out = voidBytes(new Float32Array([0, 0.5, 1, Infinity]));
+    expect([...out]).toEqual([0, 255, 0, 255, 128, 255, 0, 255, 255, 255, 0, 255, 255, 0, 0, 255]);
+  });
+
+  it("reuses a buffer of the right size", () => {
+    const buf = new Uint8Array(4);
+    expect(voidBytes(new Float32Array([0.2]), buf)).toBe(buf);
+  });
+});
+
+describe("mote looks", () => {
+  it("gives each mote a size from 0.6 to 1.8, from a rand drawn after its velocity", () => {
+    const seq = [0.5, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 1];
+    let k = 0;
+    const rand = () => seq[k++ % seq.length];
+    const times = dustTimes(pathMask(square, W, H), W, H, { x: 4, y: 4 }, 0);
+    const [a, b] = spawnMotes(times, W, H, 2, rand);
+    expect(a.size).toBeCloseTo(0.6, 6);
+    expect(b.size).toBeCloseTo(1.8, 6);
+    expect(a.vx).toBeCloseTo(0, 6);
+    expect(a.vy).toBeCloseTo(-0.125, 6);
+  });
+
+  it("takes the colour of its grid cell, mixed 0.3 toward pale", () => {
+    const pixels = new Uint8ClampedArray(2 * 1 * 4);
+    pixels.set([255, 0, 0, 255, 0, 0, 255, 255]);
+    const mote = { x: 0.75, y: 0.5, at: 0, vx: 0, vy: 0, size: 1 };
+    const c = moteColor(pixels, 2, 1, mote);
+    expect(c[0]).toBeCloseTo(0.3 * (240 / 255), 6);
+    expect(c[1]).toBeCloseTo(0.3 * (232 / 255), 6);
+    expect(c[2]).toBeCloseTo(0.7 + 0.3 * (238 / 255), 6);
+    expect(moteColor(pixels, 2, 1, { ...mote, x: 0.1 })[0]).toBeCloseTo(0.7 + 0.3 * (240 / 255), 6);
+    expect(moteColor(pixels, 2, 1, { ...mote, x: 1.4, y: -0.2 })[2]).toBeCloseTo(0.7 + 0.3 * (238 / 255), 6);
+  });
+});
+
+describe("dust cube constants", () => {
+  it("cuts 6 shards per edge and holds the glass colours", () => {
+    expect(SHARDS_PER_EDGE).toBe(6);
+    expect(GLASS).toEqual({
+      core: [1, 1, 1], halo: [1, 0.67, 0.82], face: [1, 240 / 255, 248 / 255], void: [6 / 255, 6 / 255, 14 / 255], pale: [240 / 255, 232 / 255, 238 / 255],
+      refract: 0.1, tint: 0.08, fresnel: 0.35, fresnelReach: 0.15,
+    });
+  });
+});
+
+describe("dustBusy", () => {
+  const off = { hands: false, cube: 0, throw: 0, boom: 0, flash: 0, dust: 0, void: 0, room: 0, shatter: 0 };
+  it("counts frames that draw the cube, boom, motes, shards or a flash", () => {
+    expect(dustBusy({ ...off, hands: true, cube: 0.5 }, null)).toBe(true);
+    expect(dustBusy({ ...off, throw: 1, boom: 0.5, void: 1 }, null)).toBe(true);
+    expect(dustBusy({ ...off, throw: 1, boom: 1, dust: 1, void: 1 }, DUST_MS + MOTE_MS - 1)).toBe(true);
+    expect(dustBusy({ ...off, shatter: 0.5 }, null)).toBe(true);
+    expect(dustBusy({ ...off, flash: 0.3 }, null)).toBe(true);
+  });
+
+  it("does not count frames holding the void or the room alone", () => {
+    expect(dustBusy({ ...off, throw: 1, boom: 1, dust: 1, void: 1 }, DUST_MS + MOTE_MS)).toBe(false);
+    expect(dustBusy({ ...off, throw: 1, boom: 1, dust: 1, room: 1 }, 100)).toBe(false);
+    expect(dustBusy({ ...off, boom: 1, shatter: 1 }, null)).toBe(false);
+    expect(dustBusy(off, null)).toBe(false);
   });
 });

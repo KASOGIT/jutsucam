@@ -215,6 +215,20 @@ Decision, developer 2026-12-11: subtle motion ("Subtle motion"): faint scanlines
 - Without GL: the dim, the silhouette with the trace and the green tint, the clouds, the green edge and the eyes on 2D. The rainbow tint, the split edge, their canvases and the lite mode are deleted; `holoMs` stays.
 - Bug: a frame where the segmenter gives no mask draws with the last mask instead of skipping the hologram (manual repro: the hologram blinks off on a dropped mask; logic in the worker).
 
+### Spec (literals, dust cube slice)
+Same pattern (GPU port, checked in Meet). The look of the dust cube decisions in `docs/plans/dust-cube.md` stays: white glass with pale pink edges, a white core, a dark void, the room fading in, the shatter on recast.
+
+- Dust pass (GL, layer "dust" right on the base, after "holo", before "vortex"): one opaque full-screen pass that reads the scene (unit 0), the room plate (unit 1, the matched plate, uploaded when it changes), the void mask (unit 2, grid size) and a full-size overlay (unit 3, premultiplied: motes, the core, the orbit arcs and sparkles, the boom puffs, the shards). It forces the scene base. It runs on every frame the cube, void, room, shatter or flash shows; the 2D canvas then draws none of them.
+- Void mask (`voidBytes(times, out)` in `src/core/dustCube.ts`): RGBA8 at grid size, R = round(min(1, time) x 255), G = 255 inside the cube (time finite) else 0, B = 0, A = 255.
+- Per pixel, under(q) (the frame below the glass at q): c = scene(q); inside: time = R + 0.06 (vnoise(q / 3) - 0.5), front = s x 1.08, f = clamp((front - time) / 0.08); c = mix(c, VOID, f x void); the crumbling rim c += pale x 0.6 x 4f(1 - f) x void where vnoise(q / 2.5) > 0.45; then c = mix(c, plate(q), room) with a plate.
+- Glass (inside the cube's convex hull, glass alpha a, centre and half side r): refraction reads under(centre + (p - centre)(1 - 0.1 a)), tinted toward the face colour by 0.08 a, plus fresnel: halo colour x 0.35 a x exp(-d / (0.15 r)), d the distance to the hull's border. Outside the hull, under(p). Then the overlay over it, then the flash: c + 0.7 x flash, white.
+- Colours (`GLASS`): core (1, 1, 1), halo (1, 0.67, 0.82), face (1, 240/255, 248/255), void (6, 6, 14)/255, pale (240, 232, 238)/255, refract 0.1, tint 0.08, fresnel 0.35, fresnelReach 0.15.
+- Edges: the cube's 12 edges go to the GL bolt layer with palette 2 (glass): white core, pink halo (`GLASS.halo`), additive (alpha 0), width as today (clamp(0.03 r, 1.5, 4)). The pink `shadowBlur` glow goes. The edges still tap `glow()`.
+- Motes: each mote takes the colour under it when the cube lands (`moteColor(pixels, width, height, mote)`: the RGB of its grid cell from the frame at grid size, mixed 0.3 toward pale, 0 to 1). Size: a new rand after vy, size = 0.6 + 1.2 rand (times the base max(2, width / 400)). Drawn as a streak from its position 40 ms earlier (clamped at its age 0) to now, round caps.
+- Shards: `SHARDS_PER_EDGE` = 6 (from 3).
+- Bug, dustMs dilution (`dustBusy(step, moteClockMs)`): only frames that draw motes, the orbit, the boom, the shards or a flash count in `dustMs`: cube > 0, or boom in (0, 1), or the motes still flying (void > 0 and the mote clock under DUST_MS + MOTE_MS), or shatter in (0, 1), or flash > 0. A frame holding the void or the room alone does not count.
+- Without GL: the grid void, the plate, the faint faces and stroked edges (no `shadowBlur`), the core, orbit, boom, shards and flash, and the motes as coloured squares on 2D.
+
 ### Bugs found in passing (confirm each with a failing test before fixing)
 - Hologram stops drawing on a frame with no mask (worker.ts:1112); reaper reuses the last mask. Confirmed by reading.
 - Substitution with no plate plays the puffs over the live person and never swaps (worker.ts:2697).

@@ -9,7 +9,7 @@ export type CompositePlan = { output: "gl" | "2d"; base: "scene" | "person"; lay
 // Only when nothing was drawn after the backdrop (no overlay) and this frame's matte inputs are in.
 // The crow reveal, the hologram and the vortex warp sit right on the base; the reveal and the hologram read the scene. GL fire sits on the base, under the glow and the sprites.
 // The bloom of this frame's glow sources sits under the sprites, which hide it as they hide 2D glows.
-export function compositePlan(input: { gl: boolean; matte: boolean; backdrop: BackdropPlan; overlay: boolean; sprites: number; transport: "frame" | "buffer"; emissive: boolean; fire: number; vortex: boolean; bolt: number; reveal: boolean; holo: boolean }): CompositePlan {
+export function compositePlan(input: { gl: boolean; matte: boolean; backdrop: BackdropPlan; overlay: boolean; sprites: number; transport: "frame" | "buffer"; emissive: boolean; fire: number; vortex: boolean; bolt: number; reveal: boolean; holo: boolean; dust: boolean }): CompositePlan {
   const { gl, matte, backdrop, overlay, sprites, transport, emissive, fire, vortex, bolt, reveal, holo } = input;
   if (!gl) return { output: "2d", base: "scene", layers: ["base"], flipY: false };
   const base = matte && backdrop === "person" && !overlay && !reveal && !holo ? "person" : "scene";

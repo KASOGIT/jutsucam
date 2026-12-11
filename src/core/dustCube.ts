@@ -3,7 +3,7 @@ import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
 
 export type DustCubeStep = { hands: boolean; cube: number; throw: number; boom: number; flash: number; dust: number; void: number; room: number; shatter: number };
 // A mote of dust in mask-normalised coordinates (0 to 1); `at` is the dust progress at which it breaks off.
-export type Mote = { x: number; y: number; at: number; vx: number; vy: number };
+export type Mote = { x: number; y: number; at: number; vx: number; vy: number; size: number };
 export type MoteFrame = { x: number; y: number; alpha: number };
 export type Shard = { x: number; y: number; points: Point[]; vx: number; vy: number; spin: number };
 export type ShardFrame = { x: number; y: number; angle: number; alpha: number };
@@ -228,7 +228,7 @@ export function spawnMotes(times: Float32Array, width: number, height: number, c
     const i = inside[Math.min(inside.length - 1, Math.floor(rand() * inside.length))];
     const x = i % width;
     const y = Math.floor(i / width);
-    return { x: (x + 0.5) / width, y: (y + 0.5) / height, at: times[i], vx: (rand() - 0.5) * 0.2, vy: -0.05 - 0.15 * rand() };
+    return { x: (x + 0.5) / width, y: (y + 0.5) / height, at: times[i], vx: (rand() - 0.5) * 0.2, vy: -0.05 - 0.15 * rand(), size: 1 };
   });
 }
 
@@ -272,4 +272,19 @@ export function shardFrame(shard: Shard, ageMs: number): ShardFrame | null {
   if (ageMs < 0 || ageMs >= SHATTER_MS) return null;
   const s = ageMs / 1000;
   return { x: shard.x + shard.vx * s, y: shard.y + shard.vy * s, angle: shard.spin * s, alpha: 1 - ageMs / SHATTER_MS };
+}
+
+export const SHARDS_PER_EDGE = 3;
+export const GLASS = {} as Record<string, unknown>;
+
+export function voidBytes(times: Float32Array, out?: Uint8Array): Uint8Array {
+  return out ?? new Uint8Array(times.length * 4);
+}
+
+export function moteColor(_pixels: Uint8ClampedArray, _width: number, _height: number, _mote: Mote): [number, number, number] {
+  return [0, 0, 0];
+}
+
+export function dustBusy(_step: DustCubeStep, _moteClockMs: number | null): boolean {
+  return true;
 }
