@@ -25,7 +25,7 @@ export const SHATTER_MS = 1000;
 const SHARD_SPEED: [number, number] = [0.6, 1.2];
 export const MOTE_MS = 900;
 // The soft edge of the dust front, as a share of its progress.
-const DUST_SOFT = 0.08;
+export const DUST_FRONT_SOFT = 0.08;
 // Where the thrown cube lands: its centre this share of the frame height above the hands, kept in the
 // middle band of the frame, with a half side enclosing head and torso.
 const TARGET_RISE = 0.15;
@@ -214,12 +214,13 @@ export function dustTimes(path: Float32Array, width: number, height: number, cen
 // The dust at progress s: 255 where the front has passed, a soft edge at the front, 0 elsewhere.
 export function dustAlpha(times: Float32Array, s: number, out?: Uint8ClampedArray): Uint8ClampedArray {
   const alpha = out && out.length === times.length ? out : new Uint8ClampedArray(times.length);
-  const front = s * (1 + DUST_SOFT);
-  for (let i = 0; i < times.length; i++) alpha[i] = Math.min(1, Math.max(0, (front - times[i]) / DUST_SOFT)) * 255;
+  const front = s * (1 + DUST_FRONT_SOFT);
+  for (let i = 0; i < times.length; i++) alpha[i] = Math.min(1, Math.max(0, (front - times[i]) / DUST_FRONT_SOFT)) * 255;
   return alpha;
 }
 
-// Motes on random pixels of the path, each breaking off when the dust reaches it, drifting up and away.
+// Motes on random pixels of the path, each breaking off when the dust reaches it, drifting up and away,
+// each its own size (a share of the base mote size).
 export function spawnMotes(times: Float32Array, width: number, height: number, count: number, rand: () => number): Mote[] {
   const inside: number[] = [];
   for (let i = 0; i < times.length; i++) if (times[i] <= 1) inside.push(i);
@@ -228,7 +229,7 @@ export function spawnMotes(times: Float32Array, width: number, height: number, c
     const i = inside[Math.min(inside.length - 1, Math.floor(rand() * inside.length))];
     const x = i % width;
     const y = Math.floor(i / width);
-    return { x: (x + 0.5) / width, y: (y + 0.5) / height, at: times[i], vx: (rand() - 0.5) * 0.2, vy: -0.05 - 0.15 * rand(), size: 1 };
+    return { x: (x + 0.5) / width, y: (y + 0.5) / height, at: times[i], vx: (rand() - 0.5) * 0.2, vy: -0.05 - 0.15 * rand(), size: 0.6 + 1.2 * rand() };
   });
 }
 
@@ -274,17 +275,48 @@ export function shardFrame(shard: Shard, ageMs: number): ShardFrame | null {
   return { x: shard.x + shard.vx * s, y: shard.y + shard.vy * s, angle: shard.spin * s, alpha: 1 - ageMs / SHATTER_MS };
 }
 
-export const SHARDS_PER_EDGE = 3;
-export const GLASS = {} as Record<string, unknown>;
+export const SHARDS_PER_EDGE = 6;
 
+// The GL look: a white core, a pink halo on the edges, the faces' tint, the void, the pale of dust; the
+// glass shifts what is under it toward its middle by refract x alpha, tints it by tint x alpha, and lights
+// its border with fresnel x alpha fading over fresnelReach of its half side.
+export const GLASS = {
+  core: [1, 1, 1] as [number, number, number],
+  halo: [1, 0.67, 0.82] as [number, number, number],
+  face: [1, 240 / 255, 248 / 255] as [number, number, number],
+  void: [6 / 255, 6 / 255, 14 / 255] as [number, number, number],
+  pale: [240 / 255, 232 / 255, 238 / 255] as [number, number, number],
+  refract: 0.1,
+  tint: 0.08,
+  fresnel: 0.35,
+  fresnelReach: 0.15,
+};
+const MOTE_PALE = 0.3;
+
+// The void mask for the GL pass: R the dust time (capped at 1), G 255 inside the cube.
 export function voidBytes(times: Float32Array, out?: Uint8Array): Uint8Array {
-  return out ?? new Uint8Array(times.length * 4);
+  const bytes = out && out.length === times.length * 4 ? out : new Uint8Array(times.length * 4);
+  for (let i = 0; i < times.length; i++) {
+    const inside = times[i] !== Infinity;
+    bytes[i * 4] = Math.round(Math.min(1, times[i]) * 255);
+    bytes[i * 4 + 1] = inside ? 255 : 0;
+    bytes[i * 4 + 2] = 0;
+    bytes[i * 4 + 3] = 255;
+  }
+  return bytes;
 }
 
-export function moteColor(_pixels: Uint8ClampedArray, _width: number, _height: number, _mote: Mote): [number, number, number] {
-  return [0, 0, 0];
+// A mote's colour, 0 to 1: the frame's grid cell under it (RGBA at grid size), mixed toward pale.
+export function moteColor(pixels: Uint8ClampedArray, width: number, height: number, mote: Mote): [number, number, number] {
+  const x = Math.min(width - 1, Math.max(0, Math.floor(mote.x * width)));
+  const y = Math.min(height - 1, Math.max(0, Math.floor(mote.y * height)));
+  const i = (y * width + x) * 4;
+  return [0, 1, 2].map((c) => (1 - MOTE_PALE) * (pixels[i + c] / 255) + MOTE_PALE * GLASS.pale[c]) as [number, number, number];
 }
 
-export function dustBusy(_step: DustCubeStep, _moteClockMs: number | null): boolean {
-  return true;
+// Whether this frame draws anything that moves (cube, boom, flying motes, shards, a flash): only those
+// frames count toward the lite switch; a frame holding the void or the room alone is cheap.
+export function dustBusy(step: DustCubeStep, moteClockMs: number | null): boolean {
+  const motes = step.void > 0 && moteClockMs !== null && moteClockMs < DUST_MS + MOTE_MS;
+  return step.cube > 0 || (step.boom > 0 && step.boom < 1) || motes || (step.shatter > 0 && step.shatter < 1) || step.flash > 0;
 }

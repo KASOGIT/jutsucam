@@ -1,6 +1,7 @@
 import { RIBBON, type VortexParams } from "../core/vortex";
 import { EMBER, EMBER_PEAK, GENJUTSU, REVEAL } from "../core/dissolve";
 import { HOLO } from "../core/hologram";
+import { DUST_FRONT_SOFT, GLASS } from "../core/dustCube";
 import { GRID_COLUMNS, GRID_ROWS, type Gain } from "../core/plateMatch";
 import { BOLT_FLOATS } from "../core/boltShape";
 import { FIRE_FLOATS, FIRE_RAMP, type FireLight } from "../core/fireShape";
@@ -141,6 +142,8 @@ void main() {
   palette = look.w;
 }`;
 
+const vec3 = (c: readonly number[]) => `vec3(${c.map((x) => x.toFixed(3)).join(", ")})`;
+
 const BOLT_FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 q;
@@ -157,6 +160,10 @@ void main() {
   float d = length(vec2(q.x - clamp(q.x, 0.0, len), q.y));
   float core = exp(-(d / width) * (d / width) * 4.0);
   float halo = 0.5 * exp(-d / (2.5 * width));
+  if (palette > 1.5) {
+    color = vec4((${vec3(GLASS.core)} * core + ${vec3(GLASS.halo)} * halo) * alpha, 0.0);
+    return;
+  }
   if (palette > 0.5) {
     color = vec4((vec3(0.5, 0.15, 1.0) * halo * (1.0 - core) + vec3(0.05, 0.0, 0.09) * core) * alpha, core * alpha);
     return;
@@ -326,7 +333,6 @@ void main() {
 // covers the person where the dissolve front has passed (revealFront, revealBytes and emberAt in
 // src/core/dissolve.ts), an ember band burns at the front, then the genjutsu (genjutsuGrade) grades
 // the whole frame. The mask holds time in R and cover in G; mask and plate hold row 0 at the top.
-const vec3 = (c: readonly number[]) => `vec3(${c.map((x) => x.toFixed(3)).join(", ")})`;
 const REVEAL_FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D scene;
@@ -449,6 +455,71 @@ void main() {
     float k = a * level;
     c = c * (1.0 - o.a * k) + o.rgb * k;
   }
+  color = vec4(c, 1.0);
+}`;
+
+// Dust cube, opaque, over the scene (see GLASS in src/core/dustCube.ts). Inside the landed cube the frame
+// turns into the void from the middle out (mask R the dust time, G inside), its crumbling front speckled
+// pale; the room plate fades in over all of it. The glass shifts what is under it toward its middle, tints
+// it and lights its border; then the overlay (motes, core, orbit, boom, shards), then the flash.
+const DUST_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D scene;
+uniform sampler2D plate;
+uniform sampler2D mask;
+uniform sampler2D over;
+uniform vec2 viewport;
+uniform float flip;
+uniform vec4 dust;
+uniform vec4 glass;
+uniform vec2 hull[8];
+uniform int hullN;
+uniform vec3 flags;
+out vec4 color;
+${NOISE}
+ivec2 size;
+vec3 under(vec2 p) {
+  vec3 c = texelFetch(scene, clamp(ivec2(p), ivec2(0), size - 1), 0).rgb;
+  // dust = (progress, void level, room level, flash); flags = (mask on, plate on, overlay on).
+  if (flags.x > 0.5) {
+    vec4 m = texture(mask, p / viewport);
+    if (m.g > 0.5) {
+      float time = m.r + 0.06 * (vnoise(p / 3.0) - 0.5);
+      float f = clamp((dust.x * (1.0 + ${DUST_FRONT_SOFT.toFixed(2)}) - time) / ${DUST_FRONT_SOFT.toFixed(2)}, 0.0, 1.0);
+      c = mix(c, ${vec3(GLASS.void)}, f * dust.y);
+      if (vnoise(p / 2.5) > 0.45) c += ${vec3(GLASS.pale)} * 0.6 * 4.0 * f * (1.0 - f) * dust.y;
+    }
+  }
+  if (flags.y > 0.5) c = mix(c, texture(plate, p / viewport).rgb, dust.z);
+  return c;
+}
+void main() {
+  size = textureSize(scene, 0);
+  ivec2 q = ivec2(int(gl_FragCoord.x), flip > 0.0 ? size.y - 1 - int(gl_FragCoord.y) : int(gl_FragCoord.y));
+  vec2 p = vec2(q) + 0.5;
+  // glass = (centre x, centre y, half side, alpha); hull in pixels, either winding.
+  float lo = 1e9, hi = -1e9, d = 1e9;
+  for (int i = 0; i < 8; i++) {
+    if (i >= hullN) break;
+    vec2 a = hull[i], b = hull[i + 1 < hullN ? i + 1 : 0];
+    vec2 e = b - a;
+    float s = (e.x * (p.y - a.y) - e.y * (p.x - a.x)) / max(1e-3, length(e));
+    lo = min(lo, s);
+    hi = max(hi, s);
+    d = min(d, abs(s));
+  }
+  vec3 c;
+  float a = glass.w;
+  if (a > 0.0 && hullN >= 3 && (lo >= 0.0 || hi <= 0.0)) {
+    c = under(glass.xy + (p - glass.xy) * (1.0 - ${GLASS.refract.toFixed(2)} * a));
+    c = mix(c, ${vec3(GLASS.face)}, ${GLASS.tint.toFixed(2)} * a);
+    c += ${vec3(GLASS.halo)} * ${GLASS.fresnel.toFixed(2)} * a * exp(-d / (${GLASS.fresnelReach.toFixed(2)} * glass.z));
+  } else c = under(p);
+  if (flags.z > 0.5) {
+    vec4 o = texture(over, p / viewport);
+    c = c * (1.0 - o.a) + o.rgb;
+  }
+  c += 0.7 * dust.w;
   color = vec4(c, 1.0);
 }`;
 
@@ -767,6 +838,24 @@ export type HoloFrame = {
   glitch: { y: number; h: number; dx: number } | null;
 };
 
+// This frame's dust cube: the void mask (voidBytes, at grid size, null before the cube lands), the room
+// plate and its key (uploaded again when either changes), the overlay (null when nothing is on it), the dust
+// progress, void, room and flash levels, and the glass (null when no cube shows): its centre, half side and
+// alpha, and its outline in pixels.
+export type DustFrame = {
+  mask: Uint8Array | null;
+  maskWidth: number;
+  maskHeight: number;
+  plate: OffscreenCanvas | null;
+  plateKey: number;
+  over: OffscreenCanvas | null;
+  dust: number;
+  void: number;
+  room: number;
+  flash: number;
+  glass: { x: number; y: number; r: number; alpha: number; hull: { x: number; y: number }[] } | null;
+};
+
 export function createCompositor(onLost: () => void) {
   const canvas = new OffscreenCanvas(1, 1);
   // Opaque: the output is a camera frame, and readPixels then returns alpha 255.
@@ -813,6 +902,16 @@ export function createCompositor(onLost: () => void) {
   const ur = at(revealProgram, ["scene", "plate", "mask", "viewport", "flip", "reveal", "gains", "post"]);
   const holoProgram = link(gl, BASE_VERTEX, HOLO_FRAGMENT);
   const uh = at(holoProgram, ["scene", "over", "mask", "viewport", "flip", "holo", "box", "glitch", "overOn", "post"]);
+  const dustProgram = link(gl, BASE_VERTEX, DUST_FRAGMENT);
+  const uk = at(dustProgram, ["scene", "plate", "mask", "over", "viewport", "flip", "dust", "glass", "hull", "hullN", "flags"]);
+  const dustPlateTex = texture(gl, gl.LINEAR);
+  const dustMaskTex = texture(gl, gl.LINEAR);
+  const dustOverTex = texture(gl, gl.LINEAR);
+  let dustPlate: OffscreenCanvas | null = null;
+  let dustPlateKey = NaN;
+  let dustMaskSize = "";
+  let dustOverSize = "";
+  const hullData = new Float32Array(16);
   const revealPlateTex = texture(gl, gl.LINEAR);
   const revealMaskTex = texture(gl, gl.LINEAR);
   let revealPlate: OffscreenCanvas | null = null;
@@ -1117,6 +1216,7 @@ export function createCompositor(onLost: () => void) {
   let vortexFrame: VortexFrame | null = null;
   let revealFrame: RevealFrame | null = null;
   let holoFrame: HoloFrame | null = null;
+  let dustFrame: DustFrame | null = null;
   let boltQueue = new Float32Array(0);
   let boltQueued = 0;
   let fireQueue = new Float32Array(32 * FIRE_FLOATS);
@@ -1162,6 +1262,9 @@ export function createCompositor(onLost: () => void) {
     },
     holo(next: HoloFrame) {
       holoFrame = next;
+    },
+    dust(next: DustFrame) {
+      dustFrame = next;
     },
     reveal(next: RevealFrame) {
       revealFrame = next;
@@ -1213,6 +1316,8 @@ export function createCompositor(onLost: () => void) {
       revealFrame = null;
       const hf = holoFrame;
       holoFrame = null;
+      const df = dustFrame;
+      dustFrame = null;
       const bolts = boltQueued;
       boltQueued = 0;
       const fires = fireQueued;
@@ -1341,6 +1446,60 @@ export function createCompositor(onLost: () => void) {
         gl.uniform1f(uh.overOn, hf.over ? 1 : 0);
         // Grain only: the hologram is lit by its own colours, not the camera's levels.
         gl.uniform4f(uh.post, 0, 1, amplitude, seed);
+        gl.bindVertexArray(baseVao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindVertexArray(null);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+      // The scene is still bound on unit 0: the dust cube reads it and covers the whole frame.
+      if (plan.layers.includes("dust") && df && plan.base === "scene") {
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        if (df.plate) {
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, dustPlateTex);
+          if (df.plate !== dustPlate || df.plateKey !== dustPlateKey) {
+            upload(gl, df.plate);
+            dustPlate = df.plate;
+            dustPlateKey = df.plateKey;
+          }
+        }
+        if (df.mask) {
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, dustMaskTex);
+          const size = `${df.maskWidth}x${df.maskHeight}`;
+          if (size === dustMaskSize) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, df.maskWidth, df.maskHeight, gl.RGBA, gl.UNSIGNED_BYTE, df.mask);
+          else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, df.maskWidth, df.maskHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, df.mask);
+          dustMaskSize = size;
+        }
+        if (df.over) {
+          gl.activeTexture(gl.TEXTURE3);
+          gl.bindTexture(gl.TEXTURE_2D, dustOverTex);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+          const overSize = `${df.over.width}x${df.over.height}`;
+          if (overSize === dustOverSize) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, df.over);
+          else upload(gl, df.over);
+          dustOverSize = overSize;
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        }
+        gl.useProgram(dustProgram);
+        gl.uniform1i(uk.scene, 0);
+        gl.uniform1i(uk.plate, 1);
+        gl.uniform1i(uk.mask, 2);
+        gl.uniform1i(uk.over, 3);
+        gl.uniform2f(uk.viewport, width, height);
+        gl.uniform1f(uk.flip, flip);
+        gl.uniform4f(uk.dust, df.dust, df.void, df.room, df.flash);
+        const gs = df.glass;
+        const hull = gs ? gs.hull.slice(0, 8) : [];
+        hullData.fill(0);
+        hull.forEach((v, k) => hullData.set([v.x, v.y], k * 2));
+        gl.uniform2fv(uk.hull, hullData);
+        gl.uniform1i(uk.hullN, hull.length);
+        gl.uniform4f(uk.glass, gs?.x ?? 0, gs?.y ?? 0, gs?.r ?? 1, gs?.alpha ?? 0);
+        gl.uniform3f(uk.flags, df.mask ? 1 : 0, df.plate ? 1 : 0, df.over ? 1 : 0);
         gl.bindVertexArray(baseVao);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindVertexArray(null);
