@@ -146,6 +146,20 @@ Each slice: the Canvas2D-free shape, motion and timing fixes, its bugs, then its
    - Two-pass aura with wisps.
    - Relight and grade in GL.
 
+### Spec (literals, fireball slice)
+Decision, developer 2026-12-11: straight to the GPU fireball ("GPU shader fireball"), one jutsu at a time with a check in Meet after each.
+
+- Fire layer: the compositor draws instanced fire quads after the base, before the bloom and the sprites (layers `["base", "fire", "bloom", "sprites"]`, "fire" only with GL and at least one fire instance or light). Per instance (`FIRE_FLOATS` = 6): x, y, r (px, y down), alpha, kind, progress. Kinds: 0 ball, 1 burst (progress hollows and cools it), 2 shockwave ring, 3 smoke (full frame). Premultiplied output, blend ONE, ONE_MINUS_SRC_ALPHA, graded and grained like the sprites.
+- Ball shader: domain-warped fBm (4 octaves of value noise) scrolling upward at 1.8 radii a second, so tongues rise; the top half of the ball is stretched 1.35x upward. Temperature from the centre out plus noise maps through `FIRE_RAMP`: 0 deep red (0.25, 0.03, 0), 0.35 red-orange (0.9, 0.25, 0.02), 0.6 orange (1, 0.55, 0.1), 0.8 yellow (1, 0.85, 0.4), 1 white (1, 0.98, 0.9). `fireColor(T)` is the Node oracle, clamped to [0, 1]; the shader is built from the same stops.
+- Light on the person and room: one light per frame from the biggest ball, `fireLight(ball, alpha, height)` = { x, y, radius: 4 r, intensity: 0.6 alpha min(1, r / (0.1 height)) }, drawn first in the fire layer as dst + dst * colour (255, 150, 60)/255 * intensity * (1 - d / radius)^2 (blend DST_COLOR, ONE): it tints what is there instead of washing it out.
+- Jet: `streamBalls(mouth, ball, n)` gives n = 12 balls from the mouth to the jet ball, radius 0.3 mouth.r at the mouth to 0.5 ball.r at the end, centres on the straight line (the shader supplies the flicker).
+- Burst (side cast) and the camera burst: a burst instance plus a ring, `shockRing(centre, p)` = { r: centre.r (0.5 + 1.5 p), alpha: (1 - p)^2 }. The camera burst's ring is centred with r = 0.4 diag; the full-frame flash rect goes, the light term takes its place at intensity 0.6 (1 - p).
+- Smoke (REAPPEAR, camera cast): one smoke instance over the frame, alpha 0.35 smoke, replacing the flat rect.
+- Embers: streaks from `emberFrame` at age - 60 ms (clamped to 0) to the ember, 2 px wide, tapped into the glow.
+- Glow: each ball taps a core disc of 0.45 r into the emissive canvas (as today).
+- Without GL (no WebGL2 or a lost context): the old gradient body and core only, no flames; the 150 blobs, the stream blobs and fire lite are deleted.
+- Bug: `fireActive(step)` (charge > 0, or jet > 0 and burst < 1, or smoke > 0, or a puff running) decides which frames count in `fireMs`.
+
 ### Bugs found in passing (confirm each with a failing test before fixing)
 - Hologram stops drawing on a frame with no mask (worker.ts:1112); reaper reuses the last mask. Confirmed by reading.
 - Substitution with no plate plays the puffs over the live person and never swaps (worker.ts:2697).

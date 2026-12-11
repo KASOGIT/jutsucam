@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compositePlan } from "../src/core/compositePlan";
 
 // A frame where the GPU matte could draw the person: everything set for it.
-const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame", emissive: false } as const;
+const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame", emissive: false, fire: 0 } as const;
 
 describe("compositePlan", () => {
   it("leaves from the 2D canvas without GL, sprites or not", () => {
@@ -44,5 +44,15 @@ describe("compositePlan", () => {
   it("draws no bloom without GL or without glow", () => {
     expect(compositePlan({ ...ready, gl: false, emissive: true }).layers).toEqual(["base"]);
     expect(compositePlan({ ...ready, sprites: 3 }).layers).toEqual(["base", "sprites"]);
+  });
+
+  it("draws the fire over the base, under the bloom and the sprites", () => {
+    expect(compositePlan({ ...ready, fire: 1 }).layers).toEqual(["base", "fire"]);
+    expect(compositePlan({ ...ready, fire: 14, emissive: true, sprites: 3 }).layers).toEqual(["base", "fire", "bloom", "sprites"]);
+    expect(compositePlan({ ...ready, fire: 0, sprites: 3 }).layers).toEqual(["base", "sprites"]);
+  });
+
+  it("has no fire layer without GL", () => {
+    expect(compositePlan({ ...ready, gl: false, fire: 4 }).layers).toEqual(["base"]);
   });
 });
