@@ -91,12 +91,10 @@ void main() {
   }
   mI /= n; mP /= n; mIP /= n; mII /= n;
   float a = (mIP - mI * mP) / (mII - mI * mI + 0.001);
-  float lo = 1.0, hi = 0.0;
-  for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
-    float c = cut(clamp(p + ivec2(dx, dy), ivec2(0), size - 1));
-    lo = min(lo, c); hi = max(hi, c);
-  }
-  color = vec4(a, mP - a * mI, lo, hi);
+  float m = 0.0;
+  for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) m += cut(clamp(p + ivec2(dx, dy), ivec2(0), size - 1));
+  m /= 9.0;
+  color = vec4(a, mP - a * mI, clamp(2.0 * m - 1.0, 0.0, 1.0), clamp(2.0 * m, 0.0, 1.0));
 }`;
 
 // P2: a and b averaged over the same window; floor and ceiling carried.

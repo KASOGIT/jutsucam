@@ -45,9 +45,10 @@ const planes = (n: number) => {
 
 // (A, B, floor, ceiling) interleaved per mask pixel. A and B are averaged over the window:
 // alpha = A * luma + B. Where the window holds texture A can grow large: outside the person that
-// would show the real room, inside it would punch holes in the person. The matte is held between the
-// mask shrunk by one pixel (floor) and grown by one (ceiling), so it only moves the edge band, and
-// the upsample skips every pixel outside that band.
+// would show the real room, inside it would punch holes in the person. The matte is held inside a
+// band one mask pixel either side of the edge: with m the 3 x 3 mean of the mask (edges repeated),
+// floor = 2m - 1 and ceiling = 2m, both clamped to [0, 1]. The upsample skips every pixel outside the
+// band. A 3 x 3 min and max would give the same band with hard sides, which upsample to a staircase.
 export function guidedCoefficients(mask: Float32Array, luma: Float32Array, width: number, height: number, radius = 2, eps = 0.001, out?: Float32Array): Float32Array {
   const n = width * height;
   const coef = out && out.length === n * 4 ? out : new Float32Array(n * 4);
@@ -66,16 +67,10 @@ export function guidedCoefficients(mask: Float32Array, luma: Float32Array, width
   }
   boxMean(corrIP, width, height, radius, tmp, meanI);
   boxMean(corrII, width, height, radius, tmp, meanP);
-  // Min and max over 3 x 3, row then column: the floor and the ceiling.
+  // Sum over 3, row then column, the edges repeated: the floor and the ceiling.
   for (let y = 0; y < height; y++) {
     const row = y * width;
-    for (let x = 0; x < width; x++) {
-      const l = mask[row + Math.max(0, x - 1)];
-      const c = mask[row + x];
-      const r = mask[row + Math.min(width - 1, x + 1)];
-      tmp[row + x] = Math.min(l, c, r);
-      prod[row + x] = Math.max(l, c, r);
-    }
+    for (let x = 0; x < width; x++) tmp[row + x] = mask[row + Math.max(0, x - 1)] + mask[row + x] + mask[row + Math.min(width - 1, x + 1)];
   }
   for (let y = 0; y < height; y++) {
     const up = Math.max(0, y - 1) * width;
@@ -85,8 +80,9 @@ export function guidedCoefficients(mask: Float32Array, luma: Float32Array, width
       const i = row + x;
       coef[i * 4] = meanI[i];
       coef[i * 4 + 1] = meanP[i];
-      coef[i * 4 + 2] = Math.min(tmp[up + x], tmp[i], tmp[down + x]);
-      coef[i * 4 + 3] = Math.max(prod[up + x], prod[i], prod[down + x]);
+      const m = (tmp[up + x] + tmp[i] + tmp[down + x]) / 9;
+      coef[i * 4 + 2] = Math.max(0, 2 * m - 1);
+      coef[i * 4 + 3] = Math.min(1, 2 * m);
     }
   }
   return coef;
