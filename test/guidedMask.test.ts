@@ -17,8 +17,8 @@ describe("guidedCoefficients", () => {
   it("gives A 0 and B the mask on a flat image", () => {
     const coef = guidedCoefficients(filled(64, 0.3), filled(64, 0.5), 8, 8);
     for (let i = 0; i < 64; i++) {
-      expect(coef[i * 2]).toBeCloseTo(0, 5);
-      expect(coef[i * 2 + 1]).toBeCloseTo(0.3, 5);
+      expect(coef[i * 3]).toBeCloseTo(0, 5);
+      expect(coef[i * 3 + 1]).toBeCloseTo(0.3, 5);
     }
   });
 });
