@@ -3352,7 +3352,6 @@ function draw(frame: VideoFrame, t: number) {
   }
   shownFps = fps.tick(t);
   if (settings.debugOverlay) drawDebug(state, sealed, effect);
-  report(t);
 }
 
 // Hands the 2D canvas to the compositor, which puts the sprites on top. A lost context or no WebGL2
@@ -3366,6 +3365,11 @@ function present() {
   const start = performance.now();
   try {
     if (compositor.present(canvas, plan)) output = "gl";
+    else {
+      // The loss event may not reach a worker canvas: give up here too, so the next session retries.
+      log("compositor: WebGL context lost, 2D output");
+      compositor = null;
+    }
   } catch (err) {
     logError(`compositor failed, 2D output: ${err}`);
     compositor = null;
@@ -3512,9 +3516,12 @@ async function onFrame(msg: Extract<EngineMessage, { type: "frame" }>) {
     draw(frame, msg.t);
   } finally {
     frame.close();
+    // Also on a throw, so sprites queued before it do not carry into the next frame.
+    present();
   }
-  present();
   await reply(msg.t, frame.timestamp);
+  // After the reply, so paused frames (which return early from draw) still report the GL cost.
+  report(msg.t);
 }
 
 function onPortMessage(this: MessagePort, event: MessageEvent<EngineMessage>) {

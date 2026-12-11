@@ -47,23 +47,22 @@ void main() {
   color = texture(atlas, uv) * alpha;
 }`;
 
-// The base is a full-frame triangle sampling the 2D canvas, row 0 at the top unless flipped.
+// The base is a full-frame triangle copying the 2D canvas, row 0 at the top unless flipped.
 const BASE_VERTEX = `#version 300 es
-uniform float flip;
-out vec2 uv;
 void main() {
-  vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
-  uv = vec2((p.x + 1.0) * 0.5, (1.0 - p.y) * 0.5);
-  gl_Position = vec4(p.x, p.y * flip, 0.0, 1.0);
+  gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0);
 }`;
 
+// texelFetch, not a sampled uv: a mediump uv past 1024 px can land on the next texel.
 const BASE_FRAGMENT = `#version 300 es
 precision mediump float;
 uniform sampler2D base;
-in vec2 uv;
+uniform float flip;
 out vec4 color;
 void main() {
-  color = vec4(texture(base, uv).rgb, 1.0);
+  ivec2 size = textureSize(base, 0);
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  color = vec4(texelFetch(base, ivec2(p.x, flip > 0.0 ? size.y - 1 - p.y : p.y), 0).rgb, 1.0);
 }`;
 
 function path(g: OffscreenCanvasRenderingContext2D, pts: Point[]) {
@@ -210,6 +209,9 @@ export function createCompositor(onLost: () => void) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   let baseWidth = 0;
   let baseHeight = 0;
+  // WebGL errors do not throw: the first frame is checked once, so a refused upload falls back to 2D
+  // instead of sending black frames.
+  let checked = false;
 
   // Sprites queued during the frame; several effects may queue, `present` draws them all at once.
   let queue = new Float32Array(0);
@@ -244,13 +246,23 @@ export function createCompositor(onLost: () => void) {
       const flip = plan.flipY ? -1 : 1;
       // Everything is rebound every frame: from stage 2 another user (the segmenter) shares the context.
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
       gl.viewport(0, 0, width, height);
       gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.STENCIL_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(true, true, true, true);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, base);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
       if (width !== baseWidth || height !== baseHeight) {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
         baseWidth = width;
@@ -276,11 +288,22 @@ export function createCompositor(onLost: () => void) {
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
       }
       gl.bindVertexArray(null);
+      if (!checked) {
+        checked = true;
+        const error = gl.getError();
+        if (error !== gl.NO_ERROR) throw new Error(`WebGL error ${error} on the first frame`);
+      }
       return true;
     },
     // RGBA rows of the last presented frame, top-down when it was presented with flipY.
     read(): Uint8Array<ArrayBuffer> {
       const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 4);
+      gl.pixelStorei(gl.PACK_ROW_LENGTH, 0);
+      gl.pixelStorei(gl.PACK_SKIP_ROWS, 0);
+      gl.pixelStorei(gl.PACK_SKIP_PIXELS, 0);
       gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       return pixels;
     },
