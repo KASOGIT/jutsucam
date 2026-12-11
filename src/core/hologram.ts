@@ -90,3 +90,28 @@ export function edgeBand(mask: Float32Array, w: number, h: number, seed: number,
   }
   return band;
 }
+
+export const HOLO = {} as {
+  dim: number; dimColor: number[]; trace: number; green: number[]; tint: number; colour: number; colourFrom: number;
+  scan: number; scanPeriod: number; sweep: number; sweepWidth: number; rim: number; rimReach: number;
+};
+
+export function edgeMorph(_tMs: number): { seedA: number; seedB: number; k: number } {
+  return { seedA: 0, seedB: 0, k: 0 };
+}
+
+export function holoRainbow(_u: number): [number, number, number] {
+  return [0, 0, 0];
+}
+
+export function holoSweep(_tMs: number): number {
+  return 0;
+}
+
+export function holoGlitch(_tMs: number, _width: number, _height: number): { y: number; h: number; dx: number } | null {
+  return null;
+}
+
+export function holoBytes(conf: Float32Array, _bandA: Float32Array, _bandB: Float32Array, out?: Uint8Array): Uint8Array {
+  return out ?? new Uint8Array(conf.length * 4);
+}
