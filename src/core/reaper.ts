@@ -187,3 +187,11 @@ export function reaperLights(step: ReaperStep, anchors: ReaperAnchors, soul: Poi
     flames: { strength: FLAME_LIGHT * step.flames, reach: FLAME_LIGHT_REACH * width },
   };
 }
+
+export function noise1(_x: number): number {
+  return 2;
+}
+
+export function wispStrands(_from: Point, _to: Point, _hw: number, _tMs: number, _n: number): Point[][] {
+  return [];
+}

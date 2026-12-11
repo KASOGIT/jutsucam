@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canStart } from "../src/core/clones";
 import { autoEndMs } from "../src/core/fireball";
-import { createReaperController, HOOD_WIDTH, REAPER, reaperAnchors, reaperLights, soulPoint } from "../src/core/reaper";
+import { createReaperController, HOOD_WIDTH, noise1, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
 
 // Timeline from the plan (round 3): charge 1000 (mood in, flames to half); VANISH demon in with its veil
 // open 0-600, beads 200-600, the hands reach 500-1000 and let go 1700-2000, soul pulled 1000-1900 and taken
@@ -228,7 +228,7 @@ describe("reaperLights", () => {
   const step = (glow: number, flames: number) => ({ mood: 1, ghost: 1, veil: 1, flames, beads: 1, hands: 1, soul: 0.5, glow, drain: 0, body: 1 });
 
   it("puts the soul light on the soul, 3 hood widths wide, at 0.6 of the glow", () => {
-    const l = reaperLights(step(0.5, 1), anchors, { x: 600, y: 250 }, 1280, 720);
+    const l = reaperLights(step(0.5, 1), anchors, { x: 600, y: 250 }, 1280);
     expect(l.soul.x).toBe(600);
     expect(l.soul.y).toBe(250);
     expect(l.soul.r).toBeCloseTo(3 * HOOD_WIDTH * 1000, 6);
@@ -236,14 +236,73 @@ describe("reaperLights", () => {
   });
 
   it("lights both frame sides from the flames, 0.35 of their level, a quarter of the width deep", () => {
-    const l = reaperLights(step(1, 0.5), anchors, { x: 0, y: 0 }, 1280, 720);
+    const l = reaperLights(step(1, 0.5), anchors, { x: 0, y: 0 }, 1280);
     expect(l.flames.strength).toBeCloseTo(0.175, 6);
     expect(l.flames.reach).toBeCloseTo(320, 6);
   });
 
   it("is dark without glow or flames", () => {
-    const l = reaperLights(step(0, 0), anchors, { x: 0, y: 0 }, 1280, 720);
+    const l = reaperLights(step(0, 0), anchors, { x: 0, y: 0 }, 1280);
     expect(l.soul.strength).toBe(0);
     expect(l.flames.strength).toBe(0);
+  });
+});
+
+describe("noise1", () => {
+  it("is smooth value noise in -1 to 1, equal to its hash at integers", () => {
+    for (let x = -20; x < 20; x += 0.37) {
+      const v = noise1(x);
+      expect(v).toBeGreaterThanOrEqual(-1);
+      expect(v).toBeLessThanOrEqual(1);
+      expect(Math.abs(noise1(x + 0.001) - v)).toBeLessThan(0.01);
+    }
+    expect(noise1(3)).toBe(noise1(3));
+    // Smoothstep between integers: halfway is the mean of the two ends.
+    expect(noise1(3.5)).toBeCloseTo((noise1(3) + noise1(4)) / 2, 9);
+    const ints = Array.from({ length: 10 }, (_, i) => noise1(i));
+    expect(new Set(ints).size).toBeGreaterThan(5);
+  });
+});
+
+describe("wispStrands", () => {
+  const from = { x: 100, y: 500 };
+  const to = { x: 100, y: 100 };
+  const hw = 50;
+
+  it("makes n strands of 13 points pinned to both ends", () => {
+    const strands = wispStrands(from, to, hw, 0, 5);
+    expect(strands).toHaveLength(5);
+    for (const s of strands) {
+      expect(s).toHaveLength(13);
+      expect(s[0]).toEqual(from);
+      expect(s[12]).toEqual(to);
+    }
+    expect(wispStrands(from, to, hw, 0, 3)).toHaveLength(3);
+  });
+
+  it("swings each point along the normal by 0.3 hw sin(pi u) noise1(7.3 s + 3 u - 0.0015 t)", () => {
+    const t = 1000;
+    const strands = wispStrands(from, to, hw, t, 2);
+    expect(strands).toHaveLength(2);
+    for (const [s, strand] of strands.entries()) {
+      for (let k = 0; k <= 12; k++) {
+        const u = k / 12;
+        expect(strand[k].y).toBeCloseTo(500 - 400 * u, 6);
+        // The way is straight up: the normal is along x, so the swing shows on x alone.
+        expect(Math.abs(strand[k].x - 100)).toBeCloseTo(Math.abs(0.3 * hw * Math.sin(Math.PI * u) * noise1(7.3 * s + 3 * u - 0.0015 * t)), 6);
+      }
+    }
+  });
+
+  it("moves with time and differs per strand", () => {
+    const a = wispStrands(from, to, hw, 0, 2);
+    const b = wispStrands(from, to, hw, 500, 2);
+    expect(a[0][6].x).not.toBeCloseTo(b[0][6].x, 3);
+    expect(a[0][6].x).not.toBeCloseTo(a[1][6].x, 3);
+  });
+
+  it("collapses to the point when both ends meet", () => {
+    const strands = wispStrands(from, from, hw, 0, 2);
+    for (const p of strands[0]) expect(p).toEqual(from);
   });
 });
