@@ -12,6 +12,7 @@ import { WRAP_STRENGTH, wrapWidth } from "../core/matte";
 import { BLOOM_STRENGTH, bloomLevels, GRAIN_SD, grainAmplitude, IDENTITY_LEVELS, type Levels } from "../core/post";
 import { SMOKE_FRAME } from "../core/smoke";
 import { LOG_LIGHT, type LogLight } from "../core/substitution";
+import { REAPER, type ReaperLights } from "../core/reaper";
 
 // The GL compositor owns the final frame: the 2D canvas, which holds the whole scene, is uploaded as
 // the base texture and the sprites are drawn over it on one WebGL2 OffscreenCanvas.
@@ -566,6 +567,47 @@ void main() {
   color = vec4(c, 1.0 - (1.0 - s) * (1.0 - k));
 }`;
 
+// The reaper, blended over either base (see REAPER in src/core/reaper.ts), one draw per mode: 0 the night
+// multiply with its vignette, 1 the blue lift, 2 the soul and flame light (dst x (1 + light)), 3 the person
+// texture under the same night and light, 4 the front overlay as is. Textures are premultiplied.
+const REAPER_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D tex;
+uniform vec2 viewport;
+uniform float flip;
+uniform float mood;
+uniform vec4 soul;
+uniform vec2 flames;
+uniform float body;
+uniform int mode;
+out vec4 color;
+float night(vec2 p) {
+  vec2 c = (p / viewport - 0.5) * 2.0;
+  float r = length(c) / sqrt(2.0);
+  return (1.0 - 0.3 * mood) * (1.0 - ${REAPER.vignette.toFixed(2)} * mood * smoothstep(0.4, 1.0, r));
+}
+vec3 grade(vec3 c, vec2 p) {
+  return c * mix(vec3(1.0), ${vec3(REAPER.night)}, mood) * night(p);
+}
+vec3 light(vec2 p) {
+  float k = max(0.0, 1.0 - length(p - soul.xy) / max(1.0, soul.z));
+  float e = 1.0 - smoothstep(0.0, max(1.0, flames.y), min(p.x, viewport.x - p.x));
+  return ${vec3(REAPER.soul)} * soul.w * k * k + ${vec3(REAPER.flame)} * flames.x * e;
+}
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
+  if (mode == 0) color = vec4(grade(vec3(1.0), p), 1.0);
+  else if (mode == 1) color = vec4(${vec3(REAPER.lift)} * 0.3 * mood, 0.0);
+  else if (mode == 2) color = vec4(light(p), 0.0);
+  else {
+    vec4 t = texture(tex, p / viewport);
+    if (mode == 3) {
+      vec3 c = (grade(t.rgb, p) + ${vec3(REAPER.lift)} * 0.3 * mood * t.a) * (1.0 + light(p));
+      color = vec4(c, t.a) * body;
+    } else color = t;
+  }
+}`;
+
 // The fire's light: dst + dst * colour, so it warms what is there instead of washing it out.
 const LIGHT_FRAGMENT = `#version 300 es
 precision highp float;
@@ -915,6 +957,16 @@ export type LogFrame = {
   light: LogLight;
 };
 
+// This frame's reaper: the night's level, the person cut-out (greyed, not graded) at body alpha and the front
+// overlay (soul, hands, flames), each null when absent, and the soul and flame light.
+export type ReaperFrame = {
+  mood: number;
+  person: OffscreenCanvas | null;
+  body: number;
+  front: OffscreenCanvas | null;
+  lights: ReaperLights;
+};
+
 export function createCompositor(onLost: () => void) {
   const canvas = new OffscreenCanvas(1, 1);
   // Opaque: the output is a camera frame, and readPixels then returns alpha 255.
@@ -976,6 +1028,11 @@ export function createCompositor(onLost: () => void) {
   const ug = at(logProgram, ["albedo", "viewport", "flip", "rect", "pose", "shadow", "tint", "key", "post"]);
   const logTex = texture(gl, gl.LINEAR);
   let logAlbedo: OffscreenCanvas | null = null;
+  const reaperProgram = link(gl, BASE_VERTEX, REAPER_FRAGMENT);
+  const ua = at(reaperProgram, ["tex", "viewport", "flip", "mood", "soul", "flames", "body", "mode"]);
+  const reaperPersonTex = texture(gl, gl.LINEAR);
+  const reaperFrontTex = texture(gl, gl.LINEAR);
+  const reaperSizes = new Map<WebGLTexture, string>();
   const revealPlateTex = texture(gl, gl.LINEAR);
   const revealMaskTex = texture(gl, gl.LINEAR);
   let revealPlate: OffscreenCanvas | null = null;
@@ -1282,6 +1339,7 @@ export function createCompositor(onLost: () => void) {
   let holoFrame: HoloFrame | null = null;
   let dustFrame: DustFrame | null = null;
   let logFrame: LogFrame | null = null;
+  let reaperFrame: ReaperFrame | null = null;
   let boltQueue = new Float32Array(0);
   let boltQueued = 0;
   let fireQueue = new Float32Array(32 * FIRE_FLOATS);
@@ -1333,6 +1391,9 @@ export function createCompositor(onLost: () => void) {
     },
     log(next: LogFrame) {
       logFrame = next;
+    },
+    reaper(next: ReaperFrame) {
+      reaperFrame = next;
     },
     reveal(next: RevealFrame) {
       revealFrame = next;
@@ -1388,6 +1449,8 @@ export function createCompositor(onLost: () => void) {
       dustFrame = null;
       const lf = logFrame;
       logFrame = null;
+      const af = reaperFrame;
+      reaperFrame = null;
       const bolts = boltQueued;
       boltQueued = 0;
       const fires = fireQueued;
@@ -1608,6 +1671,55 @@ export function createCompositor(onLost: () => void) {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindVertexArray(null);
         gl.disable(gl.BLEND);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+      if (plan.layers.includes("reaper") && af) {
+        gl.useProgram(reaperProgram);
+        gl.uniform1i(ua.tex, 1);
+        gl.uniform2f(ua.viewport, width, height);
+        gl.uniform1f(ua.flip, flip);
+        gl.uniform1f(ua.mood, af.mood);
+        const { soul, flames } = af.lights;
+        gl.uniform4f(ua.soul, soul.x, soul.y, soul.r, soul.strength);
+        gl.uniform2f(ua.flames, flames.strength, flames.reach);
+        gl.uniform1f(ua.body, af.body);
+        gl.bindVertexArray(baseVao);
+        gl.enable(gl.BLEND);
+        const draw = (mode: number) => {
+          gl.uniform1i(ua.mode, mode);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+        };
+        if (af.mood > 0) {
+          gl.blendFunc(gl.DST_COLOR, gl.ZERO);
+          draw(0);
+          gl.blendFunc(gl.ONE, gl.ONE);
+          draw(1);
+        }
+        if (soul.strength > 0 || flames.strength > 0) {
+          gl.blendFunc(gl.DST_COLOR, gl.ONE);
+          draw(2);
+        }
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        // Same-size uploads go through texSubImage2D, so the full-size layers are not re-allocated each frame.
+        const layer = (tex: WebGLTexture, src: OffscreenCanvas | null, mode: number) => {
+          if (!src) return;
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          unpackPlain(gl);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+          const size = `${src.width}x${src.height}`;
+          if (reaperSizes.get(tex) === size) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+          else {
+            upload(gl, src);
+            reaperSizes.set(tex, size);
+          }
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+          draw(mode);
+        };
+        if (af.body > 0) layer(reaperPersonTex, af.person, 3);
+        layer(reaperFrontTex, af.front, 4);
+        gl.disable(gl.BLEND);
+        gl.bindVertexArray(null);
         gl.activeTexture(gl.TEXTURE0);
       }
       if (plan.layers.includes("vortex") && vf) {

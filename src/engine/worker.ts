@@ -26,7 +26,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, dustBusy, type DustCubeStep, dustTimes, type Mote, MOTE_MS, moteColor, moteFrame, pathMask, SHARDS_PER_EDGE, SHATTER_MS, sparkleFrame, spawnMotes, throwAnchor, voidBytes } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
-import { createReaperController, HOOD_WIDTH, reaperAnchors, type ReaperAnchors, type ReaperStep, soulPoint } from "../core/reaper";
+import { createReaperController, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, edgeMorph, holoBytes, holoGlitch, type HologramStep, holoSweep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
@@ -377,6 +377,10 @@ const reaperGhostCtx = reaperGhost.getContext("2d")!;
 const reaperPale = new OffscreenCanvas(1, 1);
 const reaperPaleCtx = reaperPale.getContext("2d")!;
 let reaperAt: ReaperAnchors | null = null;
+// GL: the soul, hands and flames drawn over the person and the night, and this frame's plan mode.
+const reaperFront = new OffscreenCanvas(1, 1);
+const reaperFrontCtx = reaperFront.getContext("2d")!;
+let reaperQueued: "off" | "night" | "oni" = "off";
 let reaperMs: number[] = [];
 let reaperLite = false;
 
@@ -1587,6 +1591,7 @@ function resetReaper() {
   reaperAt = null;
   sizeTo(reaperPerson, 1, 1);
   sizeTo(reaperGhost, 1, 1);
+  sizeTo(reaperFront, 1, 1);
 }
 
 function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: ReaperStep) {
@@ -1628,12 +1633,15 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   const start = performance.now();
   const { chest, hood, veil, height: tall } = reaperAt;
   const hw = tall * HOOD_WIDTH;
-  if (step.mood > 0) nightMood(ctx, width, height, step.mood);
+  // GL grades and lights the room and the person in the reaper pass; 2D grades them here.
+  const gl = glReveal() && compositor;
+  if (step.mood > 0 && !gl) nightMood(ctx, width, height, step.mood);
   if (step.beads > 0) drawBeads(t, hood, hw, step.beads);
   if (step.ghost > 0) drawOni(t, hood, hw, step);
   // The person back in front of the ghost, in the night's light, greying, fading out.
   // A frame the segmenter returned no mask for reuses the last one, so the fading person does not blink out.
-  if (person && (masked || cutMask.width > 1)) {
+  const personShown = person && (masked || cutMask.width > 1);
+  if (personShown) {
     const g = reaperPersonCtx;
     sizeTo(reaperPerson, width, height);
     g.globalCompositeOperation = "copy";
@@ -1645,19 +1653,39 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
       g.fillRect(0, 0, width, height);
       g.globalAlpha = 1;
     }
-    if (step.mood > 0) nightMood(g, width, height, step.mood);
+    if (step.mood > 0 && !gl) nightMood(g, width, height, step.mood);
     // After the blends, which also paint the empty pixels.
     g.globalCompositeOperation = "destination-in";
     g.drawImage(cutMask, 0, 0, width, height);
     g.globalCompositeOperation = "source-over";
-    ctx.save();
-    ctx.globalAlpha = step.body;
-    ctx.drawImage(reaperPerson, 0, 0);
-    ctx.restore();
+    if (!gl) {
+      ctx.save();
+      ctx.globalAlpha = step.body;
+      ctx.drawImage(reaperPerson, 0, 0);
+      ctx.restore();
+    }
   }
-  if (step.hands > 0) drawSoulHands(t, chest, soulPoint(chest, veil, step.soul), hw, step.hands);
-  if (step.glow > 0) drawSoul(t, state, chest, veil, hw, step, masked || cutMask.width > 1);
-  if (step.flames > 0) drawGhostFlames(t, width, height, step.flames);
+  let front = ctx;
+  if (gl) {
+    sizeTo(reaperFront, width, height);
+    reaperFrontCtx.clearRect(0, 0, width, height);
+    front = reaperFrontCtx;
+  }
+  const soulAt = soulPoint(chest, veil, step.soul);
+  if (step.hands > 0) drawSoulHands(front, t, chest, soulAt, hw, step.hands);
+  if (step.glow > 0) drawSoul(front, t, state, chest, veil, hw, step, masked || cutMask.width > 1);
+  if (step.flames > 0) drawGhostFlames(front, t, width, height, step.flames);
+  if (gl) {
+    // The reaper draws the person itself once the oni shows or the body changes: the base must be the room.
+    reaperQueued = step.ghost > 0 || step.body < 1 || step.drain > 0 ? "oni" : "night";
+    gl.reaper({
+      mood: step.mood,
+      person: personShown ? reaperPerson : null,
+      body: step.body,
+      front: reaperFront,
+      lights: reaperLights(step, reaperAt, soulAt, width),
+    });
+  }
   reaperMs.push(performance.now() - start);
 }
 
@@ -1745,7 +1773,7 @@ function drawOni(t: number, head: Point, hw: number, step: ReaperStep) {
   drawOniHair(t, x, y, hw);
   drawSashBlade(x, y, hw);
   drawOniFace(x, y, hw);
-  for (const [corner, s] of [[left, -1], [right, 1]] as [Point, number][]) drawClaw(corner, hw * 0.3, s > 0 ? Math.PI * 0.6 : Math.PI * 0.4, s);
+  for (const [corner, s] of [[left, -1], [right, 1]] as [Point, number][]) drawClaw(ctx, corner, hw * 0.3, s > 0 ? Math.PI * 0.6 : Math.PI * 0.4, s);
   ctx.restore();
 }
 
@@ -1900,28 +1928,28 @@ function drawSashBlade(x: number, y: number, hw: number) {
 }
 
 // A dark clawed hand: a knuckled fist with four long curved black claws, turned to angle.
-function drawClaw(at: Point, r: number, angle: number, side: number) {
-  ctx.save();
-  ctx.translate(at.x, at.y);
-  ctx.rotate(angle);
-  ctx.fillStyle = `rgb(${ONI_SKIN})`;
-  ctx.strokeStyle = `rgba(${ONI_DARK}, 0.9)`;
-  ctx.lineWidth = Math.max(1, r * 0.06);
-  ctx.beginPath();
-  ctx.ellipse(0, 0, r, r * 0.75, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = "rgb(12, 12, 16)";
-  ctx.beginPath();
+function drawClaw(g: OffscreenCanvasRenderingContext2D, at: Point, r: number, angle: number, side: number) {
+  g.save();
+  g.translate(at.x, at.y);
+  g.rotate(angle);
+  g.fillStyle = `rgb(${ONI_SKIN})`;
+  g.strokeStyle = `rgba(${ONI_DARK}, 0.9)`;
+  g.lineWidth = Math.max(1, r * 0.06);
+  g.beginPath();
+  g.ellipse(0, 0, r, r * 0.75, 0, 0, Math.PI * 2);
+  g.fill();
+  g.stroke();
+  g.fillStyle = "rgb(12, 12, 16)";
+  g.beginPath();
   for (let k = 0; k < 4; k++) {
     const fy = (k - 1.5) * r * 0.4;
-    ctx.moveTo(r * 0.8, fy - r * 0.12);
-    ctx.quadraticCurveTo(r * 1.6, fy - side * r * 0.1, r * 1.75, fy + r * 0.35);
-    ctx.quadraticCurveTo(r * 1.35, fy + r * 0.05, r * 0.8, fy + r * 0.12);
-    ctx.closePath();
+    g.moveTo(r * 0.8, fy - r * 0.12);
+    g.quadraticCurveTo(r * 1.6, fy - side * r * 0.1, r * 1.75, fy + r * 0.35);
+    g.quadraticCurveTo(r * 1.35, fy + r * 0.05, r * 0.8, fy + r * 0.12);
+    g.closePath();
   }
-  ctx.fill();
-  ctx.restore();
+  g.fill();
+  g.restore();
 }
 
 // Three thin strands of gold beads hanging diagonally across the ghost, swaying slowly: one path for the
@@ -1961,10 +1989,10 @@ function drawBeads(t: number, hood: Point, hw: number, beads: number) {
 
 // Ten hands out of the veil: pale see-through forearms from points around and behind the person, their
 // dark clawed hands closing on a ring around the soul, so they drag it up as it rises.
-function drawSoulHands(t: number, chest: Point, soul: Point, hw: number, reach: number) {
+function drawSoulHands(g: OffscreenCanvasRenderingContext2D, t: number, chest: Point, soul: Point, hw: number, reach: number) {
   const n = reaperLite ? REAPER_HANDS_LITE : REAPER_HANDS;
-  ctx.save();
-  ctx.lineJoin = "round";
+  g.save();
+  g.lineJoin = "round";
   for (let i = 0; i < n; i++) {
     const a = Math.PI * (1.08 + (0.84 * i) / (n - 1));
     const from = { x: chest.x + Math.cos(a) * hw * 3.4, y: chest.y + Math.sin(a) * hw * 2.6 - hw * 0.4 };
@@ -1979,35 +2007,35 @@ function drawSoulHands(t: number, chest: Point, soul: Point, hw: number, reach: 
     const mid = { x: (from.x + tip.x) / 2 + nx * wave, y: (from.y + tip.y) / 2 + ny * wave };
     const w0 = hw * 0.14;
     const w1 = hw * 0.08;
-    ctx.fillStyle = `rgba(${GHOST_FILL}, 0.4)`;
-    ctx.strokeStyle = `rgba(${GHOST_LINE}, 0.5)`;
-    ctx.lineWidth = Math.max(1, hw * 0.015);
-    ctx.beginPath();
-    ctx.moveTo(from.x + nx * w0, from.y + ny * w0);
-    ctx.quadraticCurveTo(mid.x + nx * (w0 + w1) / 2, mid.y + ny * (w0 + w1) / 2, tip.x + nx * w1, tip.y + ny * w1);
-    ctx.lineTo(tip.x - nx * w1, tip.y - ny * w1);
-    ctx.quadraticCurveTo(mid.x - nx * (w0 + w1) / 2, mid.y - ny * (w0 + w1) / 2, from.x - nx * w0, from.y - ny * w0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    drawClaw(tip, hw * 0.12, Math.atan2(tip.y - mid.y, tip.x - mid.x), i % 2 ? 1 : -1);
+    g.fillStyle = `rgba(${GHOST_FILL}, 0.4)`;
+    g.strokeStyle = `rgba(${GHOST_LINE}, 0.5)`;
+    g.lineWidth = Math.max(1, hw * 0.015);
+    g.beginPath();
+    g.moveTo(from.x + nx * w0, from.y + ny * w0);
+    g.quadraticCurveTo(mid.x + nx * (w0 + w1) / 2, mid.y + ny * (w0 + w1) / 2, tip.x + nx * w1, tip.y + ny * w1);
+    g.lineTo(tip.x - nx * w1, tip.y - ny * w1);
+    g.quadraticCurveTo(mid.x - nx * (w0 + w1) / 2, mid.y - ny * (w0 + w1) / 2, from.x - nx * w0, from.y - ny * w0);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    drawClaw(g, tip, hw * 0.12, Math.atan2(tip.y - mid.y, tip.x - mid.x), i % 2 ? 1 : -1);
   }
-  ctx.restore();
+  g.restore();
 }
 
 const lerpPoint = (a: Point, b: Point, k: number): Point => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
 
 // The soul: the person's cut-out in glowing blue, blurred, at 0.7 scale on its path, and a stream of two
 // intertwined blue bands spiralling from where it left (the chest, or the veil on the way back).
-function drawSoul(t: number, state: VanishState, chest: Point, veil: Point, hw: number, step: ReaperStep, masked: boolean) {
+function drawSoul(g: OffscreenCanvasRenderingContext2D, t: number, state: VanishState, chest: Point, veil: Point, hw: number, step: ReaperStep, masked: boolean) {
   const { width, height } = canvas;
   const p = soulPoint(chest, veil, step.soul);
   const from = state === "REAPPEAR" ? veil : chest;
   const alpha = 0.9 * step.glow;
   const span = Math.hypot(p.x - from.x, p.y - from.y);
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-  ctx.lineCap = "round";
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  g.lineCap = "round";
   if (span > hw * 0.2) {
     const nx = -(p.y - from.y) / span;
     const ny = (p.x - from.x) / span;
@@ -2024,58 +2052,58 @@ function drawSoul(t: number, state: VanishState, chest: Point, veil: Point, hw: 
         if (i) path.lineTo(x, y);
         else path.moveTo(x, y);
       }
-      ctx.lineWidth = hw * 0.25;
-      ctx.strokeStyle = `rgba(${SOUL_BLUE}, ${0.25 * alpha})`;
-      ctx.stroke(path);
-      ctx.lineWidth = Math.max(1.5, hw * 0.06);
-      ctx.strokeStyle = `rgba(${STREAM_CORE}, ${alpha})`;
-      ctx.stroke(path);
-      const g = glow();
-      if (g) {
-        g.lineCap = "round";
-        g.lineWidth = ctx.lineWidth;
-        g.strokeStyle = ctx.strokeStyle;
-        g.stroke(path);
+      g.lineWidth = hw * 0.25;
+      g.strokeStyle = `rgba(${SOUL_BLUE}, ${0.25 * alpha})`;
+      g.stroke(path);
+      g.lineWidth = Math.max(1.5, hw * 0.06);
+      g.strokeStyle = `rgba(${STREAM_CORE}, ${alpha})`;
+      g.stroke(path);
+      const e = glow();
+      if (e) {
+        e.lineCap = "round";
+        e.lineWidth = g.lineWidth;
+        e.strokeStyle = g.strokeStyle;
+        e.stroke(path);
       }
     }
   }
-  const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, hw * 2);
+  const halo = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, hw * 2);
   halo.addColorStop(0, `rgba(${STREAM_CORE}, ${0.6 * alpha})`);
   halo.addColorStop(0.35, `rgba(${SOUL_BLUE}, ${0.45 * alpha})`);
   halo.addColorStop(1, `rgba(${SOUL_BLUE}, 0)`);
-  ctx.fillStyle = halo;
-  ctx.fillRect(p.x - hw * 2, p.y - hw * 2, hw * 4, hw * 4);
+  g.fillStyle = halo;
+  g.fillRect(p.x - hw * 2, p.y - hw * 2, hw * 4, hw * 4);
   glowDisc(p.x, p.y, hw * 0.5, STREAM_CORE, 0.6 * alpha);
   if (masked) {
     // Scaled about its own chest, which rides the soul's path: a wide deep-blue cloud, then a white-hot core.
     const scale = 0.7;
-    const place = () => ctx.drawImage(reaperPale, p.x - chest.x * scale, p.y - chest.y * scale, width * scale, height * scale);
+    const place = () => g.drawImage(reaperPale, p.x - chest.x * scale, p.y - chest.y * scale, width * scale, height * scale);
     blueCutout(8, SOUL_BLUE);
-    ctx.globalAlpha = alpha;
+    g.globalAlpha = alpha;
     place();
     // Lite keeps one cloud pass and no separate core blur.
     if (!reaperLite) {
       place();
       blueCutout(1.5, STREAM_CORE);
-      ctx.globalAlpha = 0.85 * alpha;
+      g.globalAlpha = 0.85 * alpha;
       place();
     }
     // Cloudy puffs drifting inside it.
     const puffs = reaperLite ? 5 : 9;
-    ctx.globalAlpha = 1;
+    g.globalAlpha = 1;
     for (let i = 0; i < puffs; i++) {
       const u = wrap01(i * 0.618 + t * 0.0003);
       const px = p.x + Math.sin(i * 2.4 + t * 0.001) * hw * 0.45;
       const py = p.y + (u - 0.3) * hw * 2.2;
       const r = hw * (0.25 + 0.2 * wrap01(i * 0.37));
-      const puff = ctx.createRadialGradient(px, py, 0, px, py, r);
+      const puff = g.createRadialGradient(px, py, 0, px, py, r);
       puff.addColorStop(0, `rgba(240, 250, 255, ${0.55 * alpha * Math.sin(Math.PI * u)})`);
       puff.addColorStop(1, "rgba(240, 250, 255, 0)");
-      ctx.fillStyle = puff;
-      ctx.fillRect(px - r, py - r, 2 * r, 2 * r);
+      g.fillStyle = puff;
+      g.fillRect(px - r, py - r, 2 * r, 2 * r);
     }
   }
-  ctx.restore();
+  g.restore();
 }
 
 // The cut-out, blurred at mask size and filled with one colour.
@@ -2094,33 +2122,33 @@ function blueCutout(blur: number, colour: string) {
 }
 
 // A pale pink-white teardrop flame, tail up, glowing.
-function ghostFlame(x: number, y: number, r: number, alpha: number) {
-  const flame = ctx.createRadialGradient(x, y, 0, x, y, r * 1.6);
+function ghostFlame(g: OffscreenCanvasRenderingContext2D, x: number, y: number, r: number, alpha: number) {
+  const flame = g.createRadialGradient(x, y, 0, x, y, r * 1.6);
   flame.addColorStop(0, `rgba(${FLAME_CORE}, ${alpha})`);
   flame.addColorStop(0.5, `rgba(${FLAME_EDGE}, ${0.6 * alpha})`);
   flame.addColorStop(1, `rgba(${FLAME_EDGE}, 0)`);
-  ctx.fillStyle = flame;
-  ctx.beginPath();
-  ctx.moveTo(x, y - r * 2.4);
-  ctx.bezierCurveTo(x + r * 0.5, y - r * 1.4, x + r * 1.1, y - r * 0.6, x + r, y);
-  ctx.arc(x, y, r, 0, Math.PI);
-  ctx.bezierCurveTo(x - r * 1.1, y - r * 0.6, x - r * 0.5, y - r * 1.4, x, y - r * 2.4);
-  ctx.fill();
+  g.fillStyle = flame;
+  g.beginPath();
+  g.moveTo(x, y - r * 2.4);
+  g.bezierCurveTo(x + r * 0.5, y - r * 1.4, x + r * 1.1, y - r * 0.6, x + r, y);
+  g.arc(x, y, r, 0, Math.PI);
+  g.bezierCurveTo(x - r * 1.1, y - r * 0.6, x - r * 0.5, y - r * 1.4, x, y - r * 2.4);
+  g.fill();
 }
 
 // Ghost flames drifting up and flickering along both sides of the frame.
-function drawGhostFlames(t: number, width: number, height: number, flames: number) {
+function drawGhostFlames(g: OffscreenCanvasRenderingContext2D, t: number, width: number, height: number, flames: number) {
   const n = reaperLite ? REAPER_FLAMES_LITE : REAPER_FLAMES;
-  ctx.save();
+  g.save();
   for (let i = 0; i < n; i++) {
     const left = i % 2 === 0;
     const u = wrap01(i * 0.381 - t * 0.00004 * (1 + (i % 3) * 0.3));
     const x = (left ? 0.04 + 0.14 * wrap01(i * 0.53) : 0.82 + 0.14 * wrap01(i * 0.71)) * width + Math.sin(t * 0.0011 + i) * width * 0.01;
     const y = (1.1 - 1.2 * u) * height;
     const r = height * (0.025 + 0.02 * wrap01(i * 0.29)) * (1 + 0.08 * Math.sin(t * 0.012 + i * 2));
-    ghostFlame(x, y, r, 0.85 * flames);
+    ghostFlame(g, x, y, r, 0.85 * flames);
   }
-  ctx.restore();
+  g.restore();
 }
 
 // A cloud emblem outline in pale white with one curl inside, drawn once; lobes are circles in cloud units.
@@ -3943,11 +3971,12 @@ function present() {
   glowFrame = false;
   const warp = vortexFrame;
   vortexFrame = false;
-  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp, bolt: compositor?.boltQueued ?? 0, reveal: revealQueued, holo: holoQueued, dust: dustQueued, log: logQueued, reaper: "off" });
+  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp, bolt: compositor?.boltQueued ?? 0, reveal: revealQueued, holo: holoQueued, dust: dustQueued, log: logQueued, reaper: reaperQueued });
   revealQueued = false;
   holoQueued = false;
   dustQueued = false;
   logQueued = false;
+  reaperQueued = "off";
   const uploadMs = matteUploadMs;
   matteFrame = false;
   matteUploadMs = 0;

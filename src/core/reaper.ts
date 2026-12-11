@@ -162,11 +162,28 @@ export function soulPoint(chest: Point, hood: Point, soul: number): Point {
   return { x: a * chest.x + b * kx + c * hood.x, y: a * chest.y + b * ky + c * hood.y };
 }
 
+const rgb = (r: number, g: number, b: number) => [r / 255, g / 255, b / 255];
 // The reaper's colours (0 to 1) and the vignette's depth at the corners.
-export const REAPER = { night: [0, 0, 0], lift: [0, 0, 0], soul: [0, 0, 0], stream: [0, 0, 0], flame: [0, 0, 0], vignette: 0 };
+export const REAPER = {
+  night: rgb(150, 215, 215),
+  lift: rgb(5, 15, 35),
+  soul: rgb(40, 120, 255),
+  stream: rgb(200, 235, 255),
+  flame: rgb(230, 160, 210),
+  vignette: 0.45,
+};
 
 export type ReaperLights = { soul: { x: number; y: number; r: number; strength: number }; flames: { strength: number; reach: number } };
 
-export function reaperLights(_step: ReaperStep, _anchors: ReaperAnchors, _soul: Point, _width: number, _height: number): ReaperLights {
-  return { soul: { x: 0, y: 0, r: 0, strength: -1 }, flames: { strength: -1, reach: 0 } };
+const SOUL_LIGHT_REACH = 3;
+const SOUL_LIGHT = 0.6;
+const FLAME_LIGHT = 0.35;
+const FLAME_LIGHT_REACH = 0.25;
+
+// The soul's light around it and the side flames' light along both frame edges, on the room and the person.
+export function reaperLights(step: ReaperStep, anchors: ReaperAnchors, soul: Point, width: number): ReaperLights {
+  return {
+    soul: { x: soul.x, y: soul.y, r: SOUL_LIGHT_REACH * HOOD_WIDTH * anchors.height, strength: SOUL_LIGHT * step.glow },
+    flames: { strength: FLAME_LIGHT * step.flames, reach: FLAME_LIGHT_REACH * width },
+  };
 }
