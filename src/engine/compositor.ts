@@ -261,11 +261,14 @@ function unpackPlain(gl: WebGL2RenderingContext) {
   gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
 }
 
-// The self-test case: the 16 x 4 soft ramp from the oracle's tests, with a luma step at column 8.
+// The self-test: an 8 x 2 mask and guide under a 16 x 4 camera, so the upsample scale is exercised,
+// with a luma step at the middle column. The ramp's edge moves by row, so a vertical flip shows.
 const TEST_W = 16;
 const TEST_H = 4;
-const testRamp = (i: number) => Math.min(1, Math.max(0, 1 - ((i % TEST_W) - 3) / 7));
-const testStep = (i: number) => (i % TEST_W < 8 ? 255 : 0);
+const TEST_MW = 8;
+const TEST_MH = 2;
+const testRamp = (x: number, y: number) => Math.min(1, Math.max(0, 1 - (x - 1 - 2 * y) / 3));
+const grey = (w: number, h: number, v: (x: number) => number) => new Uint8Array(w * h * 4).map((_, i) => (i % 4 === 3 ? 255 : v((i >> 2) % w)));
 
 export function createCompositor(onLost: () => void) {
   const canvas = new OffscreenCanvas(1, 1);
@@ -365,7 +368,8 @@ export function createCompositor(onLost: () => void) {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, base);
     const cam = sizeOf(camera);
-    upload(gl, camera);
+    if (cam.width === baseWidth && cam.height === baseHeight && !("data" in camera)) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, camera);
+    else upload(gl, camera);
     baseWidth = cam.width;
     baseHeight = cam.height;
     gl.bindTexture(gl.TEXTURE_2D, maskTex);
@@ -426,27 +430,30 @@ export function createCompositor(onLost: () => void) {
   // 1/255 steps, or Infinity when a target is refused.
   const selfTest = () => {
     const n = TEST_W * TEST_H;
-    const step = new Uint8Array(n * 4).map((_, i) => (i % 4 === 3 ? 255 : testStep(i >> 2)));
-    const luma = Float32Array.from({ length: n }, (_, i) => testStep(i) / 255);
+    const m = TEST_MW * TEST_MH;
+    const step = (w: number) => (x: number) => (x < w / 2 ? 255 : 0);
+    const camera = { data: grey(TEST_W, TEST_H, step(TEST_W)), width: TEST_W, height: TEST_H };
+    const guide = { data: grey(TEST_MW, TEST_MH, step(TEST_MW)), width: TEST_MW, height: TEST_MH };
+    const fineLuma = Float32Array.from({ length: n }, (_, i) => step(TEST_W)(i % TEST_W) / 255);
+    const coarseLuma = Float32Array.from({ length: m }, (_, i) => step(TEST_MW)(i % TEST_MW) / 255);
     const black = { data: new Uint8Array(n * 4), width: TEST_W, height: TEST_H };
-    const image = { data: step, width: TEST_W, height: TEST_H };
     canvas.width = TEST_W;
     canvas.height = TEST_H;
+    const ramp = Float32Array.from({ length: m }, (_, i) => testRamp(i % TEST_MW, Math.floor(i / TEST_MW)));
+    const cases: [Float32Array, number][] = [[new Float32Array(m), 1], [new Float32Array(m).fill(1), 1], [ramp, 1], [ramp, -1]];
     let delta = 0;
-    for (const mask of [new Float32Array(n), new Float32Array(n).fill(1), Float32Array.from({ length: n }, (_, i) => testRamp(i))]) {
+    for (const [mask, flip] of cases) {
       // The shader cuts the raw confidence with (raw - 0.3) / 0.4: feed the value that cuts to the mask.
-      const raw = mask.map((m) => 0.3 + 0.4 * m);
-      if (!inputs(image, raw, TEST_W, TEST_H, image, black)) return Infinity;
-      drawMatte(1, TEST_W, TEST_H, true);
+      const raw = mask.map((v) => 0.3 + 0.4 * v);
+      if (!inputs(camera, raw, TEST_MW, TEST_MH, guide, black)) return Infinity;
+      drawMatte(flip, TEST_W, TEST_H, true);
       const got = new Uint8Array(n * 4);
       gl.readPixels(0, 0, TEST_W, TEST_H, gl.RGBA, gl.UNSIGNED_BYTE, got);
-      const want = guidedUpsample(guidedCoefficients(mask, luma, TEST_W, TEST_H), TEST_W, TEST_H, luma, TEST_W, TEST_H);
+      const want = guidedUpsample(guidedCoefficients(mask, coarseLuma, TEST_MW, TEST_MH), TEST_MW, TEST_MH, fineLuma, TEST_W, TEST_H);
       for (let y = 0; y < TEST_H; y++) {
-        for (let x = 0; x < TEST_W; x++) {
-          // readPixels rows run bottom-up; unflipped, the bottom row is the image's last.
-          const g = got[((TEST_H - 1 - y) * TEST_W + x) * 4];
-          delta = Math.max(delta, Math.abs(g - want[(y * TEST_W + x) * 4 + 3]));
-        }
+        // readPixels rows run bottom-up: unflipped the bottom row is the image's last, flipped its first.
+        const row = flip > 0 ? TEST_H - 1 - y : y;
+        for (let x = 0; x < TEST_W; x++) delta = Math.max(delta, Math.abs(got[(row * TEST_W + x) * 4] - want[(y * TEST_W + x) * 4 + 3]));
       }
     }
     picture = null;
@@ -454,7 +461,7 @@ export function createCompositor(onLost: () => void) {
     return gl.getError() === gl.NO_ERROR ? delta : Infinity;
   };
   let matteStatus = "no float targets, coarse mask";
-  if (floatTargets) {
+  if (floatTargets && sizeCoef(TEST_MW, TEST_MH)) {
     const delta = selfTest();
     matteReady = delta <= 3;
     matteStatus = matteReady ? "matte ready" : `matte self-test failed: max delta ${delta}`;
@@ -473,8 +480,10 @@ export function createCompositor(onLost: () => void) {
     get queued() {
       return queued;
     },
-    // Logged once by the worker at connect.
-    matteStatus,
+    // Logged by the worker at connect, and again if the matte turns off.
+    get matteStatus() {
+      return matteStatus;
+    },
     get matteReady() {
       return matteReady;
     },
@@ -482,7 +491,8 @@ export function createCompositor(onLost: () => void) {
     // segmenter's input as the coarse guide, and the picture (uploaded again only when it changes).
     // False when the context is lost or a target is refused: the frame then stays on the scene base.
     matteInputs(camera: OffscreenCanvas, raw: Float32Array, width: number, height: number, guide: OffscreenCanvas, shown: OffscreenCanvas): boolean {
-      if (!matteReady || gl.isContextLost()) return false;
+      // The guide must match the mask pixel for pixel, or P1 reads the wrong texels.
+      if (!matteReady || gl.isContextLost() || guide.width !== width || guide.height !== height) return false;
       return inputs(camera, raw, width, height, guide, shown);
     },
     sprites(data: Float32Array, count: number) {
@@ -517,9 +527,7 @@ export function createCompositor(onLost: () => void) {
       gl.disable(gl.STENCIL_TEST);
       gl.disable(gl.CULL_FACE);
       gl.colorMask(true, true, true, true);
-      // The person base reuses the camera matteInputs put in the base texture this frame.
-      if (plan.base === "person") drawMatte(flip, width, height, false);
-      else {
+      const drawScene = () => {
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, base);
         unpackPlain(gl);
@@ -533,7 +541,22 @@ export function createCompositor(onLost: () => void) {
         gl.uniform1f(baseFlip, flip);
         gl.bindVertexArray(baseVao);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
-      }
+      };
+      // The person base reuses the camera matteInputs put in the base texture this frame. The first
+      // person frame is checked on its own: an error there turns the matte off and this frame goes
+      // out from the 2D scene, which holds the coarse composite.
+      if (plan.base === "person") {
+        if (!matteChecked) gl.getError();
+        drawMatte(flip, width, height, false);
+        if (!matteChecked) {
+          matteChecked = true;
+          if (gl.getError() !== gl.NO_ERROR) {
+            matteReady = false;
+            matteStatus = "matte failed on the first frame, coarse mask";
+            drawScene();
+          }
+        }
+      } else drawScene();
       if (plan.layers.includes("sprites") && count) {
         gl.bindTexture(gl.TEXTURE_2D, atlas);
         gl.useProgram(spriteProgram);
@@ -549,9 +572,8 @@ export function createCompositor(onLost: () => void) {
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
       }
       gl.bindVertexArray(null);
-      if (!checked || (plan.base === "person" && !matteChecked)) {
+      if (!checked) {
         checked = true;
-        if (plan.base === "person") matteChecked = true;
         const error = gl.getError();
         if (error !== gl.NO_ERROR) throw new Error(`WebGL error ${error} on the first frame`);
       }

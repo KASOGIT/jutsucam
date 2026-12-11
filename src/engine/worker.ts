@@ -3384,7 +3384,10 @@ function present() {
   if (plan.output !== "gl" || !compositor) return;
   const start = performance.now();
   try {
-    if (compositor.present(canvas, plan)) output = "gl";
+    if (compositor.present(canvas, plan)) {
+      output = "gl";
+      if (plan.base === "person" && !compositor.matteReady) log(`compositor: ${compositor.matteStatus}`);
+    }
     else {
       // The loss event may not reach a worker canvas: give up here too, so the next session retries.
       log("compositor: WebGL context lost, 2D output");
