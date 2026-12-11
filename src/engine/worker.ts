@@ -33,6 +33,7 @@ import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
 import { CROW_FLOATS, createCompositor, type Compositor } from "./compositor";
 import { compositePlan } from "../core/compositePlan";
+import { FIRE_FLOATS, FIRE_KIND, fireActive, type FireLight, fireLight, shockRing, streamBalls } from "../core/fireShape";
 import { emissiveSize, IDENTITY_LEVELS, levels, smoothLevels, type Levels } from "../core/post";
 
 const canvas = new OffscreenCanvas(1, 1);
@@ -247,9 +248,7 @@ let fireMode: CastMode | null = null;
 let embers: { ember: Ember; born: number }[] = [];
 let lastEmberMs = -Infinity;
 let firePuffs: PuffParticle[][] | null = null;
-let fireBlob: OffscreenCanvas | null = null;
 let fireMs: number[] = [];
-let fireLite = false;
 // Over CROW_LITE_MS of drawing a frame: half the swarm, no trail on the mid tier.
 let crowLite = false;
 const CROW_LITE_MS = 8;
@@ -347,8 +346,7 @@ function resetSession() {
   pendingSignId = null;
   backdropMasked = false;
   resetJutsus();
-  // A slow machine stays on gradients for the whole camera session, not just the fireball that tripped it.
-  fireLite = false;
+  // A slow machine stays on gradients for the whole camera session, not just the jutsu that tripped it.
   crowLite = false;
   holoLite = false;
   dustLite = false;
@@ -2788,9 +2786,24 @@ function resetFireball() {
 }
 
 const EMBER_EVERY_MS = 30;
-const FIRE_BLOBS = 150;
-const BLOB_MAX = 0.15;
-const FIRE_LITE_MS = 8;
+const FIRE_MAX = 32;
+const STREAM_BALLS = 12;
+const EMBER_TAIL_MS = 60;
+// This frame's GL fire: instances, and the light of the biggest flame.
+const fireBuf = new Float32Array(FIRE_MAX * FIRE_FLOATS);
+let fireCount = 0;
+let fireLit: FireLight | null = null;
+
+function queueFire(at: Anchor, alpha: number, kind: number, progress = 0) {
+  if (fireCount === FIRE_MAX || alpha <= 0) return;
+  fireBuf.set([at.x, at.y, at.r, alpha, kind, progress], fireCount * FIRE_FLOATS);
+  fireCount++;
+}
+
+// The brightest light wins: one light a frame.
+function lightFire(light: FireLight) {
+  if (!fireLit || light.intensity * light.radius > fireLit.intensity * fireLit.radius) fireLit = light;
+}
 const FIRE_PUFF_AT = [0.3, 0.5, 0.7];
 
 // Fire gathers at the mouth while charging. Head turned: a jet grows the way the head points, the ball at its tip
@@ -2808,18 +2821,24 @@ function drawFireball(frame: VideoFrame, t: number, step: FireballStep) {
   const origin = launchPoint(fireOrigin, width, height);
   const active = step.jet > 0 && step.burst < 1;
   const start = performance.now();
+  fireCount = 0;
+  fireLit = null;
   ctx.save();
   if (step.charge > 0) drawFireCharge(origin, t, step.charge);
   drawEmbers(t);
   if (fireMode === "side" && fireAim) drawSideCast(origin, fireAim, t, step);
   else if (active) drawCameraCast(origin, t, step);
   if (step.smoke > 0 && fireMode !== "side") {
-    ctx.globalCompositeOperation = "source-over";
-    ctx.fillStyle = `rgba(60, 56, 52, ${0.35 * step.smoke})`;
-    ctx.fillRect(0, 0, width, height);
+    if (compositor) queueFire({ x: width / 2, y: height / 2, r: Math.hypot(width, height) / 2 }, 0.35 * step.smoke, FIRE_KIND.smoke);
+    else {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = `rgba(60, 56, 52, ${0.35 * step.smoke})`;
+      ctx.fillRect(0, 0, width, height);
+    }
   }
   ctx.restore();
-  if (active) fireMs.push(performance.now() - start);
+  if (compositor && fireCount) compositor.fire(fireBuf, fireCount, fireLit, t);
+  if (fireActive(step)) fireMs.push(performance.now() - start);
   if (step.puffMs === null) {
     firePuffs = null;
     return;
@@ -2848,7 +2867,7 @@ function drawSideCast(origin: Anchor, aim: Aim, t: number, step: FireballStep) {
     // The jet dies out behind the ball as it leaves.
     drawStream(origin, breathFire(origin, aim, width, height, 1).ball, t, 1 - step.flight);
     drawFire(sideBallAt(origin, aim, step.flight), t, 1);
-  } else if (step.flight === 1 && step.burst < 1) drawBurst(burstFrame(sideBallAt(origin, aim, 1), step.burst), t);
+  } else if (step.flight === 1 && step.burst < 1) drawBurst(burstFrame(sideBallAt(origin, aim, 1), step.burst), t, step.burst);
 }
 
 function drawCameraCast(origin: Anchor, t: number, step: FireballStep) {
@@ -2857,18 +2876,33 @@ function drawCameraCast(origin: Anchor, t: number, step: FireballStep) {
   if (step.flight === 0) drawFire({ ...origin, r: origin.r * (0.5 + step.jet) }, t, 1);
   else if (step.flight < 1) drawFire(fireballBall(launch, width, height, step.flight), t, 1);
   else {
-    // Burst on the screen: a flash over the whole frame, the fire fading under it.
+    // Burst on the screen: the fire fades under a flash (2D) or a shockwave and its light (GL).
     const alpha = 1 - step.burst;
     drawFire(fireballBall(launch, width, height, 1), t, alpha * alpha);
-    ctx.globalCompositeOperation = "lighter";
-    ctx.fillStyle = `rgba(255, 200, 120, ${0.6 * alpha})`;
-    ctx.fillRect(0, 0, width, height);
+    const diag = Math.hypot(width, height);
+    if (compositor) {
+      const ring = shockRing({ x: width / 2, y: height / 2, r: 0.4 * diag }, step.burst);
+      queueFire(ring, ring.alpha, FIRE_KIND.ring);
+      lightFire({ x: width / 2, y: height / 2, radius: diag, intensity: 0.6 * alpha });
+    } else {
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillStyle = `rgba(255, 200, 120, ${0.6 * alpha})`;
+      ctx.fillRect(0, 0, width, height);
+    }
   }
 }
 
 // An expanding fireball with a bright flash around it, fading out.
-function drawBurst(burst: { x: number; y: number; r: number; alpha: number }, t: number) {
+function drawBurst(burst: { x: number; y: number; r: number; alpha: number }, t: number, p: number) {
   if (burst.alpha <= 0) return;
+  if (compositor) {
+    queueFire(burst, burst.alpha, FIRE_KIND.burst, p);
+    const ring = shockRing(burst, p);
+    queueFire(ring, ring.alpha, FIRE_KIND.ring);
+    lightFire(fireLight(burst, burst.alpha, canvas.height));
+    glowDisc(burst.x, burst.y, burst.r * 0.45 * (1 - p), "255, 240, 200", 0.8 * burst.alpha);
+    return;
+  }
   drawFire(burst, t, burst.alpha);
   ctx.globalCompositeOperation = "lighter";
   const flash = ctx.createRadialGradient(burst.x, burst.y, 0, burst.x, burst.y, burst.r * 1.4);
@@ -2893,31 +2927,28 @@ function smoothAim(last: Aim | null, next: Aim | null): Aim | null {
   return { x: len ? x / len : next.x, y: len ? y / len : next.y, turn: last.turn + (next.turn - last.turn) * AIM_EASE };
 }
 
-const STREAM_BLOBS = 28;
-
-// A tapered jet of flame from the mouth to the ball, flickering along its length.
+// A tapered jet of flame from the mouth to the ball; the fire shader makes it flicker.
 function drawStream(mouth: Anchor, ball: Anchor, t: number, alpha: number) {
-  const blob = flameBlob();
-  ctx.globalCompositeOperation = "lighter";
-  const dx = ball.x - mouth.x;
-  const dy = ball.y - mouth.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const s = t / 1000;
-  // Gradients-only fallback: a quarter of the blobs, still reading as a stream.
-  for (let i = 0; i < STREAM_BLOBS; i += fireLite ? 4 : 1) {
-    const f = i / (STREAM_BLOBS - 1);
-    const wave = Math.sin(s * 9 + i * 0.9) * 0.15 * (0.3 * mouth.r + f * 0.2 * ball.r);
-    const x = mouth.x + dx * f - (dy / len) * wave;
-    const y = mouth.y + dy * f + (dx / len) * wave;
-    const size = 0.3 * mouth.r + (0.5 * ball.r - 0.3 * mouth.r) * f;
-    ctx.globalAlpha = alpha * (0.55 + 0.25 * flameRand(i, 7 + Math.floor(s * 20) % 3));
-    ctx.drawImage(blob, x - size, y - size, size * 2, size * 2);
-  }
-  ctx.globalAlpha = 1;
+  for (const at of streamBalls(mouth, ball, STREAM_BALLS)) drawFire(at, t, alpha);
 }
 
 function drawFireCharge(origin: Anchor, t: number, charge: number) {
   const { width, height } = canvas;
+  const radius = origin.r * (0.8 + 1.7 * charge);
+  if (compositor) {
+    // A small flame gathering at the mouth, lighting the face.
+    queueFire({ x: origin.x, y: origin.y, r: 0.45 * radius }, charge, FIRE_KIND.ball);
+    lightFire(fireLight({ x: origin.x, y: origin.y, r: radius }, charge, height));
+    glowDisc(origin.x, origin.y, radius * 0.25, "255, 220, 150", 0.9 * charge);
+  } else drawChargeGlow(origin, t, charge, radius, width, height);
+  if (t - lastEmberMs < EMBER_EVERY_MS) return;
+  lastEmberMs = t;
+  const angle = Math.random() * Math.PI * 2;
+  const dist = origin.r * (2 + 2 * Math.random());
+  embers.push({ ember: { start: { x: origin.x + Math.cos(angle) * dist, y: origin.y + Math.sin(angle) * dist }, mouth: { x: origin.x, y: origin.y } }, born: t });
+}
+
+function drawChargeGlow(origin: Anchor, t: number, charge: number, radius: number, width: number, height: number) {
   ctx.globalCompositeOperation = "screen";
   const light = ctx.createRadialGradient(origin.x, origin.y, 0, origin.x, origin.y, origin.r * 6);
   light.addColorStop(0, `rgba(255, 140, 40, ${0.3 * charge})`);
@@ -2926,7 +2957,6 @@ function drawFireCharge(origin: Anchor, t: number, charge: number) {
   ctx.fillRect(0, 0, width, height);
   ctx.globalCompositeOperation = "lighter";
   const flicker = 0.85 + 0.15 * Math.sin(t / 29);
-  const radius = origin.r * (0.8 + 1.7 * charge);
   const glow = ctx.createRadialGradient(origin.x, origin.y, 0, origin.x, origin.y, radius);
   glow.addColorStop(0, `rgba(255, 240, 180, ${0.9 * charge * flicker})`);
   glow.addColorStop(0.4, `rgba(255, 140, 30, ${0.6 * charge * flicker})`);
@@ -2936,11 +2966,6 @@ function drawFireCharge(origin: Anchor, t: number, charge: number) {
   ctx.arc(origin.x, origin.y, radius, 0, Math.PI * 2);
   ctx.fill();
   glowDisc(origin.x, origin.y, radius * 0.4, "255, 220, 150", 0.9 * charge * flicker);
-  if (t - lastEmberMs < EMBER_EVERY_MS) return;
-  lastEmberMs = t;
-  const angle = Math.random() * Math.PI * 2;
-  const dist = origin.r * (2 + 2 * Math.random());
-  embers.push({ ember: { start: { x: origin.x + Math.cos(angle) * dist, y: origin.y + Math.sin(angle) * dist }, mouth: { x: origin.x, y: origin.y } }, born: t });
 }
 
 function drawEmbers(t: number) {
@@ -2952,11 +2977,20 @@ function drawEmbers(t: number) {
     const f = emberFrame(e.ember, t - e.born);
     if (!f) continue;
     alive.push(e);
-    ctx.fillStyle = `rgba(255, 170, 60, ${f.alpha})`;
-    ctx.fillRect(f.x - 2, f.y - 2, 4, 4);
+    // A streak along its path: from where it was 60 ms ago.
+    const tail = emberFrame(e.ember, Math.max(0, t - e.born - EMBER_TAIL_MS))!;
+    const streak = new Path2D();
+    streak.moveTo(tail.x, tail.y);
+    streak.lineTo(f.x, f.y);
+    ctx.lineCap = "round";
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = `rgba(255, 190, 90, ${f.alpha})`;
+    ctx.stroke(streak);
     if (g) {
-      g.fillStyle = ctx.fillStyle;
-      g.fillRect(f.x - 2, f.y - 2, 4, 4);
+      g.lineCap = "round";
+      g.lineWidth = 2;
+      g.strokeStyle = ctx.strokeStyle;
+      g.stroke(streak);
     }
   }
   embers = alive;
@@ -2968,8 +3002,15 @@ const flameRand = (i: number, k: number) => {
   return s - Math.floor(s);
 };
 
-// An opaque body (it hides the person), swirling flames over it, a bright flickering core.
+// GL: a shader ball of rising flame that lights the scene. 2D: an opaque gradient body (it hides the
+// person) and a bright flickering core. Both tap the core into the glow.
 function drawFire(ball: Anchor, t: number, alpha: number) {
+  if (compositor) {
+    queueFire(ball, alpha, FIRE_KIND.ball);
+    lightFire(fireLight(ball, alpha, canvas.height));
+    glowDisc(ball.x, ball.y, ball.r * 0.45, "255, 240, 200", 0.8 * alpha);
+    return;
+  }
   ctx.globalCompositeOperation = "source-over";
   const wobble = ball.r * 0.04;
   const body = ctx.createRadialGradient(ball.x + Math.sin(t / 97) * wobble, ball.y + Math.sin(t / 131) * wobble, 0, ball.x, ball.y, ball.r);
@@ -2982,7 +3023,6 @@ function drawFire(ball: Anchor, t: number, alpha: number) {
   ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalCompositeOperation = "lighter";
-  if (!fireLite) drawFlames(ball, t, alpha);
   const flicker = 0.8 + 0.2 * Math.sin(t / 37);
   const core = ctx.createRadialGradient(ball.x, ball.y, 0, ball.x, ball.y, ball.r * 0.45);
   core.addColorStop(0, `rgba(255, 255, 230, ${0.8 * alpha * flicker})`);
@@ -2992,37 +3032,6 @@ function drawFire(ball: Anchor, t: number, alpha: number) {
   ctx.arc(ball.x, ball.y, ball.r * 0.45, 0, Math.PI * 2);
   ctx.fill();
   glowDisc(ball.x, ball.y, ball.r * 0.45, "255, 240, 200", 0.8 * alpha * flicker);
-}
-
-function flameBlob(): OffscreenCanvas {
-  if (!fireBlob) {
-    fireBlob = new OffscreenCanvas(64, 64);
-    const g = fireBlob.getContext("2d")!;
-    const blob = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    blob.addColorStop(0, "rgba(255, 170, 60, 1)");
-    blob.addColorStop(1, "rgba(255, 60, 0, 0)");
-    g.fillStyle = blob;
-    g.fillRect(0, 0, 64, 64);
-  }
-  return fireBlob;
-}
-
-function drawFlames(ball: Anchor, t: number, alpha: number) {
-  const fireBlob = flameBlob();
-  const maxSize = BLOB_MAX * canvas.height;
-  const s = t / 1000;
-  for (let i = 0; i < FIRE_BLOBS; i++) {
-    const angle = flameRand(i, 1) * Math.PI * 2 + s * (0.5 + flameRand(i, 2)) * (i % 2 ? 1 : -1);
-    const dist = ball.r * 0.85 * Math.sqrt(flameRand(i, 3));
-    // Each flame rises and shrinks over its own cycle, then starts again.
-    const life = (s * (0.8 + flameRand(i, 4)) + flameRand(i, 5)) % 1;
-    const size = Math.min(maxSize, ball.r * (0.15 + 0.25 * flameRand(i, 6))) * (1 - 0.5 * life);
-    const x = ball.x + Math.cos(angle) * dist;
-    const y = ball.y + Math.sin(angle) * dist - life * ball.r * 0.2;
-    ctx.globalAlpha = alpha * 0.5 * (1 - life);
-    ctx.drawImage(fireBlob, x - size, y - size, size * 2, size * 2);
-  }
-  ctx.globalAlpha = 1;
 }
 
 function drawLogAt(rect: { x: number; y: number; w: number; h: number }, dy: number, angle: number) {
@@ -3478,7 +3487,7 @@ function present() {
   const queued = compositor?.queued ?? 0;
   const emissive = glowFrame;
   glowFrame = false;
-  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive });
+  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0 });
   const uploadMs = matteUploadMs;
   matteFrame = false;
   matteUploadMs = 0;
@@ -3573,10 +3582,6 @@ function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
     log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, reaper avg ${avg(reaperMs)} ms over ${reaperMs.length} frames, gl avg ${avg(glMs)} ms over ${glMs.length} frames (matte ${matteFrames}), ${shownFps} fps`);
-    if (!fireLite && fireMs.length && Number(avg(fireMs)) > FIRE_LITE_MS) {
-      fireLite = true;
-      log(`fire over ${FIRE_LITE_MS} ms a frame: flames off, gradients only`);
-    }
     if (!dustLite && dustMs.length && Number(avg(dustMs)) > DUST_LITE_MS) {
       dustLite = true;
       log(`dust cube over ${DUST_LITE_MS} ms a frame: fewer motes, no edge glow`);

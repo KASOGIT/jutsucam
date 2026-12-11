@@ -1,3 +1,4 @@
+import { FIRE_FLOATS, FIRE_RAMP, type FireLight } from "../core/fireShape";
 import { atlasCell, ATLAS_COLUMNS, crowFrontOutline, crowOutline, wingPose, type Point } from "../core/crowShape";
 import type { CompositePlan } from "../core/compositePlan";
 import { guidedCoefficients, guidedUpsample } from "../core/guidedMask";
@@ -65,6 +66,124 @@ void main() {
   // Premultiplied: the levels and the grain scale with the sprite's own alpha.
   vec4 c = texture(atlas, uv) * alpha;
   color = vec4(post.x * c.a + c.rgb * (post.y - post.x) + grain(gl_FragCoord.xy) * c.a, c.a);
+}`;
+
+// Fire: instanced quads, per instance x, y, r (px, y down), alpha, kind (0 ball, 1 burst, 2 ring,
+// 3 smoke), progress. q is the pixel's place in radii from the centre, y down.
+const FIRE_VERTEX = `#version 300 es
+layout(location = 0) in vec2 corner;
+layout(location = 1) in vec4 posRadiusAlpha;
+layout(location = 2) in vec2 kindProgress;
+uniform vec2 viewport;
+uniform float flip;
+out vec2 q;
+out float alpha;
+out float kind;
+out float progress;
+out float seed;
+void main() {
+  kind = kindProgress.x;
+  // Tongues rise past the ball's radius; a ring stays near its own; smoke covers its square.
+  float reach = kind > 2.5 ? 1.0 : kind > 1.5 ? 1.15 : 1.6;
+  q = corner * 2.0 * reach;
+  vec2 p = posRadiusAlpha.xy + q * posRadiusAlpha.z;
+  gl_Position = vec4(p.x / viewport.x * 2.0 - 1.0, (1.0 - p.y / viewport.y * 2.0) * flip, 0.0, 1.0);
+  alpha = posRadiusAlpha.w;
+  progress = kindProgress.y;
+  seed = float(gl_InstanceID);
+}`;
+
+// Flame colour by temperature, from the same stops as fireColor (src/core/fireShape.ts).
+const RAMP = `vec3 ramp(float t) {
+  t = clamp(t, 0.0, 1.0);
+  vec3 c = vec3(${FIRE_RAMP[0][1].join(", ")});
+${FIRE_RAMP.slice(1)
+  .map(([t, c], i) => `  c = mix(c, vec3(${c.join(", ")}), clamp((t - ${FIRE_RAMP[i][0].toFixed(3)}) / ${(t - FIRE_RAMP[i][0]).toFixed(3)}, 0.0, 1.0));`)
+  .join("\n")}
+  return c;
+}`;
+
+const FIRE_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 q;
+in float alpha;
+in float kind;
+in float progress;
+in float seed;
+uniform float time;
+out vec4 color;
+${POST}
+${RAMP}
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float fbm(vec2 p) {
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    v += a * vnoise(p);
+    p = p * 2.03 + vec2(17.0, 9.0);
+    a *= 0.5;
+  }
+  return v / 0.9375;
+}
+// Premultiplied, with the camera's levels and grain like the sprites.
+vec4 finish(vec3 rgb, float a) {
+  return vec4(post.x * a + rgb * a * (post.y - post.x) + grain(gl_FragCoord.xy) * a, a);
+}
+void main() {
+  vec2 o = vec2(seed * 7.31, seed * 3.17);
+  float s = time;
+  if (kind > 2.5) {
+    // Smoke: slow rolling grey.
+    float n = fbm(q * 3.0 + o + vec2(s * 0.15, s * 0.35));
+    color = finish(vec3(0.24, 0.22, 0.2), alpha * smoothstep(0.25, 0.8, n));
+    return;
+  }
+  if (kind > 1.5) {
+    // Shockwave: a thin hot ring, broken by noise.
+    float d = length(q);
+    float band = exp(-pow((d - 1.0) / 0.05, 2.0)) * (0.5 + fbm(q * 6.0 + o + s));
+    color = finish(ramp(0.85), clamp(band, 0.0, 1.0) * alpha);
+    return;
+  }
+  // The top half stretches upward (y down): the ball leans into its rising tongues.
+  vec2 p = vec2(q.x, q.y < 0.0 ? q.y / 1.35 : q.y);
+  float d = length(p);
+  // Domain-warped fBm scrolling upward at 1.8 radii a second.
+  vec2 w = vec2(fbm(q * 1.6 + o + vec2(0.0, s * 0.9)), fbm(q * 1.6 + o + vec2(5.2, 1.3 + s * 0.9)));
+  float n = fbm((q + vec2(0.0, 1.8 * s)) * 2.4 + 1.6 * w + o);
+  float edge = d + (0.5 - n) * 0.8 * smoothstep(0.15, 0.9, d);
+  float dens = 1.0 - smoothstep(0.78, 1.0, edge);
+  float t = 1.15 - edge * 1.05 + (n - 0.5) * 0.4;
+  if (kind > 0.5) {
+    // A burst opens from the centre and cools as it spreads.
+    float open = smoothstep(progress * 0.9 - 0.15, progress * 0.9 + 0.1, edge);
+    dens *= mix(1.0, open, smoothstep(0.0, 0.2, progress));
+    t *= 1.0 - 0.55 * progress;
+  }
+  vec3 rgb = ramp(t) * (0.3 + 0.7 * smoothstep(-0.05, 0.25, t));
+  color = finish(rgb, dens * alpha);
+}`;
+
+// The fire's light: dst + dst * colour, so it warms what is there instead of washing it out.
+const LIGHT_FRAGMENT = `#version 300 es
+precision highp float;
+uniform vec4 light;
+uniform vec2 viewport;
+uniform float flip;
+out vec4 color;
+void main() {
+  // Canvas rows run down; the frame exit is drawn flipped, the buffer exit is not.
+  vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
+  float k = max(0.0, 1.0 - length(p - light.xy) / light.z);
+  color = vec4(vec3(1.0, 0.588, 0.235) * light.w * k * k, 1.0);
 }`;
 
 // Bloom: dual Kawase over the emissive canvas (row 0 at the top in every target). Down and up
@@ -343,7 +462,8 @@ export function createCompositor(onLost: () => void) {
 
   const spriteVao = gl.createVertexArray();
   gl.bindVertexArray(spriteVao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  const corners = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, corners);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -359,6 +479,24 @@ export function createCompositor(onLost: () => void) {
   gl.enableVertexAttribArray(3);
   gl.vertexAttribPointer(3, 1, gl.FLOAT, false, stride, 24);
   gl.vertexAttribDivisor(3, 1);
+  const at = (program: WebGLProgram, names: string[]) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(program, n)]));
+  const fireProgram = link(gl, FIRE_VERTEX, FIRE_FRAGMENT);
+  const uf = at(fireProgram, ["viewport", "flip", "time", "post"]);
+  const lightProgram = link(gl, BASE_VERTEX, LIGHT_FRAGMENT);
+  const ul = at(lightProgram, ["light", "viewport", "flip"]);
+  const fireVao = gl.createVertexArray();
+  gl.bindVertexArray(fireVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const fireInstances = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, fireInstances);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, FIRE_FLOATS * 4, 0);
+  gl.vertexAttribDivisor(1, 1);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 2, gl.FLOAT, false, FIRE_FLOATS * 4, 16);
+  gl.vertexAttribDivisor(2, 1);
   // The base triangle needs no attribute: its corners come from gl_VertexID.
   const baseVao = gl.createVertexArray();
   gl.bindVertexArray(null);
@@ -389,7 +527,6 @@ export function createCompositor(onLost: () => void) {
   const p1 = link(gl, BASE_VERTEX, MATTE_P1);
   const p2 = link(gl, BASE_VERTEX, MATTE_P2);
   const p3 = link(gl, BASE_VERTEX, MATTE_P3);
-  const at = (program: WebGLProgram, names: string[]) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(program, n)]));
   const u1 = at(p1, ["mask", "guide"]);
   const u2 = at(p2, ["coef"]);
   const u3 = at(p3, ["camera", "coef", "picture", "flip", "wrapLod", "wrapStrength", "showAlpha", "post"]);
@@ -615,6 +752,10 @@ export function createCompositor(onLost: () => void) {
   // Sprites queued during the frame; several effects may queue, `present` draws them all at once.
   let queue = new Float32Array(0);
   let queued = 0;
+  let fireQueue = new Float32Array(32 * FIRE_FLOATS);
+  let fireQueued = 0;
+  let fireLight: FireLight | null = null;
+  let fireTime = 0;
 
   return {
     canvas,
@@ -647,6 +788,22 @@ export function createCompositor(onLost: () => void) {
       if (!matteReady || gl.isContextLost() || guide.width !== width || guide.height !== height) return false;
       return inputs(camera, raw, width, height, guide, shown);
     },
+    get fireQueued() {
+      return fireQueued;
+    },
+    // Fire instances for this frame (FIRE_FLOATS each), its light, and the clock the flames move on.
+    fire(data: Float32Array, count: number, light: FireLight | null, tMs: number) {
+      const need = (fireQueued + count) * FIRE_FLOATS;
+      if (fireQueue.length < need) {
+        const grown = new Float32Array(need);
+        grown.set(fireQueue.subarray(0, fireQueued * FIRE_FLOATS));
+        fireQueue = grown;
+      }
+      fireQueue.set(data.subarray(0, count * FIRE_FLOATS), fireQueued * FIRE_FLOATS);
+      fireQueued += count;
+      fireLight = light;
+      fireTime = (tMs / 1000) % 1000;
+    },
     sprites(data: Float32Array, count: number) {
       const need = (queued + count) * CROW_FLOATS;
       if (queue.length < need) {
@@ -662,6 +819,10 @@ export function createCompositor(onLost: () => void) {
     present(scene: OffscreenCanvas, plan: CompositePlan, glow: OffscreenCanvas | null): boolean {
       const count = queued;
       queued = 0;
+      const fires = fireQueued;
+      const light = fireLight;
+      fireQueued = 0;
+      fireLight = null;
       if (gl.isContextLost()) return false;
       seed = (seed + 1) % 65536;
       const { width, height } = scene;
@@ -710,6 +871,30 @@ export function createCompositor(onLost: () => void) {
           }
         }
       } else drawScene();
+      if (plan.layers.includes("fire") && fires) {
+        gl.enable(gl.BLEND);
+        if (light && light.intensity > 0) {
+          gl.useProgram(lightProgram);
+          gl.uniform4f(ul.light, light.x, light.y, light.radius, light.intensity);
+          gl.uniform2f(ul.viewport, width, height);
+          gl.uniform1f(ul.flip, flip);
+          gl.blendFunc(gl.DST_COLOR, gl.ONE);
+          gl.bindVertexArray(baseVao);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+        }
+        gl.useProgram(fireProgram);
+        gl.uniform2f(uf.viewport, width, height);
+        gl.uniform1f(uf.flip, flip);
+        gl.uniform1f(uf.time, fireTime);
+        setPost(uf.post);
+        gl.bindVertexArray(fireVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, fireInstances);
+        gl.bufferData(gl.ARRAY_BUFFER, fireQueue.subarray(0, fires * FIRE_FLOATS), gl.STREAM_DRAW);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, fires);
+        gl.bindVertexArray(null);
+        gl.disable(gl.BLEND);
+      }
       // The glow adds light only: an error turns the bloom off, the frame keeps its base and sprites.
       if (plan.layers.includes("bloom") && glow && bloomReady) {
         // A first-frame error from the base must still reach the check below, not be cleared here.
