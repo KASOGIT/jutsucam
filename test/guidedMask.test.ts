@@ -59,6 +59,25 @@ describe("guidedUpsample", () => {
 
   it("works on a 1 x 1 mask", () => {
     const out = guidedUpsample(guidedCoefficients(filled(1, 0.7), filled(1, 0.2), 1, 1), 1, 1, filled(1, 0.2), 1, 1);
-    expect(out[3]).toBe(Math.round(0.7 * 255));
+    // Within one level: 0.7 * 255 is 178.5, and Uint8ClampedArray rounds ties to even.
+    expect(Math.abs(out[3] - 0.7 * 255)).toBeLessThanOrEqual(1);
+  });
+
+  it("never grows the matte more than one mask pixel past the mask", () => {
+    const width = 16;
+    const height = 4;
+    // Person on the left of column 8; the room on the right is textured at about the person's luma.
+    const mask = Float32Array.from({ length: width * height }, (_, i) => (i % width < 8 ? 1 : 0));
+    const luma = Float32Array.from({ length: width * height }, (_, i) => (i % width < 8 ? 0.5 : (i % 2 ? 0.45 : 0.6)));
+    const out = guidedUpsample(guidedCoefficients(mask, luma, width, height), width, height, luma, width, height);
+    for (let y = 0; y < height; y++) for (let x = 9; x < width; x++) expect(alphaAt(out, width, x, y)).toBe(0);
+  });
+
+  it("samples the coefficients at the fine pixel centres", () => {
+    // Radius 0: A is 0 and B is the mask itself, 0 then 1.
+    const coef = guidedCoefficients(Float32Array.from([0, 1]), filled(2, 0.5), 2, 1, 0);
+    const out = guidedUpsample(coef, 2, 1, filled(4, 0.5), 4, 1);
+    // Fine centres fall at coarse x -0.25 (clamped to 0), 0.25, 0.75 and 1.25 (clamped to 1).
+    expect([out[3], out[7], out[11], out[15]]).toEqual([0, Math.round(0.25 * 255), Math.round(0.75 * 255), 255]);
   });
 });
