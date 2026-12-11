@@ -1,3 +1,4 @@
+import { type VortexParams } from "../core/vortex";
 import { FIRE_FLOATS, FIRE_RAMP, type FireLight } from "../core/fireShape";
 import { atlasCell, ATLAS_COLUMNS, crowFrontOutline, crowOutline, wingPose, type Point } from "../core/crowShape";
 import type { CompositePlan } from "../core/compositePlan";
@@ -103,17 +104,8 @@ ${FIRE_RAMP.slice(1)
   return c;
 }`;
 
-const FIRE_FRAGMENT = `#version 300 es
-precision highp float;
-in vec2 q;
-in float alpha;
-in float kind;
-in float progress;
-in float seed;
-uniform float time;
-out vec4 color;
-${POST}
-${RAMP}
+// Value noise and 4-octave fBm, kept small (coordinates under about 500) for float precision.
+const NOISE = `
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
   p += dot(p, p + 45.32);
@@ -133,6 +125,20 @@ float fbm(vec2 p) {
   }
   return v / 0.9375;
 }
+`;
+
+const FIRE_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 q;
+in float alpha;
+in float kind;
+in float progress;
+in float seed;
+uniform float time;
+out vec4 color;
+${POST}
+${RAMP}
+${NOISE}
 // Premultiplied, with the camera's levels and grain like the sprites.
 vec4 finish(vec3 rgb, float a) {
   return vec4(post.x * a + rgb * a * (post.y - post.x) + grain(gl_FragCoord.xy) * a, a);
@@ -170,6 +176,80 @@ void main() {
   }
   vec3 rgb = ramp(t) * (0.3 + 0.7 * smoothstep(-0.05, 0.25, t));
   color = finish(rgb, dens * alpha);
+}`;
+
+// Vortex: the room swirls, the person twirls into ribbons pulled into the eye (twirl, roomSwirl and
+// ribbonAlpha in src/core/vortex.ts), then the overlay (ink, wind, the eye) goes on top. All three
+// textures are premultiplied canvases, row 0 at the top, sampled at canvas pixels.
+const VORTEX_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D room;
+uniform sampler2D person;
+uniform sampler2D over;
+uniform vec2 viewport;
+uniform float flip;
+uniform vec2 pivot;
+uniform vec4 roomA;
+uniform vec4 wave;
+uniform vec4 personA;
+uniform vec4 flags;
+uniform vec3 core;
+out vec4 color;
+${POST}
+${NOISE}
+vec4 at(sampler2D t, vec2 p) {
+  vec2 uv = p / viewport;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec4(0.0);
+  return texture(t, uv);
+}
+float ribbon(vec2 d, float threshold) {
+  float r = max(1e-6, length(d));
+  float band = 0.5 + 0.5 * cos(5.0 * (atan(d.y, d.x) + 1.2 * log(r)));
+  return clamp((band - threshold + 0.15 * (1.0 - threshold)) / 0.15, 0.0, 1.0);
+}
+mat2 turn(float a) {
+  return mat2(cos(a), sin(a), -sin(a), cos(a));
+}
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
+  vec2 d = p - pivot;
+  float r = length(d);
+  vec4 acc = vec4(0.0);
+  // roomA = (radius, turn, alpha, plate); wave = (k, phase, turn, light).
+  if (flags.y > 0.5 && r < roomA.x) {
+    float near = 1.0 - r / roomA.x;
+    vec4 c = at(room, pivot + turn((roomA.y + wave.z * sin(r * wave.x - wave.y)) * near * near) * d);
+    if (c.a > 0.0) {
+      float band = sin(r * wave.x * 0.5 + 2.0 * atan(d.y, d.x) - wave.y);
+      float light = band > 0.0 ? wave.w * near * band * band : 0.0;
+      float a = near * roomA.z;
+      acc = vec4((c.rgb + (c.a - c.rgb) * light) * a, c.a * a);
+    }
+  }
+  // personA = (radius, turn, pinch, shade); flags = (ribbons, room, person, overlay).
+  if (flags.z > 0.5) {
+    vec2 s = p;
+    if (personA.y > 0.0 && r > 0.0 && r < personA.x) {
+      float f = pow(1.0 - r / personA.x, 2.0);
+      s = pivot + turn(personA.y * f) * d * (1.0 + personA.z * f / (1.0 - personA.z));
+    }
+    vec4 c = at(person, s);
+    if (c.a > 0.0 && flags.x > 0.0) c *= ribbon(d, flags.x);
+    acc = vec4(c.rgb * personA.w, c.a) + acc * (1.0 - c.a);
+  }
+  acc *= roomA.w;
+  // core = (strength, dot radius, seconds): pale streaks running inward to the eye.
+  if (core.x > 0.0 && r > 0.0) {
+    float n = vnoise(d / r * 9.0 + vec2(log(r / core.y) * 2.5 + core.z * 5.0, 0.0));
+    float reach = (1.0 - smoothstep(core.y, 4.0 * core.y, r)) * smoothstep(0.3 * core.y, 0.8 * core.y, r);
+    acc.rgb += vec3(1.0, 0.8, 0.75) * pow(smoothstep(0.55, 1.0, n), 2.0) * reach * core.x;
+  }
+  if (flags.w > 0.5) {
+    vec4 o = at(over, p);
+    o = vec4(post.x * o.a + o.rgb * (post.y - post.x) + grain(gl_FragCoord.xy) * o.a, o.a);
+    acc = o + acc * (1.0 - o.a);
+  }
+  color = acc;
 }`;
 
 // The fire's light: dst + dst * colour, so it warms what is there instead of washing it out.
@@ -444,6 +524,18 @@ const TEST_MH = 2;
 const testRamp = (x: number, y: number) => Math.min(1, Math.max(0, 1 - (x - 1 - 2 * y) / 3));
 const grey = (w: number, h: number, v: (x: number) => number) => new Uint8Array(w * h * 4).map((_, i) => (i % 4 === 3 ? 255 : v((i >> 2) % w)));
 
+export type VortexFrame = {
+  room: OffscreenCanvas | null;
+  roomKey: unknown;
+  person: OffscreenCanvas | null;
+  over: OffscreenCanvas | null;
+  params: VortexParams;
+  pivot: { x: number; y: number };
+  dotRadius: number;
+  plate: number;
+  tMs: number;
+};
+
 export function createCompositor(onLost: () => void) {
   const canvas = new OffscreenCanvas(1, 1);
   // Opaque: the output is a camera frame, and readPixels then returns alpha 255.
@@ -484,6 +576,13 @@ export function createCompositor(onLost: () => void) {
   const uf = at(fireProgram, ["viewport", "flip", "time", "post"]);
   const lightProgram = link(gl, BASE_VERTEX, LIGHT_FRAGMENT);
   const ul = at(lightProgram, ["light", "viewport", "flip"]);
+  const vortexProgram = link(gl, BASE_VERTEX, VORTEX_FRAGMENT);
+  const uv = at(vortexProgram, ["room", "person", "over", "viewport", "flip", "pivot", "roomA", "wave", "personA", "flags", "core", "post"]);
+  const roomTex = texture(gl, gl.LINEAR);
+  const personTex = texture(gl, gl.LINEAR);
+  const overTex = texture(gl, gl.LINEAR);
+  let roomShown: OffscreenCanvas | null = null;
+  let roomKey: unknown = null;
   const fireVao = gl.createVertexArray();
   gl.bindVertexArray(fireVao);
   gl.bindBuffer(gl.ARRAY_BUFFER, corners);
@@ -752,6 +851,7 @@ export function createCompositor(onLost: () => void) {
   // Sprites queued during the frame; several effects may queue, `present` draws them all at once.
   let queue = new Float32Array(0);
   let queued = 0;
+  let vortexFrame: VortexFrame | null = null;
   let fireQueue = new Float32Array(32 * FIRE_FLOATS);
   let fireQueued = 0;
   let fireLight: FireLight | null = null;
@@ -788,6 +888,11 @@ export function createCompositor(onLost: () => void) {
       if (!matteReady || gl.isContextLost() || guide.width !== width || guide.height !== height) return false;
       return inputs(camera, raw, width, height, guide, shown);
     },
+    // This frame's vortex: the room (re-uploaded when it or its key changes), the person and the
+    // overlay canvases (each null when absent), the warp parameters and the dot.
+    vortex(next: VortexFrame) {
+      vortexFrame = next;
+    },
     get fireQueued() {
       return fireQueued;
     },
@@ -820,6 +925,8 @@ export function createCompositor(onLost: () => void) {
     present(scene: OffscreenCanvas, plan: CompositePlan, glow: OffscreenCanvas | null): boolean {
       const count = queued;
       queued = 0;
+      const vf = vortexFrame;
+      vortexFrame = null;
       const fires = fireQueued;
       const light = fireLight;
       fireQueued = 0;
@@ -872,6 +979,47 @@ export function createCompositor(onLost: () => void) {
           }
         }
       } else drawScene();
+      if (plan.layers.includes("vortex") && vf) {
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+        gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+        const bindAt = (unit: number, tex: WebGLTexture, src: OffscreenCanvas | null, fresh: boolean) => {
+          gl.activeTexture(gl.TEXTURE0 + unit);
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          if (src && fresh) upload(gl, src);
+        };
+        const roomFresh = vf.room !== roomShown || vf.roomKey !== roomKey;
+        bindAt(0, roomTex, vf.room, roomFresh);
+        if (roomFresh) {
+          roomShown = vf.room;
+          roomKey = vf.roomKey;
+        }
+        bindAt(1, personTex, vf.person, true);
+        bindAt(2, overTex, vf.over, true);
+        gl.useProgram(vortexProgram);
+        gl.uniform1i(uv.room, 0);
+        gl.uniform1i(uv.person, 1);
+        gl.uniform1i(uv.over, 2);
+        gl.uniform2f(uv.viewport, width, height);
+        gl.uniform1f(uv.flip, flip);
+        gl.uniform2f(uv.pivot, vf.pivot.x, vf.pivot.y);
+        const k = vf.params;
+        gl.uniform4f(uv.roomA, k.roomR, k.roomTurn, k.roomAlpha, vf.plate);
+        gl.uniform4f(uv.wave, k.waveK, k.wavePhase % (2 * Math.PI), k.waveTurn, k.waveLight);
+        gl.uniform4f(uv.personA, k.personR, k.personTurn, k.pinch, k.shade);
+        gl.uniform4f(uv.flags, k.ribbons, vf.room ? 1 : 0, vf.person ? 1 : 0, vf.over ? 1 : 0);
+        gl.uniform3f(uv.core, k.core, vf.dotRadius, (vf.tMs / 1000) % 60);
+        setPost(uv.post);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.bindVertexArray(baseVao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindVertexArray(null);
+        gl.disable(gl.BLEND);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      }
       if (plan.layers.includes("fire") && fires) {
         gl.enable(gl.BLEND);
         if (light && light.intensity > 0) {

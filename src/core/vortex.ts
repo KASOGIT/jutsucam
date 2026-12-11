@@ -140,10 +140,47 @@ export function maskOutline(landmarks: Point[]): Point[] {
 
 export type VortexParams = { roomR: number; roomTurn: number; roomAlpha: number; waveK: number; wavePhase: number; waveTurn: number; waveLight: number; personR: number; personTurn: number; pinch: number; shade: number; ribbons: number; core: number };
 
-export function vortexParams(_step: VortexStep, _tMs: number, _width: number, _height: number): VortexParams {
-  return { roomR: 0, roomTurn: 0, roomAlpha: 0, waveK: 0, wavePhase: 0, waveTurn: 0, waveLight: 0, personR: 0, personTurn: 0, pinch: 0, shade: 0, ribbons: 0, core: 0 };
+// The warp's shape: the room swirls inside 0.75 of the diagonal with a rippling wave and pale bands; the
+// person twirls inside 1.5 diagonals, pinched toward the eye and darkened.
+const ROOM_SWIRL_R = 0.75;
+const ROOM_SWIRL_TURN = 4.5;
+const WAVE_LENGTH = 0.08;
+const WAVE_TURN = 0.25;
+const WAVE_LIGHT = 0.28;
+const WAVE_SPEED = 0.006;
+const PERSON_SWIRL_R = 1.5;
+const PERSON_PINCH = 0.97;
+const PERSON_DARK = 0.85;
+
+export function vortexParams(step: VortexStep, tMs: number, width: number, height: number): VortexParams {
+  const diag = Math.hypot(width, height);
+  return {
+    roomR: ROOM_SWIRL_R * diag,
+    roomTurn: ROOM_SWIRL_TURN * step.swirl,
+    // The swirled copy fades in with the swirl, so it does not pop off over the sharp plate when the swirl ends.
+    roomAlpha: Math.min(1, 4 * step.swirl),
+    waveK: (2 * Math.PI) / (WAVE_LENGTH * diag),
+    wavePhase: WAVE_SPEED * tMs,
+    waveTurn: WAVE_TURN * step.swirl,
+    waveLight: WAVE_LIGHT * step.swirl,
+    personR: PERSON_SWIRL_R * diag,
+    personTurn: 4 * Math.PI * step.twist,
+    pinch: PERSON_PINCH * step.twist,
+    shade: 1 - PERSON_DARK * step.dark,
+    ribbons: step.ribbons,
+    core: step.dot,
+  };
 }
 
-export function roomSwirl(p: Point, _c: Point, _radius: number, _turn: number, _waveTurn: number, _waveK: number, _phase: number): Point {
-  return p;
+// The point a room pixel samples: turned about the centre, more near it, rippling in rings with the wave.
+export function roomSwirl(p: Point, c: Point, radius: number, turn: number, waveTurn: number, waveK: number, phase: number): Point {
+  const dx = p.x - c.x;
+  const dy = p.y - c.y;
+  const r = Math.hypot(dx, dy);
+  if (r === 0 || r >= radius) return p;
+  const near = 1 - r / radius;
+  const a = (turn + waveTurn * Math.sin(r * waveK - phase)) * near * near;
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  return { x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos };
 }
