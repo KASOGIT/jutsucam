@@ -1194,7 +1194,7 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
     const landmarks = faceLandmarks(frame, t);
     const box = personAt && { x0: personAt.x0 * width, y0: personAt.y0 * height, x1: personAt.x1 * width, y1: personAt.y1 * height };
     const face = landmarks && { chinX: landmarks[152].x * width, chinY: landmarks[152].y * height, height: (landmarks[152].y - landmarks[10].y) * height };
-    reaperAt = reaperAnchors(face, box) ?? reaperAt;
+    reaperAt = reaperAnchors(face, box, width, height) ?? reaperAt;
   }
   if (!reaperAt) return;
   const start = performance.now();

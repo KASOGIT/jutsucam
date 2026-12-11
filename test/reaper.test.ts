@@ -88,20 +88,50 @@ describe("canStart reaperSeal", () => {
 });
 
 describe("reaperAnchors", () => {
-  // Person box 200 wide, 400 tall, from (100, 100).
+  // A 1280 x 720 frame; person box 200 wide, 400 tall, from (100, 100): left of centre, room on the right.
+  const W = 1280;
+  const H = 720;
   const box = { x0: 100, y0: 100, x1: 300, y1: 500 };
+  const face = { chinX: 210, chinY: 220, height: 100 };
+  // Spectre 1.2 x 400 = 480 tall, hood half width 0.17 x 480 = 81.6.
+  const expectAnchors = (got: ReturnType<typeof reaperAnchors>, want: { chest: [number, number]; hood: [number, number]; height: number; side: number }) => {
+    expect(got).not.toBeNull();
+    expect(got!.chest.x).toBeCloseTo(want.chest[0], 6);
+    expect(got!.chest.y).toBeCloseTo(want.chest[1], 6);
+    expect(got!.hood.x).toBeCloseTo(want.hood[0], 6);
+    expect(got!.hood.y).toBeCloseTo(want.hood[1], 6);
+    expect(got!.height).toBeCloseTo(want.height, 6);
+    expect(got!.side).toBe(want.side);
+  };
 
-  it("puts the chest 1.2 face heights below the chin, the hood 0.9 box heights above it, over the box centre", () => {
-    expect(reaperAnchors({ chinX: 210, chinY: 220, height: 100 }, box)).toEqual({ chest: { x: 210, y: 340 }, hood: { x: 200, y: -20 }, height: 640 });
+  it("puts the chest 1.2 face heights below the chin, the hood beside the head on the roomier side at eye height", () => {
+    // Hood x = 210 + (0.45 x 200 + 81.6); hood y = 220 - 0.6 x 100.
+    expectAnchors(reaperAnchors(face, box, W, H), { chest: [210, 340], hood: [381.6, 160], height: 480, side: 1 });
   });
 
-  it("falls back to 35 % down the person box without a face", () => {
-    expect(reaperAnchors(null, box)).toEqual({ chest: { x: 200, y: 240 }, hood: { x: 200, y: -120 }, height: 640 });
+  it("falls back to 35 % down the person box, and 12 % down it for the hood, without a face", () => {
+    expectAnchors(reaperAnchors(null, box, W, H), { chest: [200, 240], hood: [371.6, 148], height: 480, side: 1 });
+  });
+
+  it("stands on the left for a person right of centre, beside the head of a typical webcam shot, inside the frame", () => {
+    // Head near the top, torso cut by the frame bottom: box 500 x 662, spectre 794.4 tall, hw 135.048.
+    const webcam = reaperAnchors({ chinX: 650, chinY: 400, height: 260 }, { x0: 400, y0: 58, x1: 900, y1: 720 }, W, H)!;
+    expectAnchors(webcam, { chest: [650, 712], hood: [650 - (225 + 135.048), 244], height: 794.4, side: -1 });
+    expect(webcam.hood.x).toBeLessThan(400);
+  });
+
+  it("keeps the hood inside the frame when the person fills it", () => {
+    // Box 1280 x 720: spectre 864 tall, hw 146.88; hood clamped to 1.4 hw from the left edge, 1.3 hw from the top.
+    const full = reaperAnchors(null, { x0: 0, y0: 0, x1: W, y1: H }, W, H)!;
+    expectAnchors(full, { chest: [640, 252], hood: [1.4 * 146.88, 1.3 * 146.88], height: 864, side: -1 });
+    const right = reaperAnchors(null, { x0: 0, y0: 0, x1: 600, y1: H }, W, H)!;
+    expect(right.side).toBe(1);
+    expect(right.hood.x).toBeCloseTo(W - 1.4 * 146.88, 6);
   });
 
   it("has no anchors without a person", () => {
-    expect(reaperAnchors({ chinX: 210, chinY: 220, height: 100 }, null)).toBeNull();
-    expect(reaperAnchors(null, null)).toBeNull();
+    expect(reaperAnchors(face, null, W, H)).toBeNull();
+    expect(reaperAnchors(null, null, W, H)).toBeNull();
   });
 });
 

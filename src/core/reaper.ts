@@ -5,7 +5,8 @@ import type { VanishState } from "./vanishStateMachine";
 export type ReaperStep = { mood: number; spectre: number; eyes: number; arm: number; soul: number; swallow: number; drain: number; outline: number };
 // The chin (landmark 152) and the face height, in the same units as the person box.
 export type ReaperFace = { chinX: number; chinY: number; height: number };
-export type ReaperAnchors = { chest: Point; hood: Point; height: number };
+// side: +1 when the spectre stands on the right of the person, -1 on the left.
+export type ReaperAnchors = { chest: Point; hood: Point; height: number; side: number };
 
 const OFF: ReaperStep = { mood: 0, spectre: 0, eyes: 0, arm: 0, soul: 0, swallow: 0, drain: 0, outline: 0 };
 const SEALED: ReaperStep = { mood: 1, spectre: 1, eyes: 1, arm: 0, soul: 1, swallow: 1, drain: 1, outline: 1 };
@@ -89,12 +90,12 @@ export function createReaperController() {
 }
 
 // Where the arm reaches and the soul leaves (chest), where the soul goes (hood) and how tall the spectre is.
-export function reaperAnchors(face: ReaperFace | null, box: Box | null): ReaperAnchors | null {
+export function reaperAnchors(face: ReaperFace | null, box: Box | null, _frameW: number, _frameH: number): ReaperAnchors | null {
   if (!box) return null;
   const boxH = box.y1 - box.y0;
   const cx = (box.x0 + box.x1) / 2;
   const chest = face ? { x: face.chinX, y: face.chinY + CHEST_BELOW_CHIN * face.height } : { x: cx, y: box.y0 + CHEST_DOWN_BOX * boxH };
-  return { chest, hood: { x: cx, y: chest.y - HOOD_ABOVE_CHEST * boxH }, height: SPECTRE_HEIGHT * boxH };
+  return { chest, hood: { x: cx, y: chest.y - HOOD_ABOVE_CHEST * boxH }, height: SPECTRE_HEIGHT * boxH, side: 1 };
 }
 
 // The soul on a curve from the chest (0) to the hood (1), bowed to the right of the way up.

@@ -28,10 +28,11 @@ Developer, 2026-12-11:
 - Reaper look: our own hooded shadow spectre made of smoke, two cold glowing eyes, one long bony arm. No horns, white hair, robe colour, knife or beads.
 - Ending: ends by itself, the soul flows back and colour returns.
 - Label: "Reaper seal".
+- Placement (review round, 2026-12-11): a hood above the head lands off screen in a normal webcam shot (head near the top, torso cut by the frame bottom). The spectre looms over the shoulder instead, beside the head on the side of the frame with more room, always inside the frame; its arm reaches across into the chest.
 
 ## Spec
 - `reaperSeal`, label "Reaper seal", recorded gesture. `canStart` needs the segmenter only. `autoEndMs("reaperSeal")` = 3000 (drained hold).
-- Anchors: chest = the point 1.2 face heights below the chin (landmark 152) from the face landmarker, else 35 % down the person box from its top, centred. Hood centre = 0.9 person-box heights above the chest, horizontally on the person box centre; spectre height = 1.6 person-box heights, clipped by the frame top. Anchors refresh while CHARGING, frozen from VANISH 0 to the end.
+- Anchors `reaperAnchors(face, box, frameW, frameH)`, all in pixels: chest = the point 1.2 face heights below the chin (landmark 152), else 35 % down the person box from its top, on the box centre. Spectre height = 1.2 box heights, hood half width hw = 0.17 x that. Side = +1 (spectre on the right) when the box centre is left of the frame centre, else -1. Head x = the chin x, else the box centre. Hood x = head x + side (0.45 box width + hw), clamped to [1.4 hw, frameW - 1.4 hw]. Hood y = the chin y - 0.6 face height, else box top + 0.12 box height, at least 1.3 hw (the hood top stays in frame). Anchors refresh while CHARGING, frozen from VANISH 0 to the end. The arm leaves the cloak on the person's side.
 - `ReaperStep = {mood, spectre, eyes, arm, soul, swallow, drain, outline}`, `ramp(e, d)` = clamp(e / d, 0, 1):
   - IDLE: all 0.
   - CHARGING: mood = ramp(e, 1000), the rest 0.
@@ -47,7 +48,7 @@ Developer, 2026-12-11:
 ## Test plan
 - Controller steps at CHARGING 0, 500, 1000; VANISH 0, 500, 800, 1400, 2000, 2200, 2500; REAPPEAR 0, 400, 1200, 2000; VANISHED values.
 - `autoEndMs("reaperSeal")` = 3000; `canStart` true with the segmenter alone, false without it.
-- `reaperAnchors`: chest from the chin and face height; fallback to the person box; hood above the chest; null with no person box and no face.
+- `reaperAnchors`: chest from the chin and face height; fallback to the person box; hood beside the head on the roomier side; a box filling the frame keeps the hood inside it; null with no person box.
 - `soulPoint(chest, hood, soul)`: chest at 0, hood at 1, on the curve between, monotonic toward the hood.
 - Sound plan timings for the three cues; the popup row and its label.
 
