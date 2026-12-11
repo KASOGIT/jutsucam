@@ -1182,13 +1182,14 @@ function resetReaper() {
 
 function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: ReaperStep) {
   const { width, height } = canvas;
-  const room = step.body < 1;
-  // The room under the fading person; VANISHED is the room alone.
-  if (room && hasPlate()) ctx.drawImage(matchedPlate(), 0, 0, width, height);
+  // The room under the fading person; VANISHED is the room alone (a background picture is already there).
+  if (step.body < 1 && hasPlate() && !(state === "VANISHED" && pictureOn())) ctx.drawImage(matchedPlate(), 0, 0, width, height);
   const busy = step.mood > 0 || step.flames > 0 || step.ghost > 0 || step.glow > 0 || (step.burst > 0 && step.burst < 1);
   if (!busy || !segmenter) return;
   let masked = false;
-  if (step.body > 0 || step.glow > 0) {
+  // Before the ghost the person is still the live frame, already under the night: no cut-out needed.
+  const person = step.body > 0 && (step.ghost > 0 || step.body < 1 || step.drain > 0);
+  if (person || step.glow > 0 || !reaperAt) {
     try {
       segmentMask(frame, t, (confidence, mask, raw) => {
         const { width: w, height: h } = mask;
@@ -1197,6 +1198,8 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
         cutPixels = cutoutAlpha(pictureOn() ? raw : confidence, cutPixels);
         cutMaskCtx.putImageData(new ImageData(cutPixels, w, h), 0, 0);
         personAt = personBox(confidence, w, h);
+        // The room photo takes the light of the moment the person leaves it.
+        if (hasPlate()) readGain(confidence, mask, GAIN_REBUILD_MS);
         masked = true;
       });
     } catch (err) {
@@ -1220,7 +1223,8 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   if (step.beads > 0) drawBeads(t, hood, hw, step.beads);
   if (step.ghost > 0) drawGhost(t, hood, hw, step);
   // The person back in front of the ghost, in the night's light, greying, fading out.
-  if (masked && step.body > 0) {
+  // A frame the segmenter returned no mask for reuses the last one, so the fading person does not blink out.
+  if (person && (masked || cutMask.width > 1)) {
     const g = reaperPersonCtx;
     sizeTo(reaperPerson, width, height);
     g.globalCompositeOperation = "copy";
@@ -1243,7 +1247,7 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
     ctx.restore();
   }
   if (step.arm > 0) drawReaperArm(t, chest, hood, hw, side, step.arm);
-  if (step.glow > 0) drawSoul(t, state, chest, hood, hw, step, masked);
+  if (step.glow > 0) drawSoul(t, state, chest, hood, hw, step, masked || cutMask.width > 1);
   if (step.flames > 0) drawGhostFlames(t, width, height, step.flames);
   if (step.burst > 0 && step.burst < 1) drawFlameBurst(chest, hw, step.burst);
   reaperMs.push(performance.now() - start);
@@ -1355,13 +1359,16 @@ function drawGhost(t: number, hood: Point, hw: number, step: ReaperStep) {
   ctx.restore();
 }
 
-// Three thin strands of gold beads hanging diagonally across the ghost, swaying slowly.
+// Three thin strands of gold beads hanging diagonally across the ghost, swaying slowly: one path for the
+// beads and one for their highlights.
 function drawBeads(t: number, hood: Point, hw: number, beads: number) {
   const { height } = canvas;
-  const r = Math.max(1.5, hw * 0.05);
-  const gap = r * (reaperLite ? 5 : 2.6);
+  const r = Math.max(2, hw * 0.05);
+  const gap = Math.max(6, r * (reaperLite ? 5 : 2.6));
+  const shine = new Path2D();
   ctx.save();
   ctx.globalAlpha = 0.85 * beads;
+  ctx.beginPath();
   for (let k = -1; k <= 1; k++) {
     const sway = Math.sin(t * 0.0008 + k * 1.7) * hw * 0.4;
     const x0 = hood.x + k * 2.6 * hw;
@@ -1374,16 +1381,16 @@ function drawBeads(t: number, hood: Point, hw: number, beads: number) {
       // A slight sag along the strand.
       const bx = x0 + (x1 - x0) * u + Math.sin(Math.PI * u) * sway * 0.5;
       const by = y0 + (y1 - y0) * u;
-      ctx.fillStyle = `rgb(${BEAD})`;
-      ctx.beginPath();
+      ctx.moveTo(bx + r, by);
       ctx.arc(bx, by, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "rgba(255, 244, 210, 0.8)";
-      ctx.beginPath();
-      ctx.arc(bx - r * 0.35, by - r * 0.35, r * 0.35, 0, Math.PI * 2);
-      ctx.fill();
+      shine.moveTo(bx - r * 0.35 + r * 0.35, by - r * 0.35);
+      shine.arc(bx - r * 0.35, by - r * 0.35, r * 0.35, 0, Math.PI * 2);
     }
   }
+  ctx.fillStyle = `rgb(${BEAD})`;
+  ctx.fill();
+  ctx.fillStyle = "rgba(255, 244, 210, 0.8)";
+  ctx.fill(shine);
   ctx.restore();
 }
 
