@@ -1,5 +1,5 @@
 import type { Box } from "./clones";
-import { PUFF_MS } from "./smoke";
+import { PUFF_MS, type PuffParticle } from "./smoke";
 import type { VanishState } from "./vanishStateMachine";
 
 export type SubstitutionStep = { segmenter: boolean; hidden: boolean; puffMs: number | null };
@@ -73,4 +73,27 @@ export function logDrop(tMs: number): LogPose | null {
     return { dy: -BOUNCE_UP * k, angle: BOUNCE_TILT * k };
   }
   return { dy: 0, angle: 0 };
+}
+
+export const LOG_LIGHT = {} as Record<string, number>;
+export type LogLight = { tint: [number, number, number]; level: number; key: number };
+
+export function logSquash(_tMs: number): { sx: number; sy: number } {
+  return { sx: 1, sy: 1 };
+}
+
+export function logLift(_tMs: number): { dy: number; angle: number; alpha: number } | null {
+  return null;
+}
+
+export function logShadow(_dy: number): { alpha: number; scale: number } {
+  return { alpha: 0, scale: 0 };
+}
+
+export function logLight(_pixels: Uint8ClampedArray, _pw: number, _ph: number, _rect: LogRect): LogLight {
+  return { tint: [0, 0, 0], level: 0, key: 0 };
+}
+
+export function landingDust(_rect: LogRect, _rand: () => number): PuffParticle[] {
+  return [];
 }
