@@ -35,6 +35,9 @@ const FRONT_FIRST = 8;
 const FRONT_FRAMES = 4;
 const GLIDE_FRAME = 9;
 const GLIDE_FROM = 0.7;
+// Played backward a hero flies away from the camera: it shows its back, frames 15 to 18.
+const BACK_FIRST = 15;
+const BACK_GLIDE = 16;
 
 // `count` random person pixels (confidence >= 0.5), as normalized pixel centers.
 export function sampleMaskPoints(mask: Float32Array, width: number, height: number, count: number, rand: () => number): Point[] {
@@ -107,11 +110,13 @@ export function crowFrame(crow: Crow, s: number, reverse: boolean): CrowFrame | 
     x: crow.x0 + crow.speed * ox,
     y: crow.y0 + crow.speed * oy - crow.rise * local * local,
     size: crow.size * (hero ? 0.5 + 1.3 * local : 0.6 + 0.6 * local),
-    // A hero faces the camera upright; the renderer mirrors it back upright at PI.
-    heading: (hero ? 0 : Math.atan2(vy, vx)) + (reverse ? Math.PI : 0),
+    // A hero stays upright at heading 0, facing the camera or showing its back.
+    heading: hero ? 0 : Math.atan2(vy, vx) + (reverse ? Math.PI : 0),
     alpha: Math.min(1, local / FADE_IN, (1 - local) / FADE_OUT),
     frame: hero
-      ? local >= GLIDE_FROM ? GLIDE_FRAME : FRONT_FIRST + (Math.floor(cycle * FRONT_FRAMES) % FRONT_FRAMES)
+      ? local >= GLIDE_FROM
+        ? reverse ? BACK_GLIDE : GLIDE_FRAME
+        : (reverse ? BACK_FIRST : FRONT_FIRST) + (Math.floor(cycle * FRONT_FRAMES) % FRONT_FRAMES)
       : Math.floor(cycle * TOP_FRAMES) % TOP_FRAMES,
     // Played backward the same arc turns the other way, so the bank flips. The bank is drawn for the
     // top view only: a hero facing the camera does not bank.

@@ -6,7 +6,8 @@ export type Point = { x: number; y: number };
 export type WingPose = { reach: number; fold: number; sweep: number };
 export type CrowOutline = { body: Point[]; wings: Point[][] };
 
-export const ATLAS_COLUMNS = 4;
+// 5 x 5 cells of 256 px: crow top 0 to 7, front 8 to 11, feathers 12 and 13, smoke 14, back 15 to 18.
+export const ATLAS_COLUMNS = 5;
 export const CROW_GUTTER = 16 / 256;
 const HALF = 0.5 - CROW_GUTTER;
 // A real crow spans about twice its length: half-span HALF, body length HALF.
@@ -105,6 +106,22 @@ export function crowFrontOutline(frame: number): CrowOutline {
   return { body: FRONT_BODY, wings: [wing, mirrorX(wing)] };
 }
 
+// Back view: the body seen from behind, head up with no beak, and the tail fanned out below it.
+const BACK_BODY: Point[] = [
+  { x: 0, y: -BODY * 0.9 },
+  { x: BODY * 0.2, y: -BODY * 0.75 },
+  { x: BODY * 0.28, y: -BODY * 0.3 },
+  { x: BODY * 0.22, y: BODY * 0.5 },
+  { x: BODY * 0.45, y: BODY * 1.6 },
+  { x: BODY * 0.15, y: BODY * 1.45 },
+  { x: 0, y: BODY * 1.65 },
+  { x: -BODY * 0.15, y: BODY * 1.45 },
+  { x: -BODY * 0.45, y: BODY * 1.6 },
+  { x: -BODY * 0.22, y: BODY * 0.5 },
+  { x: -BODY * 0.28, y: -BODY * 0.3 },
+  { x: -BODY * 0.2, y: -BODY * 0.75 },
+];
+
 export function crowBackOutline(frame: number): CrowOutline {
-  return crowFrontOutline(frame);
+  return { body: BACK_BODY, wings: crowFrontOutline(frame).wings };
 }

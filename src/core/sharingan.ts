@@ -75,6 +75,11 @@ export function pinwheelBlades(x: number, y: number, radius: number, angle: numb
 
 export type Specular = { x: number; y: number; rx: number; ry: number; alpha: number };
 
-export function irisSpecular(_eye: SharinganEye): Specular[] {
-  return [];
+// Wet highlights fixed to the eye, lit from above: a main one up-left, a small one down-right.
+export function irisSpecular(eye: SharinganEye): Specular[] {
+  const { x, y, radius: r, alpha } = eye;
+  return [
+    { x: x - 0.35 * r, y: y - 0.4 * r, rx: 0.2 * r, ry: 0.13 * r, alpha: 0.75 * alpha },
+    { x: x + 0.3 * r, y: y + 0.35 * r, rx: 0.08 * r, ry: 0.06 * r, alpha: 0.35 * alpha },
+  ];
 }

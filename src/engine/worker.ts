@@ -4,7 +4,7 @@ import { bladeBolt, BOLT_FLOATS, BOLT_SLOTS, boltLife, boltSlot, faceLight, forw
 import { createThrowCharge, pointingDir, throwSparks } from "../core/bladeThrow";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
-import { applyGain, backgroundGain, createGainTracker, smoothMask, type Gain } from "../core/plateMatch";
+import { applyGain, backgroundGain, backgroundGainGrid, createGainGrid, createGainTracker, easeGrid, smoothMask, type Gain } from "../core/plateMatch";
 import { lightningBolts, lightningFrame, lightningOrigins, type Bolt } from "../core/lightning";
 import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, type Crow, type CrowFrame } from "../core/crows";
 import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
@@ -17,8 +17,8 @@ import { createSubstitutionController, logDrop, logLayout, type SubstitutionStep
 import { type Aim, autoEndMs, breathFire, burstFrame, type CastMode, castMode, createFireballController, detachedBall, edgePoint, type Ember, emberFrame, fireballBall, type FireballStep, headAim, launchPoint, mouthAnchor } from "../core/fireball";
 import { drawLog } from "./logSprite";
 import { createFpsCounter, irisGlow } from "../core/glow";
-import { createTomoeSpin, pinwheelBlades, type SharinganEye, sharinganEyes, spinRate, TOMOE_RING, tomoePoints } from "../core/sharingan";
-import { blurAlpha, createDissolveLock, dilateMask, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../core/dissolve";
+import { createTomoeSpin, irisSpecular, pinwheelBlades, type SharinganEye, sharinganEyes, spinRate, TOMOE_RING, tomoePoints } from "../core/sharingan";
+import { blurAlpha, createDissolveLock, dilateMask, dissolveAlpha, dissolveTimes, distanceInside, EMBER, emberAt, eyeReach, frontPassS, maxDepth, noiseField, REVEAL, revealBytes, revealFront, timeAt } from "../core/dissolve";
 import { plateFits, revealPlan } from "../core/reveal";
 import { createPlateStore, type Plate } from "../core/plateStore";
 import { createSignSealDetector, type SignSample } from "../core/signSeal";
@@ -173,6 +173,17 @@ let dilated: Float32Array | undefined;
 let blurred: Uint8ClampedArray<ArrayBuffer> | undefined;
 // The plate eased toward the live camera's color: rebuilt on a real change, at most every 250 ms.
 const gainTracker = createGainTracker();
+// The plate's grade per cell for the GL reveal, and the grid shown, eased toward it every frame.
+const gainGrid = createGainGrid();
+let shownGrid: Gain[] | null = null;
+let shownGridMs = 0;
+// The GL reveal's mask bytes at mask size, and whether a reveal was queued this frame.
+let revealMask: Uint8Array | null = null;
+let revealMaskSize = { width: 0, height: 0 };
+let revealQueued = false;
+const emberCanvas = new OffscreenCanvas(1, 1);
+const emberCtx = emberCanvas.getContext("2d")!;
+let emberPixels: Uint8ClampedArray<ArrayBuffer> | null = null;
 const GAIN_STEP = 0.02;
 const GAIN_REBUILD_MS = 250;
 let plateBase: Uint8ClampedArray | null = null;
@@ -403,6 +414,7 @@ function setPlate(next: Plate | null) {
 
 function resetPlateMatch() {
   gainTracker.reset();
+  gainGrid.reset();
   plateSmall = null;
   matched = null;
   matchedGain = [1, 1, 1];
@@ -445,6 +457,7 @@ async function setPicture(dataUrl: string | null) {
   picture?.close();
   // The room's colour match stood still under the picture: measure it afresh.
   gainTracker.reset();
+  gainGrid.reset();
   matchedAtMs = -Infinity;
   picture = next;
   backdrop = null;
@@ -628,9 +641,10 @@ let boltCount = 0;
 const bladeShade = new OffscreenCanvas(1, 1);
 const bladeShadeCtx = bladeShade.getContext("2d")!;
 
-function queueBolt(x0: number, y0: number, x1: number, y1: number, w: number, alpha: number, caps: number, cuts: readonly number[] = NO_CUTS) {
+// Palette 0 the blade, 1 the genjutsu lightning (see BOLT_FRAGMENT).
+function queueBolt(x0: number, y0: number, x1: number, y1: number, w: number, alpha: number, caps: number, cuts: readonly number[] = NO_CUTS, palette = 0) {
   if (boltCount === BOLT_MAX || alpha <= 0) return;
-  boltBuf.set([x0, y0, x1, y1, w, alpha, caps, 0, ...cuts], boltCount * BOLT_FLOATS);
+  boltBuf.set([x0, y0, x1, y1, w, alpha, caps, palette, ...cuts], boltCount * BOLT_FLOATS);
   boltCount++;
 }
 
@@ -646,14 +660,14 @@ const bisector = (u: Point, v: Point) => {
 };
 
 // Segments 0 to n-1 of a polyline, each joint split along its bisector.
-function queuePolyline(points: Point[], widths: number[], n: number, alpha: number) {
+function queuePolyline(points: Point[], widths: number[], n: number, alpha: number, palette = 0) {
   for (let i = 0; i < n; i++) {
     const p = points[i];
     const q = points[i + 1];
     const u = unit(p, q);
     const start = i > 0 ? bisector(unit(points[i - 1], p), u) : [0, 0];
     const end = i < n - 1 ? bisector(u, unit(q, points[i + 2])) : [0, 0];
-    queueBolt(p.x, p.y, q.x, q.y, widths[i], alpha, (i === 0 ? 1 : 0) + (i === n - 1 ? 2 : 0), [...start, ...end]);
+    queueBolt(p.x, p.y, q.x, q.y, widths[i], alpha, (i === 0 ? 1 : 0) + (i === n - 1 ? 2 : 0), [...start, ...end], palette);
   }
 }
 
@@ -931,7 +945,8 @@ function drawAtmosphere(effect: Effect) {
   if (effect.lightning === null) boltOrigins = null;
   if (a <= 0 && effect.lightning === null) return;
   const start = performance.now();
-  if (a > 0) {
+  // With the compositor the tint is in the reveal pass.
+  if (a > 0 && !compositor) {
     ctx.save();
     ctx.globalCompositeOperation = "color";
     ctx.globalAlpha = 0.7 * a;
@@ -950,6 +965,9 @@ function drawAtmosphere(effect: Effect) {
   if (effect.lightning !== null) drawLightning(effect.lightning, w, h);
   atmosphereMs.push(performance.now() - start);
 }
+
+// The GL lightning's core width, as a share of the frame height.
+const LIGHTNING_CORE = 0.004;
 
 function drawLightning(p: number, w: number, h: number) {
   const { reach, alpha, strike } = lightningFrame(p);
@@ -972,20 +990,27 @@ function drawLightning(p: number, w: number, h: number) {
   }
   const path = new Path2D();
   for (const line of paths) line.forEach((pt, i) => (i ? path.lineTo(pt.x, pt.y) : path.moveTo(pt.x, pt.y)));
-  ctx.save();
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  // A wide purple glow, a brighter inner glow, then a near-black core.
-  for (const [width, color] of [
-    [h * 0.016, `rgba(130, 40, 255, ${0.35 * alpha})`],
-    [h * 0.007, `rgba(185, 110, 255, ${0.6 * alpha})`],
-    [Math.max(1, h * 0.0025), `rgba(12, 0, 22, ${alpha})`],
-  ] as const) {
-    ctx.lineWidth = width;
-    ctx.strokeStyle = color;
-    ctx.stroke(path);
+  if (compositor) {
+    // GL: a purple halo around a near-black core, over the reveal.
+    boltCount = 0;
+    for (const line of paths) queuePolyline(line, new Array(line.length).fill(h * LIGHTNING_CORE), line.length - 1, alpha, 1);
+    compositor.bolt(boltBuf, boltCount);
+  } else {
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    // A wide purple glow, a brighter inner glow, then a near-black core.
+    for (const [width, color] of [
+      [h * 0.016, `rgba(130, 40, 255, ${0.35 * alpha})`],
+      [h * 0.007, `rgba(185, 110, 255, ${0.6 * alpha})`],
+      [Math.max(1, h * 0.0025), `rgba(12, 0, 22, ${alpha})`],
+    ] as const) {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
+      ctx.stroke(path);
+    }
+    ctx.restore();
   }
-  ctx.restore();
   // The inner purple glow is the source; the wide one is already a halo.
   const g = glow();
   if (g) {
@@ -1093,6 +1118,26 @@ function drawFlare(eye: SharinganEye, flare: number) {
   ctx.restore();
 }
 
+// Wet highlights fixed to the eye (irisSpecular), over the tomoe, soft at their rims.
+function drawSpecular(g: OffscreenCanvasRenderingContext2D, eye: SharinganEye) {
+  g.globalAlpha = 1;
+  for (const spot of irisSpecular(eye)) {
+    if (spot.rx < 0.5) continue;
+    g.save();
+    g.translate(spot.x, spot.y);
+    g.scale(spot.rx, spot.ry);
+    const shine = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    shine.addColorStop(0, `rgba(255, 255, 255, ${spot.alpha})`);
+    shine.addColorStop(0.6, `rgba(255, 235, 230, ${spot.alpha * 0.5})`);
+    shine.addColorStop(1, "rgba(255, 235, 230, 0)");
+    g.fillStyle = shine;
+    g.beginPath();
+    g.arc(0, 0, 1, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+}
+
 // Iris clipped to the eye opening so the lids cover it, drawn on g (the frame by default): red disk, dark rims, pupil, three tomoe.
 function drawSharingan(eye: SharinganEye, angle: number, morph: number, g: OffscreenCanvasRenderingContext2D = ctx) {
   const { x, y, radius: r } = eye;
@@ -1140,6 +1185,7 @@ function drawSharingan(eye: SharinganEye, angle: number, morph: number, g: Offsc
   g.arc(x, y, r * 0.25, 0, Math.PI * 2);
   g.fill();
   if (morph >= 1) {
+    drawSpecular(g, eye);
     g.restore();
     return;
   }
@@ -1162,6 +1208,7 @@ function drawSharingan(eye: SharinganEye, angle: number, morph: number, g: Offsc
     g.closePath();
     g.fill();
   }
+  drawSpecular(g, eye);
   g.restore();
 }
 
@@ -1210,11 +1257,14 @@ function readGain(confidence: Float32Array, mask: { width: number; height: numbe
   }
   gainInputCtx.drawImage(segInput, 0, 0);
   const live = gainInputCtx.getImageData(0, 0, mask.width, mask.height).data;
-  gainTracker.update(backgroundGain(live, plateAt(mask.width, mask.height), confidence));
+  const still = plateAt(mask.width, mask.height);
+  gainTracker.update(backgroundGain(live, still, confidence));
+  if (compositor) gainGrid.update(backgroundGainGrid(live, still, confidence, mask.width, mask.height));
 }
 
-// Fills maskCanvas with the part of the person the front has passed at s; false if the segmenter gave none.
-function segment(frame: VideoFrame, t: number, s: number): boolean {
+// Fills maskCanvas with the part of the person the front has passed at s, or for the GL reveal
+// (gpu) the mask bytes and the ember band's glow; false if the segmenter gave none.
+function segment(frame: VideoFrame, t: number, s: number, gpu = false): boolean {
   let masked = false;
   segmentMask(frame, t, (confidence, mask) => {
     if (maskCanvas.width !== mask.width || maskCanvas.height !== mask.height) {
@@ -1246,6 +1296,13 @@ function segment(frame: VideoFrame, t: number, s: number): boolean {
     }
     // One mask pixel more, so the plate also covers the hair fringe.
     dilated = dilateMask(confidence, mask.width, mask.height, dilated);
+    if (gpu) {
+      revealMask = revealBytes(timesBuf, dilated, revealMask ?? undefined);
+      revealMaskSize = { width: mask.width, height: mask.height };
+      emberGlow(timesBuf, revealMask, s, mask.width, mask.height);
+      masked = true;
+      return;
+    }
     maskPixels = dissolveAlpha(dilated, timesBuf, s, maskPixels);
     // Softens the mask's pixel steps, which would otherwise show as a staircase once scaled up 5x.
     blurred = blurAlpha(maskPixels, mask.width, mask.height, blurred);
@@ -3222,6 +3279,76 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
   ctx.drawImage(revealCanvas, 0, 0);
 }
 
+
+// The GL reveal: queues the plate, the mask bytes and the genjutsu for the compositor, which draws them
+// over the scene. Nothing is queued while neither the plate nor the tint shows.
+function revealGl(frame: VideoFrame, t: number, effect: Effect) {
+  let plan = revealPlan(effect, hasPlate(), segmenter !== null);
+  if (plan === "blend") {
+    const start = performance.now();
+    let masked = false;
+    try {
+      masked = segment(frame, t, effect.vanish, true);
+    } catch (err) {
+      logError(`segmenter failed, reveal off: ${err}`);
+      if (segmenter) dispose(segmenter);
+      segmenter = null;
+    }
+    segMs.push(performance.now() - start);
+    if (!masked) plan = "frame";
+  }
+  if (plan === "frame" && effect.atmosphere <= 0) return;
+  const picture = currentBackdrop();
+  const now = performance.now();
+  const target = gainGrid.update(null);
+  shownGrid ??= target.map((g) => [...g] as Gain);
+  easeGrid(shownGrid, target, now - shownGridMs);
+  shownGridMs = now;
+  const { front, whole } = revealFront(effect.vanish);
+  compositor!.reveal({
+    plate: plan === "frame" ? null : (picture ?? plateCanvas),
+    graded: !picture,
+    mask: plan === "blend" ? revealMask : null,
+    maskWidth: revealMaskSize.width,
+    maskHeight: revealMaskSize.height,
+    front,
+    whole,
+    gains: shownGrid,
+    atmosphere: effect.atmosphere,
+  });
+  revealQueued = true;
+}
+
+const emberColor = (e: number) => {
+  const [[, lo], [mid, m], [, hi]] = EMBER;
+  const k = e < mid ? e / mid : (e - mid) / (1 - mid);
+  const [a, b] = e < mid ? [lo, m] : [m, hi];
+  return a.map((c, i) => Math.round((c + (b[i] - c) * k) * 255));
+};
+
+// The ember band at mask size into the emissive canvas, so it blooms.
+function emberGlow(times: Float32Array, bytes: Uint8Array, s: number, width: number, height: number) {
+  const g = glow();
+  if (!g) return;
+  const { front, whole } = revealFront(s);
+  if (whole >= 1) return;
+  if (emberPixels?.length !== times.length * 4) emberPixels = new Uint8ClampedArray(times.length * 4);
+  let lit = false;
+  for (let i = 0; i < times.length; i++) {
+    const e = emberAt((front - times[i]) / REVEAL.soft, bytes[i * 4 + 1] / 255) * (1 - whole);
+    const [r, gr, b] = e > 0 ? emberColor(e) : [0, 0, 0];
+    emberPixels[i * 4] = r;
+    emberPixels[i * 4 + 1] = gr;
+    emberPixels[i * 4 + 2] = b;
+    emberPixels[i * 4 + 3] = Math.round(e * 255);
+    lit ||= e > 0;
+  }
+  if (!lit) return;
+  sizeTo(emberCanvas, width, height);
+  emberCtx.putImageData(new ImageData(emberPixels, width, height), 0, 0);
+  g.drawImage(emberCanvas, 0, 0, canvas.width, canvas.height);
+}
+
 const replyGesture = (id: number, reply: GestureReply | null) => self.postMessage({ type: "gesture", id, reply } satisfies GestureWorkerReply);
 
 function setRecordings(next: Recordings) {
@@ -3517,10 +3644,21 @@ function draw(frame: VideoFrame, t: number) {
       matchedAtMs = -Infinity;
       matchedGain = [0, 0, 0];
     }
+    // A new crow vanish measures the room afresh, at once, not eased from the light of the last one.
+    if (state === "VANISH" && latched === "crowVanish") {
+      gainTracker.begin();
+      gainGrid.begin();
+      gainReadMs = -Infinity;
+      matchedAtMs = -Infinity;
+      shownGrid = null;
+    }
     if (state === "IDLE" || state === "CHARGING") eyeFocus = [];
     // The dust cube never runs the segmenter, so no colour match is measured: show its room uncorrected rather
     // than with the gain left over from another jutsu in other light.
-    if (state === "CHARGING" && latched === "dustCube") gainTracker.reset();
+    if (state === "CHARGING" && latched === "dustCube") {
+      gainTracker.reset();
+      gainGrid.reset();
+    }
     if (state === "IDLE") {
       resetClones();
       resetBlade();
@@ -3622,7 +3760,8 @@ function present() {
   glowFrame = false;
   const warp = vortexFrame;
   vortexFrame = false;
-  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp, bolt: compositor?.boltQueued ?? 0 });
+  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp, bolt: compositor?.boltQueued ?? 0, reveal: revealQueued });
+  revealQueued = false;
   const uploadMs = matteUploadMs;
   matteFrame = false;
   matteUploadMs = 0;
@@ -3656,7 +3795,8 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   crowSpawnOpen = crowsOn && effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
   // The eyes go under the reveal, so the plate covers the Sharingan as the face dissolves.
   if (effect.face) eyeGlow(frame, t, effect);
-  reveal(frame, t, effect);
+  if (compositor) revealGl(frame, t, effect);
+  else reveal(frame, t, effect);
   drawAtmosphere(effect);
   if (!effect.segmenter) crows = null;
   if (effect.sinceVanishMs === null) feathers = null;
@@ -3831,6 +3971,7 @@ self.onmessage = (event: MessageEvent) => {
     // Switched between the picture and the room: the room's colour match starts afresh.
     if (pictureOn() !== wasShown) {
       gainTracker.reset();
+  gainGrid.reset();
       matchedAtMs = -Infinity;
       backdropMasked = false;
     }

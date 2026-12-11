@@ -204,20 +204,43 @@ export function blurAlpha(rgba: Uint8ClampedArray, width: number, height: number
   return res;
 }
 
-export function revealFront(_s: number): { front: number; whole: number } {
-  return { front: 0, whole: 0 };
+// The reveal shader's front, the same as dissolveAlpha's: front in dissolve time, whole the share of
+// the frame the plate covers outright.
+export const REVEAL = { frontEnd: FRONT_END, soft: SOFT, fadeStart: FADE_START, edgeLow: EDGE_LOW, edgeFull: EDGE_FULL };
+
+export function revealFront(s: number): { front: number; whole: number } {
+  return { front: (s / FRONT_END) * (1 + SOFT), whole: Math.min(1, Math.max(0, (s - FADE_START) / (1 - FADE_START))) };
 }
 
-export function revealBytes(times: Float32Array, _mask: Float32Array, out?: Uint8Array): Uint8Array {
-  return out ?? new Uint8Array(times.length * 4);
+// The reveal shader's mask texture, RGBA8 at mask size: time in R, cover in G, opaque.
+export function revealBytes(times: Float32Array, mask: Float32Array, out?: Uint8Array): Uint8Array {
+  const bytes = out && out.length === times.length * 4 ? out : new Uint8Array(times.length * 4);
+  for (let i = 0; i < times.length; i++) {
+    const cover = Math.min(1, Math.max(0, (mask[i] - EDGE_LOW) / (EDGE_FULL - EDGE_LOW)));
+    bytes[i * 4] = Math.round(times[i] * 255);
+    bytes[i * 4 + 1] = Math.round(cover * 255);
+    bytes[i * 4 + 2] = 0;
+    bytes[i * 4 + 3] = 255;
+  }
+  return bytes;
 }
 
-export const EMBER: [number, [number, number, number]][] = [];
+// Ember colour stops over the ember intensity, rgb 0 to 1.
+export const EMBER: [number, [number, number, number]][] = [[0, [0.35, 0.02, 0]], [0.5, [1, 0.35, 0.05]], [1, [1, 0.85, 0.5]]];
 
-export function emberAt(_f: number, _cover: number): number {
-  return 0;
+// Burning edge: peaks in the middle of the soft band (f, the front fraction, at 0.5), scaled by the cover.
+export function emberAt(f: number, cover: number): number {
+  if (f <= 0 || f >= 1) return 0;
+  return cover * 4 * f * (1 - f);
 }
 
-export function genjutsuGrade(rgb: [number, number, number], _a: number, _d: number): [number, number, number] {
-  return [0, 0, 0];
+// The genjutsu: the colour pulled toward its luminance in red, then a vignette; d is the distance to
+// the centre over the half diagonal.
+export const GENJUTSU = { red: [1.25, 0.18, 0.12] as const, mix: 0.7, vignette: 0.85, inner: 0.35 };
+
+export function genjutsuGrade(rgb: [number, number, number], a: number, d: number): [number, number, number] {
+  const lum = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+  const t = Math.min(1, Math.max(0, (d - GENJUTSU.inner) / (1 - GENJUTSU.inner)));
+  const shade = 1 - GENJUTSU.vignette * a * t * t * (3 - 2 * t);
+  return rgb.map((c, i) => (c + (lum * GENJUTSU.red[i] - c) * GENJUTSU.mix * a) * shade) as [number, number, number];
 }
