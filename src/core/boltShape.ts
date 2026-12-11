@@ -76,6 +76,14 @@ export function bladeBolt(anchor: Anchor, dir: Point, power: number, seed: numbe
   return { main, branches };
 }
 
+export function strikeBolt(anchor: Anchor, dir: Point, width: number, height: number, seed: number): BoltSet {
+  return { main: { points: [], widths: [] }, branches: [] };
+}
+
+export function strikeLife(age: number): { reach: number; alpha: number } {
+  return { reach: 0, alpha: 0 };
+}
+
 export function forward(face: Point | null, anchor: Point): Point {
   if (!face) return { x: 0, y: -1 };
   const dx = anchor.x - face.x;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bladeBolt, boltLife, boltSlot, faceLight, forward } from "../src/core/boltShape";
+import { bladeBolt, boltLife, boltSlot, faceLight, forward, strikeBolt, strikeLife } from "../src/core/boltShape";
 
 const anchor = { x: 100, y: 200, r: 20 };
 const up = { x: 0, y: -1 };
@@ -133,5 +133,59 @@ describe("faceLight", () => {
   });
   it("scales with power", () => {
     expect(faceLight(hand, { x: 100, y: 100, r: 50 }, 0.5).intensity).toBeCloseTo(0.25);
+  });
+});
+
+describe("strikeBolt", () => {
+  const hand = { x: 100, y: 200, r: 20 };
+  it("runs 65 points from the anchor to the frame edge along the throw", () => {
+    const right = strikeBolt(hand, { x: 1, y: 0 }, 400, 300, 5).main;
+    expect(right.points).toHaveLength(65);
+    expect(right.points[0]).toEqual({ x: 100, y: 200 });
+    expect(right.points[64].x).toBeCloseTo(400);
+    expect(right.points[64].y).toBeCloseTo(200);
+    const up = strikeBolt(hand, { x: 0, y: -1 }, 400, 300, 5).main.points[64];
+    expect(up.x).toBeCloseTo(100);
+    expect(up.y).toBeCloseTo(0);
+    const slant = strikeBolt(hand, { x: 0.6, y: -0.8 }, 400, 300, 5).main.points[64];
+    expect(slant.x).toBeCloseTo(250);
+    expect(slant.y).toBeCloseTo(0);
+  });
+  it("tapers from 0.12 hand sizes to 0.3 of that", () => {
+    const { main } = strikeBolt(hand, { x: 1, y: 0 }, 400, 300, 5);
+    expect(main.widths[0]).toBeCloseTo(2.4);
+    expect(main.widths[64]).toBeCloseTo(0.72);
+  });
+  it("forks up to 4 times from points 8 to 56, 0.25 of the length, turned 0.3 to 0.8 rad, at half the width", () => {
+    let forks = 0;
+    for (let seed = 0; seed < 50; seed++) {
+      const { main, branches } = strikeBolt(hand, { x: 1, y: 0 }, 400, 300, seed);
+      expect(branches.length).toBeLessThanOrEqual(4);
+      for (const b of branches) {
+        forks++;
+        expect(b.points).toHaveLength(17);
+        const k = main.points.findIndex((p) => p.x === b.points[0].x && p.y === b.points[0].y);
+        expect(k).toBeGreaterThanOrEqual(8);
+        expect(k).toBeLessThanOrEqual(56);
+        const v = { x: b.points[16].x - b.points[0].x, y: b.points[16].y - b.points[0].y };
+        expect(Math.hypot(v.x, v.y)).toBeCloseTo(0.25 * 300);
+        const turn = Math.abs(Math.atan2(v.y, v.x));
+        expect(turn).toBeGreaterThanOrEqual(0.3 - 1e-9);
+        expect(turn).toBeLessThanOrEqual(0.8 + 1e-9);
+        expect(b.widths[0]).toBeCloseTo(0.5 * main.widths[k]);
+      }
+    }
+    expect(forks).toBeGreaterThan(50);
+  });
+});
+
+describe("strikeLife", () => {
+  it("grows over 80 ms, holds to 150 ms, fades out by 500 ms", () => {
+    expect(strikeLife(0)).toEqual({ reach: 0, alpha: 1 });
+    expect(strikeLife(40)).toEqual({ reach: 0.5, alpha: 1 });
+    expect(strikeLife(150)).toEqual({ reach: 1, alpha: 1 });
+    expect(strikeLife(325).alpha).toBeCloseTo(0.5);
+    expect(strikeLife(500).alpha).toBe(0);
+    expect(strikeLife(600).alpha).toBe(0);
   });
 });
