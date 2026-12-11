@@ -83,6 +83,14 @@ Measured 2026-12-11 in a Meet call, hologram on (part 1 as below, with floor, ce
 
 Decision, developer 2026-12-11: full GPU matte. The whole guided filter runs in the WebGL compositor (box sums in shaders on the mask, the matte at full res), first for the background picture with light wrap; the cut-outs take the GPU matte at each jutsu's stage 4 port. Spec below the part 1 record, after the planner's design.
 
+GPU matte spec (planner 2026-12-11; developer chose: keep the 2D composite under GL, self-test at connect):
+- When: IDLE (`overlay` false: state IDLE and the debug overlay off, the only IDLE draw after the backdrop), backdrop plan `person`, the compositor's matte ready and this frame's mask uploaded. `compositePlan({ gl, matte, backdrop, overlay, sprites, transport })` returns `base: "person"` then, `"scene"` otherwise.
+- Inputs, uploaded from `drawBackdrop` before it draws: the 2D canvas while it still holds the raw camera (camera texture, replaces the base upload), the raw mask R32F, `segInput` RGBA8 (coarse guide), the picture once per change with mipmaps. The 2D composite then runs as today, so the 2D canvas always holds a full frame: a GL failure or loss sends today's coarse frame, never the room.
+- Passes: P1 mask size to RGBA16F: p = clamp((raw - 0.3) / 0.4, 0, 1), 25 in-bounds taps of luma and p, means and variances in highp, out (a, b, floor, ceiling). P2 mask size to RGBA16F: in-bounds 5 x 5 mean of a and b, floor and ceiling carried. P3 full res: P2 sampled LINEAR, alpha = clamp(A I + B, floor, ceiling), person = mix(camera, picture blurred at LOD log2(wrapWidth), 0.25 alpha (1 - floor)), out = mix(picture, person, alpha). Sprites after.
+- `wrapWidth(height)` = round(8 height / 720): 720 gives 8, 360 gives 4, 1080 gives 12.
+- Gate: `EXT_color_buffer_float` or `EXT_color_buffer_half_float` and a complete RGBA16F framebuffer; else log `compositor: no float targets, coarse mask`. Self-test at connect against the Node oracle `guidedMask.ts` (alpha written as colour, wrap off): all-0 mask gives 0, all-1 gives 255, the 16 x 4 ramp within 3 / 255 of the oracle; pass logs `compositor matte ready`, failure logs `compositor matte self-test failed: max delta D` and turns the matte off only.
+- Cost: `gl avg` must stay under 2 ms more than stage 1 (3.2 to 5 ms in Chrome).
+
 Part 1 as it was built (kept for the maths: the GPU version must meet the same cases):
 Part 1, CPU guided upsample (fast guided filter, He et al.):
 - `src/core/guidedMask.ts`:
