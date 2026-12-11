@@ -80,4 +80,14 @@ describe("guidedUpsample", () => {
     // Fine centres fall at coarse x -0.25 (clamped to 0), 0.25, 0.75 and 1.25 (clamped to 1).
     expect([out[3], out[7], out[11], out[15]]).toEqual([0, Math.round(0.25 * 255), Math.round(0.75 * 255), 255]);
   });
+
+  it("keeps the person whole more than one mask pixel inside the mask", () => {
+    const width = 16;
+    const height = 4;
+    // Person on the left of column 8, in a strongly textured shirt; the room is flat.
+    const mask = Float32Array.from({ length: width * height }, (_, i) => (i % width < 8 ? 1 : 0));
+    const luma = Float32Array.from({ length: width * height }, (_, i) => (i % width < 8 ? (i % 2 ? 0.1 : 0.9) : 0.5));
+    const out = guidedUpsample(guidedCoefficients(mask, luma, width, height), width, height, luma, width, height);
+    for (let y = 0; y < height; y++) for (let x = 0; x < 7; x++) expect(alphaAt(out, width, x, y)).toBe(1);
+  });
 });
