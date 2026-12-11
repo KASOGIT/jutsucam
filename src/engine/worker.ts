@@ -320,6 +320,8 @@ let cubePuff: OffscreenCanvas | undefined;
 let cubeShards: Shard[] | null = null;
 let cubeShatterMs: number | null = null;
 let cubeVoidBytes: Uint8Array | undefined;
+// The void mask's grid size and a count bumped when it is rebuilt, so the compositor uploads it once per cast.
+let cubeVoidSize = { width: 1, height: 1, key: 0 };
 let cubeMoteColors: string[] = [];
 const cubeGrid = new OffscreenCanvas(1, 1);
 const cubeGridCtx = cubeGrid.getContext("2d", { willReadFrequently: true })!;
@@ -654,7 +656,7 @@ let boltCount = 0;
 const bladeShade = new OffscreenCanvas(1, 1);
 const bladeShadeCtx = bladeShade.getContext("2d")!;
 
-// Palette 0 the blade, 1 the genjutsu lightning (see BOLT_FRAGMENT).
+// Palette 0 the blade, 1 the genjutsu lightning, 2 the dust cube glass edges (see BOLT_FRAGMENT).
 function queueBolt(x0: number, y0: number, x1: number, y1: number, w: number, alpha: number, caps: number, cuts: readonly number[] = NO_CUTS, palette = 0) {
   if (boltCount === BOLT_MAX || alpha <= 0) return;
   boltBuf.set([x0, y0, x1, y1, w, alpha, caps, palette, ...cuts], boltCount * BOLT_FLOATS);
@@ -2629,8 +2631,9 @@ function drawDustCube(t: number, step: DustCubeStep, hands: NormalizedLandmark[]
     if (boltCount) compositor.bolt(boltBuf, boltCount);
     compositor.dust({
       mask: landed && cubeVoidBytes ? cubeVoidBytes : null,
-      maskWidth: DUST_GRID,
-      maskHeight: dustGridRows(),
+      maskWidth: cubeVoidSize.width,
+      maskHeight: cubeVoidSize.height,
+      maskKey: cubeVoidSize.key,
       plate: room > 0 ? matchedPlate() : null,
       plateKey: matchedAtMs,
       over: cubeOverUsed ? cubeOverlay : null,
@@ -2678,6 +2681,7 @@ function drawCubeDust(t: number, step: DustCubeStep, target: Anchor, room: numbe
     const pixels = cubeGridCtx.getImageData(0, 0, gw, gh).data;
     cubeMoteColors = cubeMotes.map((m) => `rgb(${moteColor(pixels, gw, gh, m).map((c) => Math.round(c * 255)).join(", ")})`);
     cubeVoidBytes = voidBytes(cubeTimes, cubeVoidBytes);
+    cubeVoidSize = { width: gw, height: gh, key: cubeVoidSize.key + 1 };
   }
   if (step.dust > 0) cubeDustStartMs ??= t;
   if (!gpu) {
@@ -2700,9 +2704,9 @@ function drawCubeDust(t: number, step: DustCubeStep, target: Anchor, room: numbe
     ctx.drawImage(cubeVoid, 0, 0, width, height);
     ctx.restore();
   }
-  // The room covers the motes as it fades in.
+  // The room covers the motes as it fades in: on 2D the plate drawn after them does it, on GL they sit over it.
   const clock = cubeDustStartMs === null ? null : t - cubeDustStartMs;
-  if (clock !== null && clock < DUST_MS + MOTE_MS) drawMotes(clock, step.void * (1 - room), gpu);
+  if (clock !== null && clock < DUST_MS + MOTE_MS) drawMotes(clock, gpu ? step.void * (1 - room) : step.void, gpu);
 }
 
 // Each mote its own size and colour: a streak from where it was 40 ms ago on GL, a square on 2D.

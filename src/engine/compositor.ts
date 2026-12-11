@@ -838,7 +838,8 @@ export type HoloFrame = {
   glitch: { y: number; h: number; dx: number } | null;
 };
 
-// This frame's dust cube: the void mask (voidBytes, at grid size, null before the cube lands), the room
+// This frame's dust cube: the void mask (voidBytes, at grid size, null before the cube lands; uploaded again
+// when its key changes), the room
 // plate and its key (uploaded again when either changes), the overlay (null when nothing is on it), the dust
 // progress, void, room and flash levels, and the glass (null when no cube shows): its centre, half side and
 // alpha, and its outline in pixels.
@@ -846,6 +847,7 @@ export type DustFrame = {
   mask: Uint8Array | null;
   maskWidth: number;
   maskHeight: number;
+  maskKey: number;
   plate: OffscreenCanvas | null;
   plateKey: number;
   over: OffscreenCanvas | null;
@@ -910,6 +912,7 @@ export function createCompositor(onLost: () => void) {
   let dustPlate: OffscreenCanvas | null = null;
   let dustPlateKey = NaN;
   let dustMaskSize = "";
+  let dustMaskKey = NaN;
   let dustOverSize = "";
   const hullData = new Float32Array(16);
   const revealPlateTex = texture(gl, gl.LINEAR);
@@ -1470,9 +1473,13 @@ export function createCompositor(onLost: () => void) {
           gl.activeTexture(gl.TEXTURE2);
           gl.bindTexture(gl.TEXTURE_2D, dustMaskTex);
           const size = `${df.maskWidth}x${df.maskHeight}`;
-          if (size === dustMaskSize) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, df.maskWidth, df.maskHeight, gl.RGBA, gl.UNSIGNED_BYTE, df.mask);
-          else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, df.maskWidth, df.maskHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, df.mask);
-          dustMaskSize = size;
+          // The mask holds from landing to the recast: uploaded once per cast.
+          if (df.maskKey !== dustMaskKey || size !== dustMaskSize) {
+            if (size === dustMaskSize) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, df.maskWidth, df.maskHeight, gl.RGBA, gl.UNSIGNED_BYTE, df.mask);
+            else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, df.maskWidth, df.maskHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, df.mask);
+            dustMaskSize = size;
+            dustMaskKey = df.maskKey;
+          }
         }
         if (df.over) {
           gl.activeTexture(gl.TEXTURE3);
