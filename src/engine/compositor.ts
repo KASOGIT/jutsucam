@@ -96,42 +96,51 @@ void main() {
 }`;
 
 // The blade's bolts: one quad per segment, a white core and a blue halo by distance to the segment,
-// added as light. Round caps only at a polyline's ends (caps bits 1 and 2), so joints do not double up.
+// added as light. Each joint is split along its bisector, so every pixel belongs to one segment; the
+// polyline's ends get round caps. Additive light is not graded: a black lift would show its quad.
 const BOLT_VERTEX = `#version 300 es
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 ends;
 layout(location = 2) in vec4 look;
+layout(location = 3) in vec4 cuts;
 uniform vec2 viewport;
 uniform float flip;
 out vec2 q;
+out vec2 fromA;
+out vec2 fromB;
+out vec4 cut;
 out float len;
 out float width;
 out float alpha;
-out float caps;
 void main() {
   vec2 a = ends.xy, b = ends.zw;
-  len = max(1e-3, length(b - a));
-  vec2 u = (b - a) / len, n = vec2(-u.y, u.x);
+  float l = length(b - a);
+  len = max(1e-3, l);
+  // A zero-length segment (a spark on its first frame) still gets a quad: a round dot.
+  vec2 u = l > 1e-3 ? (b - a) / l : vec2(1.0, 0.0), n = vec2(-u.y, u.x);
   width = look.x;
   float pad = 10.0 * width;
   q = vec2(mix(-pad, len + pad, corner.x + 0.5), corner.y * 2.0 * pad);
   vec2 p = a + u * q.x + n * q.y;
   gl_Position = vec4(p.x / viewport.x * 2.0 - 1.0, (1.0 - p.y / viewport.y * 2.0) * flip, 0.0, 1.0);
+  fromA = p - a;
+  fromB = p - b;
+  cut = cuts;
   alpha = look.y;
-  caps = look.z;
 }`;
 
 const BOLT_FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 q;
+in vec2 fromA;
+in vec2 fromB;
+in vec4 cut;
 in float len;
 in float width;
 in float alpha;
-in float caps;
 out vec4 color;
 void main() {
-  bool start = mod(caps, 2.0) > 0.5, end = caps > 1.5;
-  if ((q.x < 0.0 && !start) || (q.x > len && !end)) discard;
+  if (dot(fromA, cut.xy) < 0.0 || dot(fromB, cut.zw) > 0.0) discard;
   float d = length(vec2(q.x - clamp(q.x, 0.0, len), q.y));
   float core = exp(-(d / width) * (d / width) * 4.0);
   float halo = 0.5 * exp(-d / (2.5 * width));
@@ -656,6 +665,9 @@ export function createCompositor(onLost: () => void) {
   gl.enableVertexAttribArray(2);
   gl.vertexAttribPointer(2, 4, gl.FLOAT, false, BOLT_FLOATS * 4, 16);
   gl.vertexAttribDivisor(2, 1);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 4, gl.FLOAT, false, BOLT_FLOATS * 4, 32);
+  gl.vertexAttribDivisor(3, 1);
   // The base triangle needs no attribute: its corners come from gl_VertexID.
   const baseVao = gl.createVertexArray();
   gl.bindVertexArray(null);

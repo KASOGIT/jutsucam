@@ -618,10 +618,33 @@ let boltCount = 0;
 const bladeShade = new OffscreenCanvas(1, 1);
 const bladeShadeCtx = bladeShade.getContext("2d")!;
 
-function queueBolt(x0: number, y0: number, x1: number, y1: number, w: number, alpha: number, caps: number) {
+function queueBolt(x0: number, y0: number, x1: number, y1: number, w: number, alpha: number, caps: number, cuts: readonly number[] = NO_CUTS) {
   if (boltCount === BOLT_MAX || alpha <= 0) return;
-  boltBuf.set([x0, y0, x1, y1, w, alpha, caps, 0], boltCount * BOLT_FLOATS);
+  boltBuf.set([x0, y0, x1, y1, w, alpha, caps, 0, ...cuts], boltCount * BOLT_FLOATS);
   boltCount++;
+}
+
+const NO_CUTS = [0, 0, 0, 0] as const;
+const unit = (p: Point, q: Point) => {
+  const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+  return { x: (q.x - p.x) / l, y: (q.y - p.y) / l };
+};
+// The bisector between two segment directions: a pixel past it belongs to the next segment.
+const bisector = (u: Point, v: Point) => {
+  const l = Math.hypot(u.x + v.x, u.y + v.y);
+  return l > 1e-6 ? [(u.x + v.x) / l, (u.y + v.y) / l] : [v.x, v.y];
+};
+
+// Segments 0 to n-1 of a polyline, each joint split along its bisector.
+function queuePolyline(points: Point[], widths: number[], n: number, alpha: number) {
+  for (let i = 0; i < n; i++) {
+    const p = points[i];
+    const q = points[i + 1];
+    const u = unit(p, q);
+    const start = i > 0 ? bisector(unit(points[i - 1], p), u) : [0, 0];
+    const end = i < n - 1 ? bisector(u, unit(q, points[i + 2])) : [0, 0];
+    queueBolt(p.x, p.y, q.x, q.y, widths[i], alpha, (i === 0 ? 1 : 0) + (i === n - 1 ? 2 : 0), [...start, ...end]);
+  }
 }
 
 // The person's cut-out and the face, for the dim and the face light; the face model runs at most every 100 ms.
@@ -642,7 +665,8 @@ function readBladeScene(frame: VideoFrame, t: number, step: BladeStep) {
       segmenter = null;
     }
   }
-  if (!cfg.faceLight || step.power <= 0) {
+  // The face also aims the bolts, so it is read whenever the blade is lit, face light or not.
+  if (step.power <= 0) {
     bladeFace = null;
     return;
   }
@@ -721,19 +745,27 @@ function drawFaceLight(anchor: Anchor, face: Anchor, power: number) {
   const light = faceLight(anchor, face, power);
   if (light.intensity <= 0) return;
   const { width, height } = canvas;
+  // Only the light's square is filled, masked and composited.
+  const x0 = Math.max(0, Math.floor(light.x - light.radius));
+  const y0 = Math.max(0, Math.floor(light.y - light.radius));
+  const w = Math.min(width, Math.ceil(light.x + light.radius)) - x0;
+  const h = Math.min(height, Math.ceil(light.y + light.radius)) - y0;
+  if (w <= 0 || h <= 0) return;
   sizeTo(bladeShade, width, height);
   bladeShadeCtx.globalCompositeOperation = "copy";
   const g = bladeShadeCtx.createRadialGradient(light.x, light.y, 0, light.x, light.y, light.radius);
   g.addColorStop(0, `rgba(110, 180, 255, ${light.intensity})`);
   g.addColorStop(1, "rgba(110, 180, 255, 0)");
   bladeShadeCtx.fillStyle = g;
-  bladeShadeCtx.fillRect(0, 0, width, height);
+  bladeShadeCtx.fillRect(x0, y0, w, h);
   bladeShadeCtx.globalCompositeOperation = "destination-in";
   bladeShadeCtx.imageSmoothingEnabled = true;
-  bladeShadeCtx.drawImage(cutMask, 0, 0, width, height);
+  const sx = cutMask.width / width;
+  const sy = cutMask.height / height;
+  bladeShadeCtx.drawImage(cutMask, x0 * sx, y0 * sy, w * sx, h * sy, x0, y0, w, h);
   ctx.save();
   ctx.globalCompositeOperation = "screen";
-  ctx.drawImage(bladeShade, 0, 0);
+  ctx.drawImage(bladeShade, x0, y0, w, h, x0, y0, w, h);
   ctx.restore();
 }
 
@@ -753,17 +785,15 @@ function drawBolts(anchor: Anchor, t: number, power: number) {
     const { main, branches } = bladeBolt(anchor, dir, power, seed);
     const shown = Math.max(1, Math.ceil(reach * (main.points.length - 1)));
     const lines = [{ bolt: main, n: shown }];
-    // A fork shows once the bolt has passed the point it leaves from.
+    // A fork grows once the bolt has passed the point it leaves from, reaching its tip with the main tip.
+    const last = main.points.length - 1;
     for (const b of branches) {
       const from = main.points.indexOf(b.points[0]);
-      if (from < shown) lines.push({ bolt: b, n: b.points.length - 1 });
+      const n = Math.min(b.points.length - 1, Math.ceil(((reach * last - from) / (last - from)) * (b.points.length - 1)));
+      if (n > 0) lines.push({ bolt: b, n });
     }
     for (const { bolt, n } of lines) {
-      for (let i = 0; i < n; i++) {
-        const p = bolt.points[i];
-        const q = bolt.points[i + 1];
-        queueBolt(p.x, p.y, q.x, q.y, bolt.widths[i], alpha, (i === 0 ? 1 : 0) + (i === n - 1 ? 2 : 0));
-      }
+      queuePolyline(bolt.points, bolt.widths, n, alpha);
       if (g) {
         g.globalAlpha = alpha;
         g.lineWidth = Math.max(1, bolt.widths[0]);
@@ -776,23 +806,30 @@ function drawBolts(anchor: Anchor, t: number, power: number) {
   g?.restore();
 }
 
-// Without the compositor: the queued segments stroked on 2D, a blue halo under a white core.
+// Without the compositor: the queued polylines (a start cap opens one) stroked whole on 2D, so joints do not
+// bead, a blue halo under a white core.
 function strokeBolts() {
+  const lines: { path: Path2D; width: number; alpha: number }[] = [];
+  for (let i = 0; i < boltCount; i++) {
+    const o = i * BOLT_FLOATS;
+    if (boltBuf[o + 6] % 2 === 1 || !lines.length) {
+      lines.push({ path: new Path2D(), width: boltBuf[o + 4], alpha: boltBuf[o + 5] });
+      lines[lines.length - 1].path.moveTo(boltBuf[o], boltBuf[o + 1]);
+    }
+    lines[lines.length - 1].path.lineTo(boltBuf[o + 2], boltBuf[o + 3]);
+  }
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
   ctx.lineCap = "round";
+  ctx.lineJoin = "round";
   for (const [scale, color] of [
     [4, "70, 150, 255"],
     [1, "235, 245, 255"],
   ] as const) {
-    for (let i = 0; i < boltCount; i++) {
-      const o = i * BOLT_FLOATS;
-      ctx.strokeStyle = `rgba(${color}, ${(scale > 1 ? 0.3 : 0.95) * boltBuf[o + 5]})`;
-      ctx.lineWidth = Math.max(1, boltBuf[o + 4] * scale);
-      ctx.beginPath();
-      ctx.moveTo(boltBuf[o], boltBuf[o + 1]);
-      ctx.lineTo(boltBuf[o + 2], boltBuf[o + 3]);
-      ctx.stroke();
+    for (const line of lines) {
+      ctx.strokeStyle = `rgba(${color}, ${(scale > 1 ? 0.3 : 0.95) * line.alpha})`;
+      ctx.lineWidth = Math.max(1, line.width * scale);
+      ctx.stroke(line.path);
     }
   }
   ctx.restore();

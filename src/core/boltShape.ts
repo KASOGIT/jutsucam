@@ -3,8 +3,9 @@ import { mulberry32 } from "./random";
 
 // The blade's bolts: a few staggered slots, each holding one shape for its life, so the blade crawls
 // rather than jumping. Each bolt is a midpoint-displaced line leaning forward, with up to two forks.
-// GL instances: x0, y0, x1, y1, width, alpha, caps (1 at the polyline start, 2 at its end), unused.
-export const BOLT_FLOATS = 8;
+// GL instances: x0, y0, x1, y1; width, alpha, caps (1 at the polyline start, 2 at its end), unused; then the
+// joint bisectors at the start and the end (zero at a cap), which split each joint between its two segments.
+export const BOLT_FLOATS = 12;
 export const BOLT_SLOTS = 5;
 export const BOLT_LIFE_MS = 200;
 const SLOT_STEP_MS = BOLT_LIFE_MS / BOLT_SLOTS;
