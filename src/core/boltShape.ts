@@ -76,12 +76,42 @@ export function bladeBolt(anchor: Anchor, dir: Point, power: number, seed: numbe
   return { main, branches };
 }
 
+// The throw's strike: one long bolt from the hand to the frame edge, forking on the way.
+const STRIKE_LEVELS = 6;
+const STRIKE_WIDTH = 0.12;
+const STRIKE_FORKS = 4;
+const STRIKE_BRANCH = 0.25;
+const STRIKE_BRANCH_LEVELS = 4;
+const STRIKE_GROW_MS = 80;
+const STRIKE_HOLD_MS = 150;
+const STRIKE_LIFE_MS = 500;
+
 export function strikeBolt(anchor: Anchor, dir: Point, width: number, height: number, seed: number): BoltSet {
-  return { main: { points: [], widths: [] }, branches: [] };
+  const rand = mulberry32(seed);
+  // Distance to the first frame edge along dir.
+  const edge = (p: number, d: number, size: number) => (d > 0 ? (size - p) / d : d < 0 ? -p / d : Infinity);
+  const len = Math.max(1, Math.min(edge(anchor.x, dir.x, width), edge(anchor.y, dir.y, height)));
+  const start = { x: anchor.x, y: anchor.y };
+  const points = displace(start, { x: anchor.x + dir.x * len, y: anchor.y + dir.y * len }, STRIKE_LEVELS, rand);
+  const main = { points, widths: taper(points.length, STRIKE_WIDTH * anchor.r) };
+  const angle = Math.atan2(dir.y, dir.x);
+  const branches: Bolt[] = [];
+  const forks = Math.floor(rand() * (STRIKE_FORKS + 1));
+  for (let f = 0; f < forks; f++) {
+    const k = 8 + Math.floor(rand() * 49);
+    const a = angle + (rand() < 0.5 ? -1 : 1) * (0.3 + 0.5 * rand());
+    const from = points[k];
+    const bl = STRIKE_BRANCH * len;
+    const bp = displace(from, { x: from.x + Math.cos(a) * bl, y: from.y + Math.sin(a) * bl }, STRIKE_BRANCH_LEVELS, rand);
+    branches.push({ points: bp, widths: taper(bp.length, 0.5 * main.widths[k]) });
+  }
+  return { main, branches };
 }
 
 export function strikeLife(age: number): { reach: number; alpha: number } {
-  return { reach: 0, alpha: 0 };
+  const reach = Math.min(1, age / STRIKE_GROW_MS);
+  if (age < STRIKE_HOLD_MS) return { reach, alpha: 1 };
+  return { reach, alpha: Math.max(0, 1 - (age - STRIKE_HOLD_MS) / (STRIKE_LIFE_MS - STRIKE_HOLD_MS)) };
 }
 
 export function forward(face: Point | null, anchor: Point): Point {

@@ -1,6 +1,7 @@
 import { FaceLandmarker, FilesetResolver, HandLandmarker, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import { type Anchor, createAnchorSmoother, createBladeAnchor, type Point, createBladeController, type BladeStep, type Spark, sparkTail, spawnSparks } from "../core/blade";
-import { bladeBolt, BOLT_FLOATS, BOLT_SLOTS, boltLife, boltSlot, faceLight, forward } from "../core/boltShape";
+import { bladeBolt, BOLT_FLOATS, BOLT_SLOTS, boltLife, boltSlot, faceLight, forward, strikeBolt, strikeLife } from "../core/boltShape";
+import { createThrowCharge, pointingDir, throwSparks } from "../core/bladeThrow";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
 import { applyGain, backgroundGain, createGainTracker, smoothMask, type Gain } from "../core/plateMatch";
@@ -96,6 +97,9 @@ let bladeFace: Anchor | null = null;
 let bladeFaceMs = -Infinity;
 let bladeMasked = false;
 let boltSeed0 = 0;
+// The throw: pointing held charges it; each strike runs from where the hand was when it went off.
+const throwCharge = createThrowCharge();
+let strikes: { from: Anchor; dir: Point; born: number; seed: number }[] = [];
 let fps = createFpsCounter();
 // Undefined until tried; null without WebGL2 or after a context loss (2D output, no sprites).
 let compositor: Compositor | null | undefined;
@@ -604,12 +608,16 @@ function resetBlade() {
   bladeFace = null;
   bladeFaceMs = -Infinity;
   boltSeed0 = (Math.random() * 2 ** 31) >>> 0;
+  throwCharge.reset();
+  strikes = [];
 }
 
 const SPARK_EVERY_MS = 40;
 const SPARK_TAIL_MS = 30;
 const SPARK_WIDTH = 1.5;
-const BOLT_MAX = 256;
+const BOLT_MAX = 512;
+const THROW_SPARKS = 24;
+const STRIKE_MS = 500;
 const FACE_EVERY_MS = 100;
 // The dim leaves this share of itself on the person.
 const DIM_ON_PERSON = 0.2;
@@ -716,12 +724,22 @@ function drawBlade(frame: VideoFrame, t: number, step: BladeStep, hands: Normali
   }
   const anchor = bladeAnchorSmooth.update(bladeHands.update(hands, width, height, t, gesture), t, ending);
   shownBlade = { step, hand: anchor !== null };
+  // Pointing with the blade fully lit charges a throw along the finger.
+  let aim: Point | null = null;
+  if (anchor && step.power >= 1) {
+    for (const hand of hands) aim ??= pointingDir(hand, width, height);
+  }
+  const { charge, fired } = throwCharge.update(aim, t);
+  if (anchor && fired) {
+    strikes.push({ from: { ...anchor }, dir: fired, born: t, seed: (Math.random() * 2 ** 31) >>> 0 });
+    for (const spark of throwSparks(anchor, fired, THROW_SPARKS, Math.random)) sparks.push({ spark, born: t });
+  }
   if (anchor && step.power > 0) {
     if (cfg.faceLight && bladeFace && bladeMasked) drawFaceLight(anchor, bladeFace, step.power);
     // While charging it sputters: bolts show on some frames only, more often as it builds.
-    if (step.power >= 1 || Math.random() < step.power * 2) drawBolts(anchor, t, step.power);
+    if (step.power >= 1 || Math.random() < step.power * 2) drawBolts(anchor, t, step.power, aim);
     const flicker = 0.85 + 0.15 * Math.sin(t / 23);
-    const radius = anchor.r * 1.2 * step.power;
+    const radius = anchor.r * 1.2 * step.power * (1 + 0.5 * charge);
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     const core = ctx.createRadialGradient(anchor.x, anchor.y, 0, anchor.x, anchor.y, radius);
@@ -735,7 +753,8 @@ function drawBlade(frame: VideoFrame, t: number, step: BladeStep, hands: Normali
     ctx.restore();
     glowDisc(anchor.x, anchor.y, radius * 0.5, "200, 230, 255", flicker);
   }
-  if (cfg.sparks) drawSparks(anchor, t, step.power);
+  drawStrikes(t);
+  drawSparks(anchor, t, step.power, cfg.sparks);
   if (compositor && boltCount) compositor.bolt(boltBuf, boltCount);
   else if (boltCount) strokeBolts();
 }
@@ -770,8 +789,9 @@ function drawFaceLight(anchor: Anchor, face: Anchor, power: number) {
 }
 
 // Each slot's bolt grows out of the hand and fades; its white core also goes to the glow.
-function drawBolts(anchor: Anchor, t: number, power: number) {
-  const dir = forward(bladeFace, anchor);
+function drawBolts(anchor: Anchor, t: number, power: number, aim: Point | null) {
+  // While a throw charges, the bolts lean along the finger.
+  const dir = aim ?? forward(bladeFace, anchor);
   const g = glow();
   if (g) {
     g.save();
@@ -835,9 +855,42 @@ function strokeBolts() {
   ctx.restore();
 }
 
-// Sparks fly off as short streaks, into the bolt layer.
-function drawSparks(anchor: Anchor | null, t: number, power: number) {
-  if (anchor && power >= 1 && t - lastSparkMs >= SPARK_EVERY_MS) {
+// Each throw's strike: a long bolt to the frame edge that grows out of the hand, forks and fades.
+function drawStrikes(t: number) {
+  if (!strikes.length) return;
+  const { width, height } = canvas;
+  strikes = strikes.filter((s) => t - s.born < STRIKE_MS);
+  const g = glow();
+  for (const s of strikes) {
+    const { reach, alpha } = strikeLife(t - s.born);
+    if (alpha <= 0) continue;
+    const { main, branches } = strikeBolt(s.from, s.dir, width, height, s.seed);
+    const last = main.points.length - 1;
+    const shown = Math.max(1, Math.ceil(reach * last));
+    queuePolyline(main.points, main.widths, shown, alpha);
+    for (const b of branches) {
+      const from = main.points.indexOf(b.points[0]);
+      const n = Math.min(b.points.length - 1, Math.ceil(((reach * last - from) / (last - from)) * (b.points.length - 1)));
+      if (n > 0) queuePolyline(b.points, b.widths, n, alpha);
+    }
+    if (g) {
+      g.save();
+      g.globalAlpha = alpha;
+      g.lineCap = "round";
+      g.lineJoin = "round";
+      g.strokeStyle = "rgb(235, 245, 255)";
+      g.lineWidth = Math.max(1, main.widths[0]);
+      g.beginPath();
+      for (let i = 0; i <= shown; i++) (i ? g.lineTo(main.points[i].x, main.points[i].y) : g.moveTo(main.points[i].x, main.points[i].y));
+      g.stroke();
+      g.restore();
+    }
+  }
+}
+
+// Sparks fly off as short streaks, into the bolt layer; the ambient ones only with the sparks setting.
+function drawSparks(anchor: Anchor | null, t: number, power: number, spawn: boolean) {
+  if (spawn && anchor && power >= 1 && t - lastSparkMs >= SPARK_EVERY_MS) {
     for (const spark of spawnSparks(anchor, 2, Math.random)) sparks.push({ spark, born: t });
     lastSparkMs = t;
   }
