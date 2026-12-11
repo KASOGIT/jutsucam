@@ -124,7 +124,8 @@ describe("reaperAnchors", () => {
     // Box 1280 x 720: spectre 864 tall, hw 146.88; hood clamped to 1.4 hw from the left edge, 1.3 hw from the top.
     const full = reaperAnchors(null, { x0: 0, y0: 0, x1: W, y1: H }, W, H)!;
     expectAnchors(full, { chest: [640, 252], hood: [1.4 * 146.88, 1.3 * 146.88], height: 864, side: -1 });
-    const right = reaperAnchors(null, { x0: 0, y0: 0, x1: 600, y1: H }, W, H)!;
+    // Box 1100 wide, centre 550: hood x 550 + 495 + 146.88 would pass 1280 - 1.4 hw.
+    const right = reaperAnchors(null, { x0: 0, y0: 0, x1: 1100, y1: H }, W, H)!;
     expect(right.side).toBe(1);
     expect(right.hood.x).toBeCloseTo(W - 1.4 * 146.88, 6);
   });

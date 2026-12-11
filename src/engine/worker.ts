@@ -24,7 +24,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
-import { createReaperController, reaperAnchors, type ReaperAnchors, type ReaperStep, soulPoint } from "../core/reaper";
+import { createReaperController, HOOD_WIDTH, reaperAnchors, type ReaperAnchors, type ReaperStep, soulPoint } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, ribbonAlpha, spiralPoints, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
@@ -1162,8 +1162,6 @@ const REAPER_PUFFS_LITE = 14;
 const REAPER_SMOKE = "11, 13, 18";
 const REAPER_EYE = "191, 244, 255";
 const REAPER_SOUL = "232, 251, 255";
-// Hood half width, as a share of the spectre's height.
-const REAPER_HOOD = 0.17;
 
 function resetReaper() {
   reaperAt = null;
@@ -1174,10 +1172,11 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   if (step.mood <= 0 || !segmenter) return;
   let masked = false;
   try {
-    segmentMask(frame, t, (confidence, mask) => {
+    segmentMask(frame, t, (confidence, mask, raw) => {
       const { width: w, height: h } = mask;
       sizeTo(cutMask, w, h);
-      cutPixels = cutoutAlpha(confidence, cutPixels);
+      // Over a background picture the smoothed edge lags a moving person and lets the real room show: cut raw.
+      cutPixels = cutoutAlpha(pictureOn() ? raw : confidence, cutPixels);
       cutMaskCtx.putImageData(new ImageData(cutPixels, w, h), 0, 0);
       personAt = personBox(confidence, w, h);
       masked = true;
@@ -1198,11 +1197,11 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   }
   if (!reaperAt) return;
   const start = performance.now();
-  const { chest, hood, height: tall } = reaperAt;
+  const { chest, hood, height: tall, side } = reaperAt;
   const cold = `rgba(10, 16, 30, ${0.4 * step.mood})`;
   ctx.fillStyle = cold;
   ctx.fillRect(0, 0, width, height);
-  if (step.spectre > 0) drawSpectre(t, hood, tall, step);
+  if (step.spectre > 0) drawSpectre(t, state, hood, tall, step);
   // The person back in front of the spectre, drained of colour.
   const g = reaperPersonCtx;
   sizeTo(reaperPerson, width, height);
@@ -1236,7 +1235,7 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
     ctx.restore();
   }
   ctx.drawImage(reaperPerson, 0, 0);
-  if (step.arm > 0) drawReaperArm(t, chest, hood, tall, step.arm);
+  if (step.arm > 0) drawReaperArm(t, chest, hood, tall, side, step.arm);
   drawSoul(state, chest, hood, tall, step);
   reaperMs.push(performance.now() - start);
 }
@@ -1259,9 +1258,9 @@ function paleCutout(blur: number) {
 const wrap01 = (v: number) => ((v % 1) + 1) % 1;
 
 // A hooded cloak of dark smoke, its edges eaten by drifting puffs, a void in the hood and two cold eyes.
-function drawSpectre(t: number, hood: Point, tall: number, step: ReaperStep) {
+function drawSpectre(t: number, state: VanishState, hood: Point, tall: number, step: ReaperStep) {
   const rise = 1 - (1 - step.spectre) ** 2;
-  const hw = tall * REAPER_HOOD;
+  const hw = tall * HOOD_WIDTH;
   const x = hood.x;
   const y = hood.y + (1 - rise) * tall * 0.4;
   const top = y - hw * 1.3;
@@ -1304,8 +1303,8 @@ function drawSpectre(t: number, hood: Point, tall: number, step: ReaperStep) {
   ctx.ellipse(x, y, hw * 0.85, hw * 1.0, 0, 0, Math.PI * 2);
   ctx.fill();
   if (step.eyes > 0) {
-    // The eyes flare once as the soul is swallowed.
-    const flare = 1 + 1.2 * Math.sin(Math.PI * step.swallow);
+    // The eyes flare once as the soul is swallowed, not again as it is given back.
+    const flare = state === "VANISH" ? 1 + 1.2 * Math.sin(Math.PI * step.swallow) : 1;
     for (const s of [-1, 1]) {
       const ex = x + s * hw * 0.32;
       const ey = y - hw * 0.05;
@@ -1325,11 +1324,12 @@ function drawSpectre(t: number, hood: Point, tall: number, step: ReaperStep) {
   ctx.restore();
 }
 
-// One bony arm from the cloak's side, bent at the elbow, its hand sinking into the chest behind a ripple.
-function drawReaperArm(t: number, chest: Point, hood: Point, tall: number, arm: number) {
-  const hw = tall * REAPER_HOOD;
-  const shoulder = { x: hood.x + hw * 2.0, y: hood.y + hw * 2.4 };
-  const elbow = { x: shoulder.x + hw * 0.4, y: (shoulder.y + chest.y) / 2 + hw * 0.6 };
+// One bony arm from the cloak's side facing the person, bent at the elbow, its hand sinking into the chest
+// behind a ripple.
+function drawReaperArm(t: number, chest: Point, hood: Point, tall: number, side: number, arm: number) {
+  const hw = tall * HOOD_WIDTH;
+  const shoulder = { x: hood.x - side * hw * 1.2, y: hood.y + hw * 2.0 };
+  const elbow = { x: (shoulder.x + chest.x) / 2, y: (shoulder.y + chest.y) / 2 + hw * 0.6 };
   const upper = Math.hypot(elbow.x - shoulder.x, elbow.y - shoulder.y);
   const fore = Math.hypot(chest.x - elbow.x, chest.y - elbow.y);
   const reach = arm * (upper + fore);
@@ -1388,7 +1388,7 @@ function drawSoul(state: VanishState, chest: Point, hood: Point, tall: number, s
   const alpha = 0.7 * Math.min(1, step.soul * 5) * (1 - step.swallow);
   if (alpha <= 0) return;
   const { width, height } = canvas;
-  const hw = tall * REAPER_HOOD;
+  const hw = tall * HOOD_WIDTH;
   const p = soulPoint(chest, hood, step.soul);
   // The wisps trail toward where it came from: the chest on the way up, the hood on the way back.
   const back = state === "REAPPEAR" ? 1 : -1;
@@ -1403,8 +1403,9 @@ function drawSoul(state: VanishState, chest: Point, hood: Point, tall: number, s
     ctx.fillRect(q.x - r, q.y - r, 2 * r, 2 * r);
   }
   paleCutout(2);
-  // Scaled about its own chest, which rides the soul's path; it shrinks into the hood as it is swallowed.
-  const scale = 0.6 * (1 - 0.8 * step.swallow);
+  // Scaled about its own chest, which rides the soul's path; it shrinks into the hood as it is swallowed and
+  // grows back from it on the way down.
+  const scale = 0.6 * (state === "REAPPEAR" ? 0.2 + 0.8 * (1 - step.soul) : 1 - 0.8 * step.swallow);
   ctx.globalAlpha = alpha;
   ctx.drawImage(reaperPale, p.x - chest.x * scale, p.y - chest.y * scale, width * scale, height * scale);
   ctx.restore();

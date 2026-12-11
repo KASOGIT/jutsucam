@@ -76,7 +76,7 @@ Keep the same folder and do not remove the extension: your recorded gestures, ro
    - **Room**: take a photo of the empty room. Crow vanish and substitution need it.
    - **Jutsus**: record a gesture for each jutsu. The popup counts down 3 seconds, then records for 2 seconds.
    - **Settings**: sound, volume, debug overlay.
-3. Make the gesture. Make it again to end the effect (the fireball ends by itself).
+3. Make the gesture. Make it again to end the effect (the fireball and the reaper seal end by itself).
 
 Sounds are generated. To use your own, put `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3`, `fireballEnd.mp3`, `hologram.mp3`, `hologramEnd.mp3`, `dustCubeCharge.mp3`, `dustCube.mp3`, `dustCubeEnd.mp3`, `vortexCharge.mp3`, `vortex.mp3`, `vortexEnd.mp3`, `reaperCharge.mp3`, `reaper.mp3` or `reaperEnd.mp3` in `sounds/` before building. Use only audio you have the rights to.
 

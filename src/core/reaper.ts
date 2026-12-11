@@ -35,11 +35,17 @@ const COLOUR_MS = 1200;
 const OUTLINE_OUT_MS = 600;
 const MOOD_OUT_AT = 1200;
 const MOOD_OUT_MS = 800;
-// Anchors: the chest below the chin (or down the person box), the hood above it, the spectre's height.
+// Anchors: the chest below the chin (or down the person box); the spectre beside the head, on the roomier
+// side of the frame, its hood at eye height (or near the box top) and kept inside the frame.
 const CHEST_BELOW_CHIN = 1.2;
 const CHEST_DOWN_BOX = 0.35;
-const HOOD_ABOVE_CHEST = 0.9;
-const SPECTRE_HEIGHT = 1.6;
+const SPECTRE_HEIGHT = 1.2;
+export const HOOD_WIDTH = 0.17;
+const HOOD_ASIDE = 0.45;
+const HOOD_ABOVE_CHIN = 0.6;
+const HOOD_DOWN_BOX = 0.12;
+const HOOD_MARGIN_X = 1.4;
+const HOOD_MARGIN_TOP = 1.3;
 // The soul's path bows sideways by a quarter of its length.
 const BOW = 0.25;
 
@@ -90,12 +96,20 @@ export function createReaperController() {
 }
 
 // Where the arm reaches and the soul leaves (chest), where the soul goes (hood) and how tall the spectre is.
-export function reaperAnchors(face: ReaperFace | null, box: Box | null, _frameW: number, _frameH: number): ReaperAnchors | null {
+// In pixels. A hood above the head would leave the frame in a normal webcam shot, so it stands beside it.
+export function reaperAnchors(face: ReaperFace | null, box: Box | null, frameW: number, _frameH: number): ReaperAnchors | null {
   if (!box) return null;
+  const boxW = box.x1 - box.x0;
   const boxH = box.y1 - box.y0;
   const cx = (box.x0 + box.x1) / 2;
   const chest = face ? { x: face.chinX, y: face.chinY + CHEST_BELOW_CHIN * face.height } : { x: cx, y: box.y0 + CHEST_DOWN_BOX * boxH };
-  return { chest, hood: { x: cx, y: chest.y - HOOD_ABOVE_CHEST * boxH }, height: SPECTRE_HEIGHT * boxH, side: 1 };
+  const height = SPECTRE_HEIGHT * boxH;
+  const hw = HOOD_WIDTH * height;
+  const side = cx < frameW / 2 ? 1 : -1;
+  const headX = face ? face.chinX : cx;
+  const x = Math.min(frameW - HOOD_MARGIN_X * hw, Math.max(HOOD_MARGIN_X * hw, headX + side * (HOOD_ASIDE * boxW + hw)));
+  const y = Math.max(HOOD_MARGIN_TOP * hw, face ? face.chinY - HOOD_ABOVE_CHIN * face.height : box.y0 + HOOD_DOWN_BOX * boxH);
+  return { chest, hood: { x, y }, height, side };
 }
 
 // The soul on a curve from the chest (0) to the hood (1), bowed to the right of the way up.
