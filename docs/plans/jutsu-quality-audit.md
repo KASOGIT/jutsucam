@@ -78,34 +78,73 @@ Per jutsu, worst first. Timings are audit estimates, not measured.
 ## Recommendation
 C. A spends days on `lighter` gradients and blur hacks that G3-s3 bloom replaces (crow-realism.md already rejected G1 for that reason). B leaves visible flaws that have nothing to do with rendering (blade shape, log shadow, clone fade) waiting weeks behind the compositor.
 
+## Decision
+2026-12-11, developer:
+- Go jutsu by jutsu, each one taken through every stage before the next ("full improvement"), not in waves across all jutsus.
+- G3 stages 1 to 3 are shared infrastructure (one compositor, one mask path, one bloom), so they are built once first, then each jutsu gets its full slice.
+- Bugs are fixed inside the slice of the jutsu they touch.
+- Crow vanish heroes get back-view frames for REAPPEAR.
+
 ## Plan
-### Wave 1: survives G3, Canvas2D now (about 6 to 8 days)
-| Jutsu | Change | Files | Effort | Cost |
-|---|---|---|---|---|
-| Lightning blade | Forward-biased bolt: midpoint displacement, 2 to 3 sub-branches, tapered width, partial persistence between reseeds | core/blade.ts, worker.ts drawArcs | 0.5 d | 1 to 2 ms |
-| Lightning blade | Dim spares the person (redraw cut-out over the dim when a mask exists, else current dim); face light centred on face landmarks | worker.ts:573-594 | 0.5 d | under 1 ms |
-| Fireball | Flame tongues: blobs rise and shift white to red over life; lite keeps a third of the blobs instead of none | core/fireball.ts, worker.ts drawFlames | 0.5 d | same count |
-| Fireball | Camera burst as radial gradient plus shockwave ring; embers as velocity-stretched round sprites | worker.ts:2798, 2880 | 0.5 d | under 0.5 ms |
-| Substitution | Contact shadow scaled by drop height; landing dust puff; log tinted by the room gain; lift-off on reappear | worker.ts drawLogAt, core/substitution.ts, logSprite.ts | 1 d | under 1 ms |
-| Shadow clones | 120 ms fade-in, per-clone slight desaturate and darken, contact shadow | core/clones.ts, worker.ts drawClones | 0.5 d | under 1 ms |
-| Dust cube | Motes coloured from the person's pixels, size variance, velocity stretch; 6 shards per edge | core/dustCube.ts, worker.ts drawMotes, drawShards | 0.5 d | negligible |
-| Hologram | Scanlines, moving sweep band, line-offset glitch, flicker; animated edge seed | core/hologram.ts, worker.ts drawHologram | 0.5 d | under 1 ms |
-| Vortex | Draw the spiral mask at full size over the warp once twist is under 0.3 | worker.ts drawVortex | 0.5 d | under 0.5 ms |
-| Reaper | Shading gradient and rim on oni face and hair, strand colour variance, turbulent soul stream | worker.ts drawOni*, drawSoul, core/reaper.ts | 1 d | about 1 ms |
-| Crow vanish | Feather flip (squash x by cos spin) and a larger feather tier | core/feathers.ts, crowRenderer.ts | 0.25 d | negligible |
+### Step 0: G3 stages 1 to 3 (as specced in crow-realism.md)
+Compositor, guided mask upsampling and light wrap, bloom, grain and grade. Every jutsu picks up cleaner edges and real glow here.
 
-### Wave 2: G3 stages 1 to 3 (as specced in crow-realism.md)
-Fixes, for every jutsu at once: edges and halos (s2), light wrap from the plate (s2), bloom on eyes, lightning, fire, cube, soul and flames (s3), grain on plate, log and oni (s3).
+### Step 1 onward: one full slice per jutsu
+Each slice: the Canvas2D-free shape, motion and timing fixes, its bugs, then its stage 4 port to GL, deleting the 2D path. Order follows the port order, the biggest visible gain first.
 
-### Wave 3: G3 stage 4 ports, in this order
-1. Fireball: fBm fragment shader ball, light term on the person. Deletes the 150 blobs.
-2. Vortex warp: fragment shader at full res with bilinear sampling. Biggest perf win (frees an estimated 4 to 8 ms), fixes the aliasing.
-3. Lightning blade: bolts in GL with bloom.
-4. Crow dissolve: ember edge, per-region plate grade.
-5. Hologram: projection shader (fresnel rim, scanlines, chromatic split).
-6. Dust cube: fresnel glass with refraction, full-res noise-threshold void with a crumbling rim.
-7. Reaper: noise-warped veil, soul and flame light on the person.
-8. Clones and genjutsu atmosphere: relight and grade.
+1. **Fireball**
+   - Flame tongues: blobs rise and shift from white to red over their life.
+   - Lite keeps a third of the blobs.
+   - Camera burst gets a shockwave ring.
+   - Embers become velocity-stretched streaks.
+   - fBm shader ball with a light term on the person.
+   - Bug: `fireMs` counts the charge, burst and puffs.
+2. **Vortex vanish**
+   - The warp moves into a fragment shader at full res with bilinear sampling. It frees an estimated 4 to 8 ms.
+   - The spiral mask is drawn at full size over the warp.
+   - Shaded wind ribbons, and a glowing core with radial streaks.
+3. **Lightning blade**
+   - Forward-biased bolt: midpoint displacement, sub-branches, a tapered width, and persistence between reseeds.
+   - The dim spares the person.
+   - The face light centres on the face landmarks.
+   - Sparks become streaks.
+   - Bolts in GL with bloom.
+   - Bug: the REAPPEAR fade ends early.
+4. **Crow vanish**
+   - Ember edge on the dissolve.
+   - Plate grade per region.
+   - Relit genjutsu and lightning.
+   - Sharingan specular.
+   - Feather flip and a larger feather tier.
+   - Hero back-view frames for REAPPEAR: 4 atlas cells and a shader branch.
+   - Bug: stale `matchedAtMs`.
+5. **Hologram**
+   - Scanlines, a sweep band, line glitches and flicker.
+   - Animated edge seed.
+   - Projection shader: fresnel rim and chromatic split.
+   - Bug: no draw on a frame with no mask.
+6. **Dust cube**
+   - Motes coloured from the person's pixels, with size variance and stretch.
+   - 6 shards per edge.
+   - Fresnel glass with refraction.
+   - Full-res noise-threshold void with a crumbling rim.
+   - Bug: `dustMs` dilution.
+7. **Substitution**
+   - Contact shadow and landing dust.
+   - Log tinted by the room.
+   - Lift-off on REAPPEAR.
+   - Varied smoke, and no silhouette frame at the cut.
+   - Bugs: no plate means no swap; the sprite rebuilds on 1 px jitter.
+8. **Reaper seal**
+   - Oni shading, rim and texture.
+   - Jointed hands.
+   - Turbulent soul stream.
+   - Noise-warped veil.
+   - Soul and flame light on the person.
+9. **Shadow clones**
+   - Fade-in, a tone shift per clone, and a contact shadow.
+   - Two-pass aura with wisps.
+   - Relight and grade in GL.
 
 ### Bugs found in passing (confirm each with a failing test before fixing)
 - Hologram stops drawing on a frame with no mask (worker.ts:1112); reaper reuses the last mask. Confirmed by reading.
@@ -117,11 +156,9 @@ Fixes, for every jutsu at once: edges and halos (s2), light wrap from the plate 
 - Crow path does not reset `matchedAtMs`, so the first reveal may use a stale gain.
 
 ## Test plan
-- Each wave 1 change that has maths (bolt shape, flame colour over life, drop shadow scale, fade-in alpha, mote colour pick, feather squash) gets a spec in `test/` first, with values from this plan.
+- Each slice change that has maths (bolt shape, flame colour over life, drop shadow scale, fade-in alpha, mote colour pick, feather squash) gets a spec in `test/` first, with values from this plan.
 - Drawing is checked by hand in a real call, with `[jutsucam]` timing lines for the jutsu's draw average before and after; no jutsu may move from under 8 ms to over it.
 - Bugs: one failing test each where the logic lives in `src/core/`, else a manual repro noted in the commit.
 
 ## Open questions
-- Wave order: wave 1 before G3, or G3 first?
-- Should the wave 1 bugs ship alongside wave 1, or first, as a fix release?
-- REAPPEAR heroes in crow vanish play their front-view frames backward: add back-view frames, or keep it?
+None.
