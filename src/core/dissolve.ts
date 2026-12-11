@@ -228,10 +228,13 @@ export function revealBytes(times: Float32Array, mask: Float32Array, out?: Uint8
 // Ember colour stops over the ember intensity, rgb 0 to 1.
 export const EMBER: [number, [number, number, number]][] = [[0, [0.35, 0.02, 0]], [0.5, [1, 0.35, 0.05]], [1, [1, 0.85, 0.5]]];
 
+// The ember's peak intensity: a glowing seam, not a fire.
+export const EMBER_PEAK = 0.55;
+
 // Burning edge: peaks in the middle of the soft band (f, the front fraction, at 0.5), scaled by the cover.
 export function emberAt(f: number, cover: number): number {
   if (f <= 0 || f >= 1) return 0;
-  return cover * 4 * f * (1 - f);
+  return EMBER_PEAK * cover * 4 * f * (1 - f);
 }
 
 // The genjutsu: the colour pulled toward its luminance in red, then a vignette; d is the distance to

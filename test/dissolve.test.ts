@@ -429,9 +429,9 @@ describe("emberAt", () => {
   it("glows in the middle of the soft band and nowhere on either side, scaled by the cover", () => {
     expect(emberAt(0, 1)).toBe(0);
     expect(emberAt(1, 1)).toBe(0);
-    expect(emberAt(0.5, 1)).toBe(1);
-    expect(emberAt(0.25, 1)).toBeCloseTo(0.75);
-    expect(emberAt(0.5, 0.5)).toBe(0.5);
+    expect(emberAt(0.5, 1)).toBeCloseTo(0.55);
+    expect(emberAt(0.25, 1)).toBeCloseTo(0.4125);
+    expect(emberAt(0.5, 0.5)).toBeCloseTo(0.275);
     expect(emberAt(-0.2, 1)).toBe(0);
     expect(emberAt(1.3, 1)).toBe(0);
   });

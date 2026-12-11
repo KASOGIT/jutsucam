@@ -1,5 +1,5 @@
 import { RIBBON, type VortexParams } from "../core/vortex";
-import { EMBER, GENJUTSU, REVEAL } from "../core/dissolve";
+import { EMBER, EMBER_PEAK, GENJUTSU, REVEAL } from "../core/dissolve";
 import { GRID_COLUMNS, GRID_ROWS, type Gain } from "../core/plateMatch";
 import { BOLT_FLOATS } from "../core/boltShape";
 import { FIRE_FLOATS, FIRE_RAMP, type FireLight } from "../core/fireShape";
@@ -363,7 +363,7 @@ void main() {
       float time = m.r + 0.04 * (vnoise(p / 3.0) - 0.5);
       float f = clamp((reveal.x - time) / ${REVEAL.soft.toFixed(2)}, 0.0, 1.0);
       alpha = max(m.g * f, reveal.y);
-      e = m.g * 4.0 * f * (1.0 - f) * (1.0 - reveal.y);
+      e = ${EMBER_PEAK.toFixed(2)} * m.g * 4.0 * f * (1.0 - f) * (1.0 - reveal.y);
     }
     vec3 room = textureLod(plate, uv, 0.0).rgb;
     if (reveal.w < 1.5) room *= gainAt(uv);
