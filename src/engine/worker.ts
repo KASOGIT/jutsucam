@@ -3509,7 +3509,8 @@ function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
     log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, reaper avg ${avg(reaperMs)} ms over ${reaperMs.length} frames, gl avg ${avg(glMs)} ms over ${glMs.length} frames, matte avg ${avg(matteMs)} ms over ${matteMs.length} runs (read ${(matteSplit[0] / (matteMs.length || 1)).toFixed(1)}, filter ${(matteSplit[1] / (matteMs.length || 1)).toFixed(1)}, write ${(matteSplit[2] / (matteMs.length || 1)).toFixed(1)}), ${shownFps} fps`);
-    if (!matteLite && matteMs.length && Number(avg(matteMs)) > MATTE_LITE_MS) {
+    // Not on a handful of runs: the first ones run before the JIT has warmed the filter up.
+    if (!matteLite && matteMs.length >= 30 && Number(avg(matteMs)) > MATTE_LITE_MS) {
       matteLite = true;
       log(`matte over ${MATTE_LITE_MS} ms a run: coarse mask`);
     }
