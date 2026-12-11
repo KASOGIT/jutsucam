@@ -1224,7 +1224,7 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   }
   if (!reaperAt) return;
   const start = performance.now();
-  const { chest, hood, height: tall } = reaperAt;
+  const { chest, hood, veil, height: tall } = reaperAt;
   const hw = tall * HOOD_WIDTH;
   if (step.mood > 0) nightMood(ctx, width, height, step.mood);
   if (step.beads > 0) drawBeads(t, hood, hw, step.beads);
@@ -1253,8 +1253,8 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
     ctx.drawImage(reaperPerson, 0, 0);
     ctx.restore();
   }
-  if (step.hands > 0) drawSoulHands(t, chest, soulPoint(chest, hood, step.soul), hw, step.hands);
-  if (step.glow > 0) drawSoul(t, state, chest, hood, hw, step, masked || cutMask.width > 1);
+  if (step.hands > 0) drawSoulHands(t, chest, soulPoint(chest, veil, step.soul), hw, step.hands);
+  if (step.glow > 0) drawSoul(t, state, chest, veil, hw, step, masked || cutMask.width > 1);
   if (step.flames > 0) drawGhostFlames(t, width, height, step.flames);
   reaperMs.push(performance.now() - start);
 }
@@ -1548,11 +1548,11 @@ function drawSoulHands(t: number, chest: Point, soul: Point, hw: number, reach: 
 const lerpPoint = (a: Point, b: Point, k: number): Point => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
 
 // The soul: the person's cut-out in glowing blue, blurred, at 0.7 scale on its path, and a stream of two
-// intertwined blue bands spiralling from where it left (the chest, or the ghost's head on the way back).
-function drawSoul(t: number, state: VanishState, chest: Point, hood: Point, hw: number, step: ReaperStep, masked: boolean) {
+// intertwined blue bands spiralling from where it left (the chest, or the veil on the way back).
+function drawSoul(t: number, state: VanishState, chest: Point, veil: Point, hw: number, step: ReaperStep, masked: boolean) {
   const { width, height } = canvas;
-  const p = soulPoint(chest, hood, step.soul);
-  const from = state === "REAPPEAR" ? hood : chest;
+  const p = soulPoint(chest, veil, step.soul);
+  const from = state === "REAPPEAR" ? veil : chest;
   const alpha = 0.9 * step.glow;
   const span = Math.hypot(p.x - from.x, p.y - from.y);
   ctx.save();

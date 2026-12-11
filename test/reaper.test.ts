@@ -162,8 +162,8 @@ describe("reaperAnchors", () => {
     // Head near the top, torso cut by the frame bottom: box 500 x 662, demon 926.8 tall, hw 157.556; the head
     // y 400 - 260 = 140 is held at one hw from the top.
     const webcam = reaperAnchors({ chinX: 650, chinY: 400, height: 260 }, { x0: 400, y0: 58, x1: 900, y1: 720 }, W, H)!;
-    // The veil 2.8 hw below the head would be 598.7: under 720 - 157.556, kept.
-    expectAnchors(webcam, { chest: [650, 712], hood: [650 - (225 + 157.556), 157.556], veil: [650 - (225 + 157.556), 157.556 * 3.8], height: 926.8, side: -1 });
+    // The veil 2.8 hw below the head would be 598.7, past 720 - 157.556: held 1 hw above the frame bottom.
+    expectAnchors(webcam, { chest: [650, 712], hood: [650 - (225 + 157.556), 157.556], veil: [650 - (225 + 157.556), 720 - 157.556], height: 926.8, side: -1 });
     expect(webcam.hood.x).toBeLessThan(400);
   });
 

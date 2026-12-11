@@ -8,7 +8,8 @@ export type ReaperStep = { mood: number; ghost: number; veil: number; flames: nu
 // The chin (landmark 152) and the face height, in the same units as the person box.
 export type ReaperFace = { chinX: number; chinY: number; height: number };
 // side: +1 when the spectre stands on the right of the person, -1 on the left.
-export type ReaperAnchors = { chest: Point; hood: Point; height: number; side: number };
+// veil: where the hands bring the soul, inside the veil below the head.
+export type ReaperAnchors = { chest: Point; hood: Point; veil: Point; height: number; side: number };
 
 const GONE: ReaperStep = { mood: 0, ghost: 0, veil: 0, flames: 0, beads: 0, hands: 0, soul: 0, glow: 0, drain: 0, body: 0 };
 const OFF: ReaperStep = { ...GONE, body: 1 };
@@ -66,6 +67,8 @@ const HOOD_ABOVE_CHIN = 1.0;
 const HOOD_DOWN_BOX = 0.04;
 const HOOD_MARGIN_X = 1.4;
 const HOOD_MARGIN_TOP = 1.0;
+const VEIL_BELOW_HEAD = 2.8;
+const VEIL_MARGIN_BOTTOM = 1.0;
 // The soul's path bows sideways by a quarter of its length.
 const BOW = 0.25;
 
@@ -92,7 +95,8 @@ export function createReaperController() {
           return {
             mood: fade,
             ghost,
-            veil: ghost,
+            // The veil closes around the soul as it is taken.
+            veil: Math.min(ghost, 1 - ramp(e - TAKEN_AT, TAKEN_MS)),
             flames: Math.min(HALF_FLAMES + (1 - HALF_FLAMES) * ramp(e, FLAMES_MS), fade),
             beads: Math.min(ramp(e - BEADS_AT, BEADS_MS), fade),
             hands: e < PULL_AT ? ramp(e - HANDS_AT, HANDS_MS) : 1 - ramp(e - FADE_AT, LET_GO_MS),
@@ -127,7 +131,7 @@ export function createReaperController() {
 
 // Where the hands reach and the soul leaves (chest), where the soul goes (hood) and how tall the spectre is.
 // In pixels. A hood above the head would leave the frame in a normal webcam shot, so it stands beside it.
-export function reaperAnchors(face: ReaperFace | null, box: Box | null, frameW: number, _frameH: number): ReaperAnchors | null {
+export function reaperAnchors(face: ReaperFace | null, box: Box | null, frameW: number, frameH: number): ReaperAnchors | null {
   if (!box) return null;
   const boxW = box.x1 - box.x0;
   const boxH = box.y1 - box.y0;
@@ -139,7 +143,8 @@ export function reaperAnchors(face: ReaperFace | null, box: Box | null, frameW: 
   const headX = face ? face.chinX : cx;
   const x = Math.min(frameW - HOOD_MARGIN_X * hw, Math.max(HOOD_MARGIN_X * hw, headX + side * (HOOD_ASIDE * boxW + hw)));
   const y = Math.max(HOOD_MARGIN_TOP * hw, face ? face.chinY - HOOD_ABOVE_CHIN * face.height : box.y0 + HOOD_DOWN_BOX * boxH);
-  return { chest, hood: { x, y }, height, side };
+  const veil = { x, y: Math.min(frameH - VEIL_MARGIN_BOTTOM * hw, y + VEIL_BELOW_HEAD * hw) };
+  return { chest, hood: { x, y }, veil, height, side };
 }
 
 // The soul on a curve from the chest (0) to the hood (1), bowed to the right of the way up.
