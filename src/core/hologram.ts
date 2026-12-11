@@ -122,9 +122,12 @@ export function edgeMorph(tMs: number): { seedA: number; seedB: number; k: numbe
 }
 
 // A soft spectrum across the person, red through green and blue toward magenta, kept dark.
+// The rainbow's hue span (red to violet, short of a full turn) and its brightness; the shader uses these too.
+export const RAINBOW = { span: 0.83, gain: 0.8 };
+
 export function holoRainbow(u: number): [number, number, number] {
-  const v = 0.83 * Math.min(1, Math.max(0, u));
-  const c = (phase: number) => 0.8 * (0.5 + 0.5 * Math.cos(2 * Math.PI * (v - phase)));
+  const v = RAINBOW.span * Math.min(1, Math.max(0, u));
+  const c = (phase: number) => RAINBOW.gain * (0.5 + 0.5 * Math.cos(2 * Math.PI * (v - phase)));
   return [c(0), c(1 / 3), c(2 / 3)];
 }
 

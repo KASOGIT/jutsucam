@@ -1,6 +1,6 @@
 import { RIBBON, type VortexParams } from "../core/vortex";
 import { EMBER, EMBER_PEAK, GENJUTSU, REVEAL } from "../core/dissolve";
-import { HOLO } from "../core/hologram";
+import { HOLO, RAINBOW } from "../core/hologram";
 import { DUST_FRONT_SOFT, GLASS } from "../core/dustCube";
 import { GRID_COLUMNS, GRID_ROWS, type Gain } from "../core/plateMatch";
 import { BOLT_FLOATS } from "../core/boltShape";
@@ -409,8 +409,8 @@ out vec4 color;
 ${POST}
 const vec3 GREEN = ${vec3(HOLO.green)};
 vec3 rainbow(float u) {
-  float v = 0.83 * clamp(u, 0.0, 1.0);
-  return 0.8 * (0.5 + 0.5 * cos(6.2831853 * (v - vec3(0.0, 1.0 / 3.0, 2.0 / 3.0))));
+  float v = ${RAINBOW.span.toFixed(2)} * clamp(u, 0.0, 1.0);
+  return ${RAINBOW.gain.toFixed(2)} * (0.5 + 0.5 * cos(6.2831853 * (v - vec3(0.0, 1.0 / 3.0, 2.0 / 3.0))));
 }
 float conf(vec2 p) { return texture(mask, p / viewport).r; }
 float band(vec2 p) {

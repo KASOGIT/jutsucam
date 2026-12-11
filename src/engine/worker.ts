@@ -938,13 +938,19 @@ function drawSparks(anchor: Anchor | null, t: number, power: number, spawn: bool
   sparks = alive;
 }
 
+// The 2D fallbacks take over: the hologram's 2D cut-out was not kept up on GL frames, so it waits for a mask.
+function loseCompositor() {
+  compositor = null;
+  holoMasked = false;
+}
+
 // Built at connect, before the models load, so the shader compile and the atlas do not stall a frame.
 function ensureCompositor() {
   if (compositor !== undefined) return;
   try {
     compositor = createCompositor(() => {
       log("compositor: WebGL context lost, 2D output");
-      compositor = null;
+      loseCompositor();
     });
     log(compositor ? `compositor ready, ${compositor.matteStatus}` : "compositor: no WebGL2, 2D output, sprites off");
   } catch (err) {
@@ -1431,6 +1437,8 @@ function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
       holoBand = edgeBand(confidence, w, h, seedA, holoBand);
       holoBandB = edgeBand(confidence, w, h, seedB, holoBandB);
       holoMorphK = k;
+      // On GL the 2D edge only feeds the glow tap: skip it when there is no bloom.
+      const edgeOn = !compositor || compositor.bloomReady;
       if (compositor) {
         holoMask = holoBytes(confidence, holoBand, holoBandB, holoMask ?? undefined);
         holoMaskSize = { width: w, height: h };
@@ -1439,13 +1447,15 @@ function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
         cutPixels = cutoutAlpha(confidence, cutPixels);
         cutMaskCtx.putImageData(new ImageData(cutPixels, w, h), 0, 0);
       }
-      holoPixels = holoPixels && holoPixels.length === holoBand.length * 4 ? holoPixels : new Uint8ClampedArray(holoBand.length * 4);
-      for (let i = 0; i < holoBand.length; i++) {
-        holoPixels[i * 4] = holoPixels[i * 4 + 1] = holoPixels[i * 4 + 2] = 255;
-        holoPixels[i * 4 + 3] = (holoBand[i] * (1 - k) + holoBandB[i] * k) * 255;
+      if (edgeOn) {
+        holoPixels = holoPixels && holoPixels.length === holoBand.length * 4 ? holoPixels : new Uint8ClampedArray(holoBand.length * 4);
+        for (let i = 0; i < holoBand.length; i++) {
+          holoPixels[i * 4] = holoPixels[i * 4 + 1] = holoPixels[i * 4 + 2] = 255;
+          holoPixels[i * 4 + 3] = (holoBand[i] * (1 - k) + holoBandB[i] * k) * 255;
+        }
+        sizeTo(holoEdge, w, h);
+        holoEdgeCtx.putImageData(new ImageData(holoPixels, w, h), 0, 0);
       }
-      sizeTo(holoEdge, w, h);
-      holoEdgeCtx.putImageData(new ImageData(holoPixels, w, h), 0, 0);
       personAt = personBox(confidence, w, h);
       holoMasked = true;
       drawMs = performance.now() - start;
@@ -1463,8 +1473,8 @@ function drawHologram(frame: VideoFrame, t: number, step: HologramStep) {
   if (personAt) holoBox = smoothBox(holoBox, personAt, HOLO_EASE);
   const face = landmarks && landmarkBox(landmarks);
   if (face) holoFace = smoothBox(holoFace, face, HOLO_EASE);
-  tintEdge(holoGreen, holoGreenCtx, HOLO_GREEN);
   const glowCtx = glow();
+  if (!compositor || glowCtx) tintEdge(holoGreen, holoGreenCtx, HOLO_GREEN);
   if (glowCtx) {
     glowCtx.save();
     glowCtx.globalAlpha = 0.6 * step.level;
@@ -3492,6 +3502,7 @@ function resetJutsus() {
   subPuffs = null;
   logFailed = false;
   sizeTo(holoLayer, 1, 1);
+  sizeTo(holoOverlay, 1, 1);
   holoBox = null;
   holoFace = null;
   holoMasked = false;
@@ -3771,6 +3782,7 @@ function draw(frame: VideoFrame, t: number) {
       resetFireball();
       // The full-size hologram layer is a few MB: give it back between casts.
       sizeTo(holoLayer, 1, 1);
+      sizeTo(holoOverlay, 1, 1);
       holoBox = null;
       holoFace = null;
       holoMasked = false;
@@ -3887,11 +3899,11 @@ function present() {
     else {
       // The loss event may not reach a worker canvas: give up here too, so the next session retries.
       log("compositor: WebGL context lost, 2D output");
-      compositor = null;
+      loseCompositor();
     }
   } catch (err) {
     logError(`compositor failed, 2D output: ${err}`);
-    compositor = null;
+    loseCompositor();
   }
   glFrameMs = performance.now() - start + uploadMs;
 }
