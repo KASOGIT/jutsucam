@@ -224,10 +224,30 @@ export function wispStrands(from: Point, to: Point, hw: number, tMs: number, n: 
   );
 }
 
-export function armJoints(_shoulder: Point, _target: Point, _upper: number, _fore: number, _bend: number): { elbow: Point; wrist: Point } {
-  return { elbow: { x: 0, y: 0 }, wrist: { x: 0, y: 0 } };
+// Two-bone IK: the elbow on the bend side (the sign of the cross product of shoulder to target with shoulder
+// to elbow); a target out of reach or too near gets a straight arm toward it.
+export function armJoints(shoulder: Point, target: Point, upper: number, fore: number, bend: number): { elbow: Point; wrist: Point } {
+  const dx = target.x - shoulder.x;
+  const dy = target.y - shoulder.y;
+  const d = Math.hypot(dx, dy);
+  // A target on the shoulder has no direction: hang the arm down.
+  const ux = d > 1e-9 ? dx / d : 0;
+  const uy = d > 1e-9 ? dy / d : 1;
+  const along = (k: number) => ({ x: shoulder.x + ux * k, y: shoulder.y + uy * k });
+  if (d >= upper + fore) return { elbow: along(upper), wrist: along(upper + fore) };
+  if (d <= Math.abs(upper - fore)) return { elbow: along(upper), wrist: along(Math.abs(upper - fore)) };
+  const a = (upper * upper - fore * fore + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(0, upper * upper - a * a));
+  // (-uy, ux) is the side where the cross product is positive.
+  const side = bend < 0 ? -1 : 1;
+  return {
+    elbow: { x: shoulder.x + ux * a - uy * h * side, y: shoulder.y + uy * a + ux * h * side },
+    wrist: { x: target.x, y: target.y },
+  };
 }
 
-export function handGrip(_reach: number, _soul: number): number {
-  return -1;
+// The hand closes over the last fifth of the reach and stays closed once the soul is out.
+export function handGrip(reach: number, soul: number): number {
+  if (soul > 0) return 1;
+  return Math.min(1, Math.max(0, (reach - 0.8) / 0.2));
 }

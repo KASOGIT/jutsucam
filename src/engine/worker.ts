@@ -26,7 +26,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, dustBusy, type DustCubeStep, dustTimes, type Mote, MOTE_MS, moteColor, moteFrame, pathMask, SHARDS_PER_EDGE, SHATTER_MS, sparkleFrame, spawnMotes, throwAnchor, voidBytes } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
-import { createReaperController, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, wispStrands } from "../core/reaper";
+import { armJoints, createReaperController, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, wispStrands } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, edgeMorph, holoBytes, holoGlitch, type HologramStep, holoSweep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
@@ -384,6 +384,9 @@ let reaperQueued: "off" | "night" | "oni" = "off";
 // The wisps' clock starts with each cast: a large time would push the noise past float precision.
 let reaperT0: number | null = null;
 const WISP_WIDTH = 0.05;
+// Finger joint angles at a closed grip (rad), and the finger bone lengths in head widths.
+const GRIP_BENDS = [0.5, 0.7, 0.6];
+const FINGER_BONES = [0.12, 0.09, 0.07];
 let reaperMs: number[] = [];
 let reaperLite = false;
 
@@ -1678,7 +1681,7 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
     front = reaperFrontCtx;
   }
   const soulAt = soulPoint(chest, veil, step.soul);
-  if (step.hands > 0) drawSoulHands(front, t, chest, soulAt, hw, step.hands);
+  if (step.hands > 0) drawSoulHands(front, t, chest, soulAt, hw, step.hands, step.soul);
   if (step.glow > 0) drawSoul(front, !!gl, t, state, chest, veil, hw, step, masked || cutMask.width > 1);
   if (step.flames > 0) drawGhostFlames(front, t, width, height, step.flames);
   if (gl) {
@@ -1935,6 +1938,21 @@ function drawSashBlade(x: number, y: number, hw: number) {
 }
 
 // A dark clawed hand: a knuckled fist with four long curved black claws, turned to angle.
+// One curved black talon at a fingertip, hooking toward the bend side.
+function drawTalon(g: OffscreenCanvasRenderingContext2D, at: Point, len: number, angle: number, side: number) {
+  g.save();
+  g.translate(at.x, at.y);
+  g.rotate(angle);
+  g.fillStyle = "rgb(12, 12, 16)";
+  g.beginPath();
+  g.moveTo(0, -len * 0.18);
+  g.quadraticCurveTo(len * 0.8, -len * 0.15, len, side * len * 0.4);
+  g.quadraticCurveTo(len * 0.6, len * 0.05, 0, len * 0.18);
+  g.closePath();
+  g.fill();
+  g.restore();
+}
+
 function drawClaw(g: OffscreenCanvasRenderingContext2D, at: Point, r: number, angle: number, side: number) {
   g.save();
   g.translate(at.x, at.y);
@@ -1996,36 +2014,51 @@ function drawBeads(t: number, hood: Point, hw: number, beads: number) {
 
 // Ten hands out of the veil: pale see-through forearms from points around and behind the person, their
 // dark clawed hands closing on a ring around the soul, so they drag it up as it rises.
-function drawSoulHands(g: OffscreenCanvasRenderingContext2D, t: number, chest: Point, soul: Point, hw: number, reach: number) {
+function drawSoulHands(g: OffscreenCanvasRenderingContext2D, t: number, chest: Point, soul: Point, hw: number, reach: number, soulOut: number) {
   const n = reaperLite ? REAPER_HANDS_LITE : REAPER_HANDS;
+  const grip = handGrip(reach, soulOut);
   g.save();
   g.lineJoin = "round";
+  g.lineCap = "round";
   for (let i = 0; i < n; i++) {
     const a = Math.PI * (1.08 + (0.84 * i) / (n - 1));
     const from = { x: chest.x + Math.cos(a) * hw * 3.4, y: chest.y + Math.sin(a) * hw * 2.6 - hw * 0.4 };
     const grab = { x: soul.x + Math.cos(a) * hw * 0.45, y: soul.y + Math.sin(a) * hw * 0.35 };
-    const tip = lerpPoint(from, grab, reach);
-    const len = Math.hypot(tip.x - from.x, tip.y - from.y);
-    if (len < 1) continue;
-    const nx = -(tip.y - from.y) / len;
-    const ny = (tip.x - from.x) / len;
-    // A gentle bend that wavers.
-    const wave = Math.sin(t * 0.003 + i * 1.3) * hw * 0.15;
-    const mid = { x: (from.x + tip.x) / 2 + nx * wave, y: (from.y + tip.y) / 2 + ny * wave };
-    const w0 = hw * 0.14;
-    const w1 = hw * 0.08;
-    g.fillStyle = `rgba(${GHOST_FILL}, 0.4)`;
-    g.strokeStyle = `rgba(${GHOST_LINE}, 0.5)`;
-    g.lineWidth = Math.max(1, hw * 0.015);
-    g.beginPath();
-    g.moveTo(from.x + nx * w0, from.y + ny * w0);
-    g.quadraticCurveTo(mid.x + nx * (w0 + w1) / 2, mid.y + ny * (w0 + w1) / 2, tip.x + nx * w1, tip.y + ny * w1);
-    g.lineTo(tip.x - nx * w1, tip.y - ny * w1);
-    g.quadraticCurveTo(mid.x - nx * (w0 + w1) / 2, mid.y - ny * (w0 + w1) / 2, from.x - nx * w0, from.y - ny * w0);
-    g.closePath();
-    g.fill();
-    g.stroke();
-    drawClaw(g, tip, hw * 0.12, Math.atan2(tip.y - mid.y, tip.x - mid.x), i % 2 ? 1 : -1);
+    const span = Math.hypot(grab.x - from.x, grab.y - from.y);
+    if (reach * span < 1) continue;
+    // A slow waver on the target keeps the reaching arms alive.
+    const wave = Math.sin(t * 0.003 + i * 1.3) * hw * 0.1 * (1 - grip);
+    const target = lerpPoint(from, grab, reach);
+    target.y += wave;
+    const bend = i % 2 ? 1 : -1;
+    const { elbow, wrist } = armJoints(from, target, 0.55 * span, 0.55 * span, bend);
+    const limb = (points: Point[], width: number) => {
+      g.beginPath();
+      points.forEach((p, k) => (k ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+      g.lineWidth = width + Math.max(2, hw * 0.03);
+      g.strokeStyle = `rgba(${GHOST_LINE}, 0.45)`;
+      g.stroke();
+      g.lineWidth = width;
+      g.strokeStyle = `rgba(${GHOST_FILL}, 0.5)`;
+      g.stroke();
+    };
+    limb([from, elbow, wrist], hw * 0.14);
+    // The palm, then three fingers of three joints curling by the grip, each ending in a claw.
+    const dir = Math.atan2(wrist.y - elbow.y, wrist.x - elbow.x);
+    const palm = { x: wrist.x + Math.cos(dir) * hw * 0.1, y: wrist.y + Math.sin(dir) * hw * 0.1 };
+    limb([wrist, palm], hw * 0.13);
+    for (let f = -1; f <= 1; f++) {
+      let angle = dir + f * 0.35;
+      let at = { x: palm.x + Math.cos(angle) * hw * 0.04, y: palm.y + Math.sin(angle) * hw * 0.04 };
+      const points = [palm, at];
+      GRIP_BENDS.forEach((curl, k) => {
+        angle += grip * curl * bend;
+        at = { x: at.x + Math.cos(angle) * hw * FINGER_BONES[k], y: at.y + Math.sin(angle) * hw * FINGER_BONES[k] };
+        points.push(at);
+      });
+      limb(points, hw * 0.035);
+      drawTalon(g, at, hw * 0.07, angle, bend);
+    }
   }
   g.restore();
 }

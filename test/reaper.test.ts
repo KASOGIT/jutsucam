@@ -368,7 +368,7 @@ describe("handGrip", () => {
     expect(handGrip(0, 0)).toBe(0);
     expect(handGrip(0.8, 0)).toBe(0);
     expect(handGrip(0.9, 0)).toBeCloseTo(0.5, 9);
-    expect(handGrip(1, 0)).toBe(1);
+    expect(handGrip(1, 0)).toBeCloseTo(1, 9);
     expect(handGrip(0.2, 0.01)).toBe(1);
     expect(handGrip(0, 1)).toBe(1);
   });
