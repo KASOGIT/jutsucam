@@ -85,7 +85,7 @@ Part 1, CPU guided upsample (fast guided filter, He et al.):
   - `guidedCoefficients(mask, luma, width, height, radius = 2, eps = 0.001, out?)`: box means with edge-truncated windows; a = cov(I, p) / (var(I) + eps), b = mean(p) - a mean(I); returns box-averaged (A, B) interleaved, length 2 x width x height.
   - `guidedUpsample(coef, width, height, fineLuma, fineWidth, fineHeight, out?)`: A and B bilinear at fine pixel centres, alpha = A I + B; RGBA white with that alpha, clamped.
 - Worker: fine luma from the frame at 640 x 360 (memoized per frame), coarse luma from `segInput`. The background picture cut-out and the clone, hologram and reaper cut-outs draw the 640 x 360 matte instead of the 256 px mask (backdrop drops its blur pass). Dissolve, vortex, chakra and hologram edge band stay on the mask.
-- `matte avg` in `report`; above 4 ms a frame (`MATTE_LITE_MS`) the session goes back to the 256 px mask: `matte over 4 ms a frame: coarse mask`.
+- `matte avg` in `report`; above 4 ms a run (`MATTE_LITE_MS`) the session goes back to the 256 px mask: `matte over 4 ms a run: coarse mask`.
 
 Part 2, GL background matte and light wrap: on frames where the plan is `person` and no jutsu draws, the compositor composites camera over backdrop with the coefficients as a texture (alpha = A I + B at full res) and wraps a blurred backdrop onto the edge. Specced after part 1 is measured in a call.
 
