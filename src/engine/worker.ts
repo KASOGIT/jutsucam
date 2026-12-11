@@ -382,6 +382,8 @@ const reaperFront = new OffscreenCanvas(1, 1);
 const reaperFrontCtx = reaperFront.getContext("2d")!;
 const reaperProps = new OffscreenCanvas(1, 1);
 const reaperPropsCtx = reaperProps.getContext("2d")!;
+const reaperGlow = new OffscreenCanvas(1, 1);
+const reaperGlowCtx = reaperGlow.getContext("2d")!;
 let reaperQueued: "off" | "night" | "oni" = "off";
 // The wisps' clock starts with each cast: a large time would push the noise past float precision.
 let reaperT0: number | null = null;
@@ -1601,6 +1603,8 @@ function resetReaper() {
   sizeTo(reaperGhost, 1, 1);
   sizeTo(reaperFront, 1, 1);
   sizeTo(reaperProps, 1, 1);
+  sizeTo(reaperGlow, 1, 1);
+  compositor?.releaseReaper();
   reaperT0 = null;
 }
 
@@ -1648,7 +1652,14 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   const gl = glReveal() && compositor;
   boltCount = 0;
   if (step.mood > 0 && !gl) nightMood(ctx, width, height, step.mood);
-  if (step.beads > 0) drawBeads(t, hood, hw, step.beads);
+  // In GL the beads and the oni's props go on an overlay over the oni, out of the night grade.
+  let props = ctx;
+  if (gl) {
+    sizeTo(reaperProps, width, height);
+    reaperPropsCtx.clearRect(0, 0, width, height);
+    props = reaperPropsCtx;
+  }
+  if (step.beads > 0) drawBeads(props, t, hood, hw, step.beads);
   const oni = step.ghost > 0 ? drawOni(t, hood, hw, step, gl || null) : null;
   // The person back in front of the ghost, in the night's light, greying, fading out.
   // A frame the segmenter returned no mask for reuses the last one, so the fading person does not blink out.
@@ -1685,7 +1696,11 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   }
   const soulAt = soulPoint(chest, veil, step.soul);
   if (step.hands > 0) drawSoulHands(front, t, chest, soulAt, hw, step.hands, step.soul);
-  if (step.glow > 0) drawSoul(front, !!gl, t, state, chest, veil, hw, step, masked || cutMask.width > 1);
+  if (gl && step.glow > 0) {
+    sizeTo(reaperGlow, width, height);
+    reaperGlowCtx.clearRect(0, 0, width, height);
+  }
+  if (step.glow > 0) drawSoul(gl ? reaperGlowCtx : front, !!gl, t, state, chest, veil, hw, step, masked || cutMask.width > 1);
   if (step.flames > 0) drawGhostFlames(front, t, width, height, step.flames);
   if (gl) {
     // The reaper draws the person itself once the oni shows or the body changes: the base must be the room.
@@ -1698,7 +1713,8 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
       front: reaperFront,
       lights: reaperLights(step, reaperAt, soulAt, width),
       oni,
-      props: oni ? reaperProps : null,
+      props: oni || step.beads > 0 ? reaperProps : null,
+      glow: step.glow > 0 ? reaperGlow : null,
     });
   }
   reaperMs.push(performance.now() - start);
@@ -1748,9 +1764,7 @@ function drawOni(t: number, head: Point, hw: number, step: ReaperStep, gl: Compo
   const sway = Math.sin(t * 0.0012);
   const [left, right] = veilCorners(step.veil, sway).map((c) => ({ x: x + c.x * hw, y: y + c.y * hw }));
   if (gl) {
-    sizeTo(reaperProps, width, height);
     const g = reaperPropsCtx;
-    g.clearRect(0, 0, width, height);
     g.save();
     g.globalAlpha = step.ghost;
     drawSashBlade(g, x, y, hw);
@@ -1986,14 +2000,14 @@ function drawClaw(g: OffscreenCanvasRenderingContext2D, at: Point, r: number, an
 
 // Three thin strands of gold beads hanging diagonally across the ghost, swaying slowly: one path for the
 // beads and one for their highlights.
-function drawBeads(t: number, hood: Point, hw: number, beads: number) {
+function drawBeads(g: OffscreenCanvasRenderingContext2D, t: number, hood: Point, hw: number, beads: number) {
   const { height } = canvas;
   const r = Math.max(2, hw * 0.05);
   const gap = Math.max(6, r * (reaperLite ? 5 : 2.6));
   const shine = new Path2D();
-  ctx.save();
-  ctx.globalAlpha = 0.85 * beads;
-  ctx.beginPath();
+  g.save();
+  g.globalAlpha = 0.85 * beads;
+  g.beginPath();
   for (let k = -1; k <= 1; k++) {
     const sway = Math.sin(t * 0.0008 + k * 1.7) * hw * 0.4;
     const x0 = hood.x + k * 2.6 * hw;
@@ -2006,17 +2020,17 @@ function drawBeads(t: number, hood: Point, hw: number, beads: number) {
       // A slight sag along the strand.
       const bx = x0 + (x1 - x0) * u + Math.sin(Math.PI * u) * sway * 0.5;
       const by = y0 + (y1 - y0) * u;
-      ctx.moveTo(bx + r, by);
-      ctx.arc(bx, by, r, 0, Math.PI * 2);
+      g.moveTo(bx + r, by);
+      g.arc(bx, by, r, 0, Math.PI * 2);
       shine.moveTo(bx - r * 0.35 + r * 0.35, by - r * 0.35);
       shine.arc(bx - r * 0.35, by - r * 0.35, r * 0.35, 0, Math.PI * 2);
     }
   }
-  ctx.fillStyle = `rgb(${BEAD})`;
-  ctx.fill();
-  ctx.fillStyle = "rgba(255, 244, 210, 0.8)";
-  ctx.fill(shine);
-  ctx.restore();
+  g.fillStyle = `rgb(${BEAD})`;
+  g.fill();
+  g.fillStyle = "rgba(255, 244, 210, 0.8)";
+  g.fill(shine);
+  g.restore();
 }
 
 // Ten hands out of the veil: pale see-through forearms from points around and behind the person, their

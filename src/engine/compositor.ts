@@ -12,7 +12,7 @@ import { WRAP_STRENGTH, wrapWidth } from "../core/matte";
 import { BLOOM_STRENGTH, bloomLevels, GRAIN_SD, grainAmplitude, IDENTITY_LEVELS, type Levels } from "../core/post";
 import { SMOKE_FRAME } from "../core/smoke";
 import { LOG_LIGHT, type LogLight } from "../core/substitution";
-import { ONI_FACE, ONI_HORN, REAPER, type ReaperLights } from "../core/reaper";
+import { HAIR_SHAPE, ONI_FACE, ONI_HORN, REAPER, type ReaperLights, VEIL_SHAPE } from "../core/reaper";
 
 // The GL compositor owns the final frame: the 2D canvas, which holds the whole scene, is uploaded as
 // the base texture and the sprites are drawn over it on one WebGL2 OffscreenCanvas.
@@ -586,8 +586,7 @@ uniform float body;
 uniform int mode;
 out vec4 color;
 float night(vec2 p) {
-  vec2 c = (p / viewport - 0.5) * 2.0;
-  float r = length(c) / sqrt(2.0);
+  float r = length(p - viewport * 0.5) / (0.5 * length(viewport));
   return (1.0 - 0.3 * mood) * (1.0 - ${REAPER.vignette.toFixed(2)} * mood * smoothstep(0.4, 1.0, r));
 }
 vec3 grade(vec3 c, vec2 p) {
@@ -1032,8 +1031,8 @@ void main() {
   vec4 c = vec4(0.0);
   // The veil: held at the corners, out and down to the bottom.
   float spread = veil.x, sway = veil.y, bottom = veil.z;
-  float out_ = 1.6 + 4.0 * spread;
-  float up = 3.2 - 2.2 * spread + (q.x < 0.0 ? 0.15 : -0.15) * sway;
+  float out_ = ${VEIL_SHAPE.out.toFixed(3)} + ${VEIL_SHAPE.spread.toFixed(3)} * spread;
+  float up = ${VEIL_SHAPE.up.toFixed(3)} - ${VEIL_SHAPE.rise.toFixed(3)} * spread + (q.x < 0.0 ? 1.0 : -1.0) * ${VEIL_SHAPE.sway.toFixed(3)} * sway;
   vec2 wq = q + (vec2(vnoise(q * 1.7 + vec2(0.0, t * 0.0006)), vnoise(q * 1.7 + vec2(31.0, t * 0.0005))) - 0.5) * 0.3;
   float ax = abs(wq.x);
   float top = mix(1.5, up, smoothstep(0.8, out_, ax));
@@ -1049,18 +1048,18 @@ void main() {
     c = vec4(v * a, a);
   }
   // The hair, behind the face.
-  if (q.y > -2.0 && q.y < 5.2 && abs(q.x) < 4.6) {
+  if (q.y > -3.7 && q.y < 5.2 && abs(q.x) < 4.6) {
     int n = lite > 0.5 ? 16 : 28;
     for (int i = 0; i < 28; i++) {
       if (i >= n) break;
       float fi = float(i);
       float an = 3.14159265 * (0.02 + 0.96 * fi / float(n - 1));
       vec2 o = vec2(-cos(an), -sin(an));
-      vec2 root = vec2(o.x * 0.55, -0.35 + o.y * 0.75);
-      float len = 2.2 + 2.6 * fract(fi * 0.618);
+      vec2 root = vec2(o.x * ${HAIR_SHAPE.rootX.toFixed(3)}, ${HAIR_SHAPE.rootY.toFixed(3)} + o.y * ${HAIR_SHAPE.rootUp.toFixed(3)});
+      float len = ${HAIR_SHAPE.length.toFixed(3)} + ${HAIR_SHAPE.lengthMore.toFixed(3)} * fract(fi * 0.618);
       float lift = pow(sin(an), 3.0);
       vec2 bend = vec2(root.x + o.x * len * 0.45, root.y + o.y * len * 0.3 * lift + len * (1.0 - lift) * 0.3);
-      vec2 tip = vec2(root.x + o.x * len * (0.35 + 0.4 * lift) + sin(t * 0.0015 + fi) * 0.25, root.y + o.y * len * 0.5 * lift + len * (1.0 - lift) * 0.95);
+      vec2 tip = vec2(root.x + o.x * len * (0.35 + 0.4 * lift) + sin(t * 0.0015 + fi) * ${HAIR_SHAPE.sway.toFixed(3)}, root.y + o.y * len * 0.5 * lift + len * (1.0 - lift) * 0.95);
       // The strand is the quadratic curve root, bend (control), tip, followed in 4 straight pieces.
       vec2 a0 = root;
       for (int s = 0; s < 4; s++) {
@@ -1140,6 +1139,8 @@ export type ReaperFrame = {
   oni: OniPose | null;
   // The oni's held props (the sash blade, the corner claws), over the oni, under the person.
   props: OffscreenCanvas | null;
+  // The soul's cut-out, halo and puffs: light, added.
+  glow: OffscreenCanvas | null;
 };
 
 export function createCompositor(onLost: () => void) {
@@ -1210,6 +1211,7 @@ export function createCompositor(onLost: () => void) {
   const reaperPersonTex = texture(gl, gl.LINEAR);
   const reaperFrontTex = texture(gl, gl.LINEAR);
   const reaperPropsTex = texture(gl, gl.LINEAR);
+  const reaperGlowTex = texture(gl, gl.LINEAR);
   const reaperSizes = new Map<WebGLTexture, string>();
   const revealPlateTex = texture(gl, gl.LINEAR);
   const revealMaskTex = texture(gl, gl.LINEAR);
@@ -1570,6 +1572,17 @@ export function createCompositor(onLost: () => void) {
     log(next: LogFrame) {
       logFrame = next;
     },
+    // Between casts the reaper's full-size textures shrink back to a pixel.
+    releaseReaper() {
+      if (gl.isContextLost()) return;
+      gl.activeTexture(gl.TEXTURE1);
+      for (const tex of [reaperPersonTex, reaperFrontTex, reaperPropsTex, reaperGlowTex]) {
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        reaperSizes.delete(tex);
+      }
+      gl.activeTexture(gl.TEXTURE0);
+    },
     reaper(next: ReaperFrame) {
       reaperFrame = next;
     },
@@ -1897,10 +1910,11 @@ export function createCompositor(onLost: () => void) {
         if (af.oni && af.oni.ghost > 0) {
           const o = af.oni;
           // Only the oni's box runs the shader: out to the veil's spread corners, down to the bottom.
-          const reach = (1.6 + 4.0 * o.veil + o.veil + 0.6) * o.hw;
+          // The side hair reaches about 2.5 head widths with the veil shut; the top strands 3.5 up.
+          const reach = Math.max(2.9, VEIL_SHAPE.out + (VEIL_SHAPE.spread + 1) * o.veil + 0.6) * o.hw;
           const x0 = Math.max(0, Math.floor(o.x - reach));
           const x1 = Math.min(width, Math.ceil(o.x + reach));
-          const y0 = Math.max(0, Math.floor(o.y - 1.3 * o.hw));
+          const y0 = Math.max(0, Math.floor(o.y - 3.7 * o.hw));
           const y1 = height;
           if (x1 > x0 && y1 > y0) {
             gl.useProgram(oniProgram);
@@ -1917,10 +1931,15 @@ export function createCompositor(onLost: () => void) {
             gl.disable(gl.SCISSOR_TEST);
             gl.useProgram(reaperProgram);
           }
-          layer(reaperPropsTex, af.props, 4);
         }
+        layer(reaperPropsTex, af.props, 4);
         if (af.body > 0) layer(reaperPersonTex, af.person, 3);
         layer(reaperFrontTex, af.front, 4);
+        if (af.glow) {
+          // Added as light; the frame's alpha stays.
+          gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
+          layer(reaperGlowTex, af.glow, 4);
+        }
         gl.disable(gl.BLEND);
         gl.bindVertexArray(null);
         gl.activeTexture(gl.TEXTURE0);

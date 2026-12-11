@@ -290,10 +290,15 @@ export const ONI_HORN: Point[] = (() => {
 })();
 
 // The corners the oni holds its veil by, in head widths about the head: out and up as the veil spreads.
+// Shared with the oni shader, which bakes them.
+export const VEIL_SHAPE = { out: 1.6, spread: 4.0, up: 3.2, rise: 2.2, sway: 0.15 };
+export const HAIR_SHAPE = { rootX: 0.55, rootY: -0.35, rootUp: 0.75, length: 2.2, lengthMore: 2.6, sway: 0.25 };
+
 export function veilCorners(veil: number, sway: number): [Point, Point] {
-  const out = 1.6 + 4.0 * veil;
-  const up = 3.2 - 2.2 * veil;
-  return [{ x: -out, y: up + sway * 0.15 }, { x: out, y: up - sway * 0.15 }];
+  const { out: o, spread, up: u, rise, sway: sw } = VEIL_SHAPE;
+  const out = o + spread * veil;
+  const up = u - rise * veil;
+  return [{ x: -out, y: up + sway * sw }, { x: out, y: up - sway * sw }];
 }
 
 const wrap01 = (v: number) => ((v % 1) + 1) % 1;
@@ -304,14 +309,14 @@ export function hairStrand(i: number, n: number, tMs: number): { root: Point; be
   const a = Math.PI * (0.02 + (0.96 * i) / (n - 1));
   const ox = -Math.cos(a);
   const oy = -Math.sin(a);
-  const root = { x: ox * 0.55, y: -0.35 + oy * 0.75 };
-  const length = 2.2 + 2.6 * wrap01(i * 0.618);
+  const root = { x: ox * HAIR_SHAPE.rootX, y: HAIR_SHAPE.rootY + oy * HAIR_SHAPE.rootUp };
+  const length = HAIR_SHAPE.length + HAIR_SHAPE.lengthMore * wrap01(i * 0.618);
   const lift = Math.sin(a) ** 3;
   return {
     root,
     bend: { x: root.x + ox * length * 0.45, y: root.y + oy * length * 0.3 * lift + length * (1 - lift) * 0.3 },
     tip: {
-      x: root.x + ox * length * (0.35 + 0.4 * lift) + Math.sin(tMs * 0.0015 + i) * 0.25,
+      x: root.x + ox * length * (0.35 + 0.4 * lift) + Math.sin(tMs * 0.0015 + i) * HAIR_SHAPE.sway,
       y: root.y + oy * length * 0.5 * lift + length * (1 - lift) * 0.95,
     },
   };
