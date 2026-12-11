@@ -1,23 +1,37 @@
 import { describe, expect, it } from "vitest";
 import { compositePlan } from "../src/core/compositePlan";
 
+// A frame where the GPU matte could draw the person: everything set for it.
+const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame" } as const;
+
 describe("compositePlan", () => {
   it("leaves from the 2D canvas without GL, sprites or not", () => {
-    expect(compositePlan({ gl: false, sprites: 0, transport: "buffer" })).toEqual({ output: "2d", layers: ["base"], flipY: false });
-    expect(compositePlan({ gl: false, sprites: 5, transport: "frame" })).toEqual({ output: "2d", layers: ["base"], flipY: false });
+    expect(compositePlan({ ...ready, gl: false, transport: "buffer" })).toEqual({ output: "2d", base: "scene", layers: ["base"], flipY: false });
+    expect(compositePlan({ ...ready, gl: false, sprites: 5 })).toEqual({ output: "2d", base: "scene", layers: ["base"], flipY: false });
   });
 
   it("leaves from GL with the base alone when no sprite is queued", () => {
-    expect(compositePlan({ gl: true, sprites: 0, transport: "frame" })).toEqual({ output: "gl", layers: ["base"], flipY: false });
+    expect(compositePlan({ ...ready, backdrop: "none" })).toEqual({ output: "gl", base: "scene", layers: ["base"], flipY: false });
   });
 
   it("draws the sprites over the base from one sprite up", () => {
-    expect(compositePlan({ gl: true, sprites: 1, transport: "frame" }).layers).toEqual(["base", "sprites"]);
-    expect(compositePlan({ gl: true, sprites: 5, transport: "frame" }).layers).toEqual(["base", "sprites"]);
+    expect(compositePlan({ ...ready, sprites: 1 }).layers).toEqual(["base", "sprites"]);
+    expect(compositePlan({ ...ready, sprites: 5 }).layers).toEqual(["base", "sprites"]);
   });
 
   it("flips Y for the buffer exit only, so readPixels rows arrive top-down", () => {
-    expect(compositePlan({ gl: true, sprites: 5, transport: "buffer" }).flipY).toBe(true);
-    expect(compositePlan({ gl: true, sprites: 5, transport: "frame" }).flipY).toBe(false);
+    expect(compositePlan({ ...ready, sprites: 5, transport: "buffer" }).flipY).toBe(true);
+    expect(compositePlan({ ...ready, sprites: 5 }).flipY).toBe(false);
+  });
+
+  it("composites the person over the picture in GL on a quiet person frame", () => {
+    expect(compositePlan(ready)).toEqual({ output: "gl", base: "person", layers: ["base"], flipY: false });
+    expect(compositePlan({ ...ready, sprites: 5, transport: "buffer" })).toEqual({ output: "gl", base: "person", layers: ["base", "sprites"], flipY: true });
+  });
+
+  it("keeps the 2D scene as the base whenever the matte cannot draw it alone", () => {
+    expect(compositePlan({ ...ready, overlay: true }).base).toBe("scene");
+    expect(compositePlan({ ...ready, matte: false }).base).toBe("scene");
+    for (const backdrop of ["picture", "raw", "none"] as const) expect(compositePlan({ ...ready, backdrop }).base).toBe("scene");
   });
 });
