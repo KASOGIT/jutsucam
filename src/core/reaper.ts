@@ -57,17 +57,18 @@ const GHOST_OUT_MS = 500;
 const END_AT = 1600;
 const END_MS = 400;
 // Anchors: the chest below the chin (or down the person box); the spectre beside the head, on the roomier
-// side of the frame, its hood at eye height (or near the box top) and kept inside the frame.
+// side of the frame, at most 0.6 of the frame tall, its head raised above the person's (or at the box top)
+// and kept inside the frame; its belly, where the soul goes, inside the veil below the head.
 const CHEST_BELOW_CHIN = 1.2;
 const CHEST_DOWN_BOX = 0.35;
 const SPECTRE_HEIGHT = 1.4;
+const SPECTRE_MAX = 0.6;
 export const HOOD_WIDTH = 0.17;
 const HOOD_ASIDE = 0.45;
-const HOOD_ABOVE_CHIN = 1.0;
-const HOOD_DOWN_BOX = 0.04;
+const HOOD_ABOVE_CHIN = 1.6;
 const HOOD_MARGIN_X = 1.4;
 const HOOD_MARGIN_TOP = 1.0;
-const VEIL_BELOW_HEAD = 2.8;
+const VEIL_BELOW_HEAD = 2.2;
 const VEIL_MARGIN_BOTTOM = 1.0;
 // The soul's path bows sideways by a quarter of its length.
 const BOW = 0.25;
@@ -129,7 +130,8 @@ export function createReaperController() {
   };
 }
 
-// Where the hands reach and the soul leaves (chest), where the soul goes (hood) and how tall the spectre is.
+// Where the hands reach and the soul leaves (chest), the spectre's head (hood), its belly where the soul goes
+// (veil) and how tall the spectre is.
 // In pixels. A hood above the head would leave the frame in a normal webcam shot, so it stands beside it.
 export function reaperAnchors(face: ReaperFace | null, box: Box | null, frameW: number, frameH: number): ReaperAnchors | null {
   if (!box) return null;
@@ -137,12 +139,12 @@ export function reaperAnchors(face: ReaperFace | null, box: Box | null, frameW: 
   const boxH = box.y1 - box.y0;
   const cx = (box.x0 + box.x1) / 2;
   const chest = face ? { x: face.chinX, y: face.chinY + CHEST_BELOW_CHIN * face.height } : { x: cx, y: box.y0 + CHEST_DOWN_BOX * boxH };
-  const height = SPECTRE_HEIGHT * boxH;
+  const height = Math.min(SPECTRE_HEIGHT * boxH, SPECTRE_MAX * frameH);
   const hw = HOOD_WIDTH * height;
   const side = cx < frameW / 2 ? 1 : -1;
   const headX = face ? face.chinX : cx;
   const x = Math.min(frameW - HOOD_MARGIN_X * hw, Math.max(HOOD_MARGIN_X * hw, headX + side * (HOOD_ASIDE * boxW + hw)));
-  const y = Math.max(HOOD_MARGIN_TOP * hw, face ? face.chinY - HOOD_ABOVE_CHIN * face.height : box.y0 + HOOD_DOWN_BOX * boxH);
+  const y = Math.max(HOOD_MARGIN_TOP * hw, face ? face.chinY - HOOD_ABOVE_CHIN * face.height : box.y0);
   const veil = { x, y: Math.min(frameH - VEIL_MARGIN_BOTTOM * hw, y + VEIL_BELOW_HEAD * hw) };
   return { chest, hood: { x, y }, veil, height, side };
 }
@@ -322,6 +324,13 @@ export function hairStrand(i: number, n: number, tMs: number): { root: Point; be
   };
 }
 
-export function armShoulders(_hood: Point, _hw: number, _lite: boolean): Point[] {
-  return [];
+// The arms reach from inside the veil: the shoulders, then the veil sides; lite keeps the shoulders.
+const ARM_ROOTS = [
+  { x: -0.9, y: 1.6 },
+  { x: 0.9, y: 1.6 },
+  { x: -1.4, y: 2.5 },
+  { x: 1.4, y: 2.5 },
+];
+export function armShoulders(hood: Point, hw: number, lite: boolean): Point[] {
+  return ARM_ROOTS.slice(0, lite ? 2 : 4).map((r) => ({ x: hood.x + r.x * hw, y: hood.y + r.y * hw }));
 }

@@ -26,7 +26,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, dustBusy, type DustCubeStep, dustTimes, type Mote, MOTE_MS, moteColor, moteFrame, pathMask, SHARDS_PER_EDGE, SHATTER_MS, sparkleFrame, spawnMotes, throwAnchor, voidBytes } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
-import { armJoints, createReaperController, hairStrand, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, veilCorners, wispStrands } from "../core/reaper";
+import { armJoints, armShoulders, createReaperController, hairStrand, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, veilCorners, wispStrands } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, edgeMorph, holoBytes, holoGlitch, type HologramStep, holoSweep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
@@ -1580,8 +1580,6 @@ function drawHoloDecor(g: OffscreenCanvasRenderingContext2D, landmarks: Normaliz
 const REAPER_LITE_MS = 8;
 const REAPER_FLAMES = 8;
 const REAPER_FLAMES_LITE = 4;
-const REAPER_HANDS = 10;
-const REAPER_HANDS_LITE = 6;
 const GHOST_FILL = "230, 220, 242";
 const VEIL = "240, 242, 246";
 const VEIL_FOLD = "140, 148, 162";
@@ -1695,7 +1693,7 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
     front = reaperFrontCtx;
   }
   const soulAt = soulPoint(chest, veil, step.soul);
-  if (step.hands > 0) drawSoulHands(front, t, chest, soulAt, hw, step.hands, step.soul);
+  if (step.hands > 0) drawSoulHands(front, t, hood, soulAt, hw, step.hands, step.soul);
   if (gl && step.glow > 0) {
     sizeTo(reaperGlow, width, height);
     reaperGlowCtx.clearRect(0, 0, width, height);
@@ -2035,24 +2033,23 @@ function drawBeads(g: OffscreenCanvasRenderingContext2D, t: number, hood: Point,
 
 // Ten hands out of the veil: pale see-through forearms from points around and behind the person, their
 // dark clawed hands closing on a ring around the soul, so they drag it up as it rises.
-function drawSoulHands(g: OffscreenCanvasRenderingContext2D, t: number, chest: Point, soul: Point, hw: number, reach: number, soulOut: number) {
-  const n = reaperLite ? REAPER_HANDS_LITE : REAPER_HANDS;
+function drawSoulHands(g: OffscreenCanvasRenderingContext2D, t: number, hood: Point, soul: Point, hw: number, reach: number, soulOut: number) {
   const grip = handGrip(reach, soulOut);
   g.save();
   g.lineJoin = "round";
   g.lineCap = "round";
-  for (let i = 0; i < n; i++) {
-    const a = Math.PI * (1.08 + (0.84 * i) / (n - 1));
-    const from = { x: chest.x + Math.cos(a) * hw * 3.4, y: chest.y + Math.sin(a) * hw * 2.6 - hw * 0.4 };
-    const grab = { x: soul.x + Math.cos(a) * hw * 0.45, y: soul.y + Math.sin(a) * hw * 0.35 };
+  armShoulders(hood, hw, reaperLite).forEach((from, i) => {
+    // Each hand grabs its own side of the soul, the low arms a little lower.
+    const grab = { x: soul.x + (from.x - hood.x) * 0.35, y: soul.y + (from.y - hood.y - 2 * hw) * 0.3 };
     const span = Math.hypot(grab.x - from.x, grab.y - from.y);
-    if (reach * span < 1) continue;
+    if (reach * span < 1) return;
     // A slow waver on the target keeps the reaching arms alive.
-    const wave = Math.sin(t * 0.003 + i * 1.3) * hw * 0.1 * (1 - grip);
     const target = lerpPoint(from, grab, reach);
-    target.y += wave;
-    const bend = i % 2 ? 1 : -1;
-    const { elbow, wrist } = armJoints(from, target, 0.55 * span, 0.55 * span, bend);
+    target.y += Math.sin(t * 0.003 + i * 1.3) * hw * 0.1 * (1 - grip);
+    // The arm stretches out of the veil as it reaches, its elbow sagging below the line.
+    const bend = target.x >= from.x ? 1 : -1;
+    const bone = 0.55 * reach * span;
+    const { elbow, wrist } = armJoints(from, target, bone, bone, bend);
     const limb = (points: Point[], width: number) => {
       g.beginPath();
       points.forEach((p, k) => (k ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
@@ -2080,7 +2077,7 @@ function drawSoulHands(g: OffscreenCanvasRenderingContext2D, t: number, chest: P
       limb(points, hw * 0.035);
       drawTalon(g, at, hw * 0.07, angle, bend);
     }
-  }
+  });
   g.restore();
 }
 
@@ -2142,7 +2139,7 @@ function drawSoul(g: OffscreenCanvasRenderingContext2D, gl: boolean, t: number, 
     if (!reaperLite) {
       place();
       blueCutout(1.5, STREAM_CORE);
-      g.globalAlpha = 0.85 * alpha;
+      g.globalAlpha = 0.35 * alpha;
       place();
     }
     // Cloudy puffs drifting inside it.
@@ -2175,6 +2172,13 @@ function blueCutout(blur: number, colour: string) {
   k.globalCompositeOperation = "source-in";
   k.fillStyle = `rgb(${colour})`;
   k.fillRect(0, 0, w, h);
+  // The lower quarter fades out: the cut-out ends where the frame cut the person.
+  const fade = k.createLinearGradient(0, h * 0.75, 0, h);
+  fade.addColorStop(0, "rgba(0, 0, 0, 0)");
+  fade.addColorStop(1, "rgba(0, 0, 0, 1)");
+  k.globalCompositeOperation = "destination-out";
+  k.fillStyle = fade;
+  k.fillRect(0, h * 0.75, w, h * 0.25);
   k.globalCompositeOperation = "source-over";
 }
 

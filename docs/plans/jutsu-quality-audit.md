@@ -264,7 +264,7 @@ Colours (`REAPER` in `src/core/reaper.ts`, 0 to 1): night [150, 215, 215] / 255 
 
 **5. Placement and arms, after the first Meet test (2026-12-12, developer).** The soul went into the oni's head, the oni filled a quarter of the frame on a close webcam, and the arms came from a ring around the chest. Decisions: beside, higher, capped; the soul into the veil belly; the arms from the oni.
 - `reaperAnchors`: spectre height min(1.4 box height, 0.6 frame height), hw = 0.17 of it. The head beside the person as before (x unchanged), raised: y = chin - 1.6 face heights (without a face: the box top), held at 1 hw from the top. The belly (`veil`, where the soul goes and comes back from) 2.2 hw below the head, held 1 hw above the frame bottom.
-- `armShoulders(hood, hw, lite)`: four arms from inside the veil, in hw about the head: shoulders (-0.9, 1.6), (0.9, 1.6), veil sides (-1.4, 2.5), (1.4, 2.5); lite keeps the shoulders. Each reaches from there to the soul (the grab spread as before), the elbow bent outward.
+- `armShoulders(hood, hw, lite)`: four arms from inside the veil, in hw about the head: shoulders (-0.9, 1.6), (0.9, 1.6), veil sides (-1.4, 2.5), (1.4, 2.5); lite keeps the shoulders. Each reaches from there to its grab point (the soul offset by 0.35 of the root's x and 0.3 of (root y - 2 hw)); the arm stretches as it reaches (upper = fore = 0.55 x reach x |grab - root|, replacing the fixed 0.55 |grab - from| that folded the arms into diamonds), the elbow sagging below the line (bend = +1 reaching right, -1 left).
 - The soul cut-out: its core pass at 0.35 alpha (was 0.85, it blew out to white), its lower quarter faded out so the cut at the frame bottom does not show.
 
 ### Bugs found in passing (confirm each with a failing test before fixing)
