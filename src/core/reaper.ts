@@ -321,3 +321,7 @@ export function hairStrand(i: number, n: number, tMs: number): { root: Point; be
     },
   };
 }
+
+export function armShoulders(_hood: Point, _hw: number, _lite: boolean): Point[] {
+  return [];
+}

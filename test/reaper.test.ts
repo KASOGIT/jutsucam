@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canStart } from "../src/core/clones";
 import { autoEndMs } from "../src/core/fireball";
-import { armJoints, createReaperController, hairStrand, handGrip, HOOD_WIDTH, noise1, ONI_FACE, ONI_HORN, veilCorners, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
+import { armJoints, armShoulders, createReaperController, hairStrand, handGrip, HOOD_WIDTH, noise1, ONI_FACE, ONI_HORN, veilCorners, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
 
 // Timeline from the plan (round 3): charge 1000 (mood in, flames to half); VANISH demon in with its veil
 // open 0-600, beads 200-600, the hands reach 500-1000 and let go 1700-2000, soul pulled 1000-1900 and taken
@@ -149,33 +149,46 @@ describe("reaperAnchors", () => {
     }
   };
 
-  it("puts the chest 1.2 face heights below the chin, the head beside yours on the roomier side, a face height above the chin", () => {
-    // Head x = 210 + (0.45 x 200 + 95.2); head y = 220 - 1.0 x 100; the veil, where the soul goes, 2.8 hw below.
-    expectAnchors(reaperAnchors(face, box, W, H), { chest: [210, 340], hood: [395.2, 120], veil: [395.2, 120 + 2.8 * 95.2], height: 560, side: 1 });
+  // Decided in Meet, 2026-12-12: the spectre is capped at 0.6 of the frame height, its head raised 1.6 face
+  // heights above the chin, and the soul goes into its belly inside the veil, 2.2 hw below the head.
+  // Here 1.4 x 400 = 560 passes 0.6 x 720 = 432: hw = 0.17 x 432 = 73.44.
+  it("puts the chest 1.2 face heights below the chin, the head beside yours on the roomier side, raised, the belly 2.2 hw below it", () => {
+    // Head x = 210 + (0.45 x 200 + 73.44); head y = 220 - 1.6 x 100 = 60, held at one hw from the top.
+    expectAnchors(reaperAnchors(face, box, W, H), { chest: [210, 340], hood: [373.44, 73.44], veil: [373.44, 73.44 + 2.2 * 73.44], height: 432, side: 1 });
   });
 
-  it("falls back to 35 % down the person box, and 4 % down it for the head, without a face", () => {
-    expectAnchors(reaperAnchors(null, box, W, H), { chest: [200, 240], hood: [385.2, 116], height: 560, side: 1 });
+  it("keeps a smaller person's own scale under the cap", () => {
+    // Box 200 x 300: 1.4 x 300 = 420, under 432; hw 71.4.
+    const small = reaperAnchors({ chinX: 210, chinY: 300, height: 80 }, { x0: 100, y0: 100, x1: 300, y1: 400 }, W, H)!;
+    expectAnchors(small, { chest: [210, 396], hood: [210 + 90 + 71.4, 300 - 128], veil: [371.4, 172 + 2.2 * 71.4], height: 420, side: 1 });
+  });
+
+  it("holds the belly one hw above the frame bottom", () => {
+    // Head y = 700 - 160 = 540; the belly 540 + 161.568 passes 720 - 73.44.
+    const low = reaperAnchors({ chinX: 210, chinY: 700, height: 100 }, box, W, H)!;
+    expect(low.hood.y).toBeCloseTo(540, 6);
+    expect(low.veil.y).toBeCloseTo(720 - 73.44, 6);
+  });
+
+  it("falls back to 35 % down the person box for the chest, and the box top for the head, without a face", () => {
+    expectAnchors(reaperAnchors(null, box, W, H), { chest: [200, 240], hood: [363.44, 100], height: 432, side: 1 });
   });
 
   it("stands on the left for a person right of centre, beside the head of a typical webcam shot, inside the frame", () => {
-    // Head near the top, torso cut by the frame bottom: box 500 x 662, demon 926.8 tall, hw 157.556; the head
-    // y 400 - 260 = 140 is held at one hw from the top.
+    // Box 500 x 662: 926.8 capped to 432, hw 73.44; the head y 400 - 416 is held at one hw from the top.
     const webcam = reaperAnchors({ chinX: 650, chinY: 400, height: 260 }, { x0: 400, y0: 58, x1: 900, y1: 720 }, W, H)!;
-    // The veil 2.8 hw below the head would be 598.7, past 720 - 157.556: held 1 hw above the frame bottom.
-    expectAnchors(webcam, { chest: [650, 712], hood: [650 - (225 + 157.556), 157.556], veil: [650 - (225 + 157.556), 720 - 157.556], height: 926.8, side: -1 });
+    expectAnchors(webcam, { chest: [650, 712], hood: [650 - (225 + 73.44), 73.44], veil: [650 - (225 + 73.44), 73.44 + 2.2 * 73.44], height: 432, side: -1 });
     expect(webcam.hood.x).toBeLessThan(400);
   });
 
   it("keeps the head inside the frame when the person fills it", () => {
-    // Box 1280 x 720: demon 1008 tall, hw 171.36; head clamped to 1.4 hw from the left edge, 1 hw from the top.
+    // Box 1280 x 720: hw 73.44; head clamped to 1.4 hw from the left edge, 1 hw from the top.
     const full = reaperAnchors(null, { x0: 0, y0: 0, x1: W, y1: H }, W, H)!;
-    // The veil, 171.36 x 3.8 = 651.2, is held 1 hw above the frame bottom: 720 - 171.36.
-    expectAnchors(full, { chest: [640, 252], hood: [1.4 * 171.36, 171.36], veil: [1.4 * 171.36, 720 - 171.36], height: 1008, side: -1 });
-    // Box 1100 wide, centre 550: head x 550 + 495 + 171.36 would pass 1280 - 1.4 hw.
-    const right = reaperAnchors(null, { x0: 0, y0: 0, x1: 1100, y1: H }, W, H)!;
+    expectAnchors(full, { chest: [640, 252], hood: [1.4 * 73.44, 73.44], veil: [1.4 * 73.44, 73.44 + 2.2 * 73.44], height: 432, side: -1 });
+    // Box 1200 wide, centre 600: head x 600 + 540 + 73.44 would pass 1280 - 1.4 hw.
+    const right = reaperAnchors(null, { x0: 0, y0: 0, x1: 1200, y1: H }, W, H)!;
     expect(right.side).toBe(1);
-    expect(right.hood.x).toBeCloseTo(W - 1.4 * 171.36, 6);
+    expect(right.hood.x).toBeCloseTo(W - 1.4 * 73.44, 6);
   });
 
   it("has no anchors without a person", () => {
@@ -469,5 +482,23 @@ describe("hairStrand", () => {
     expect(hairStrand(0, 16, 0).root).toEqual(hairStrand(0, 28, 0).root);
     expect(hairStrand(15, 16, 0).root.x).toBeCloseTo(hairStrand(27, 28, 0).root.x, 9);
     expect(hairStrand(1, 16, 0).root.x).toBeGreaterThan(hairStrand(1, 28, 0).root.x);
+  });
+});
+
+describe("armShoulders", () => {
+  const hood = { x: 500, y: 100 };
+  it("starts four arms inside the veil: the shoulders and the veil sides, in pixels about the head", () => {
+    expect(armShoulders(hood, 10, false)).toEqual([
+      { x: 491, y: 116 },
+      { x: 509, y: 116 },
+      { x: 486, y: 125 },
+      { x: 514, y: 125 },
+    ]);
+  });
+  it("keeps the shoulders only in lite", () => {
+    expect(armShoulders(hood, 10, true)).toEqual([
+      { x: 491, y: 116 },
+      { x: 509, y: 116 },
+    ]);
   });
 });
