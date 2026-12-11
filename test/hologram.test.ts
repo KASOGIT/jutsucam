@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cloudSpots, createHologramController, edgeBand, landmarkBox, smoothBox } from "../src/core/hologram";
+import { cloudSpots, createHologramController, edgeBand, edgeMorph, HOLO, holoBytes, holoGlitch, holoRainbow, holoSweep, landmarkBox, smoothBox } from "../src/core/hologram";
 import { autoEndMs } from "../src/core/fireball";
 
 describe("createHologramController", () => {
@@ -151,5 +151,86 @@ describe("edgeBand", () => {
   it("lights nothing on an empty or a full mask", () => {
     expect(edgeBand(new Float32Array(W * H), W, H, 1).every((v) => v === 0)).toBe(true);
     expect(edgeBand(new Float32Array(W * H).fill(1), W, H, 1).every((v) => v === 0)).toBe(true);
+  });
+});
+
+describe("edgeMorph", () => {
+  it("crossfades between consecutive seeds over 1.5 s with a smoothstep", () => {
+    expect(edgeMorph(0)).toEqual({ seedA: 0, seedB: 1, k: 0 });
+    expect(edgeMorph(375).k).toBeCloseTo(0.15625, 6);
+    expect(edgeMorph(750)).toEqual({ seedA: 0, seedB: 1, k: 0.5 });
+    expect(edgeMorph(1500)).toEqual({ seedA: 1, seedB: 2, k: 0 });
+    expect(edgeMorph(1499.9).k).toBeCloseTo(1, 3);
+    expect(edgeMorph(4600).seedA).toBe(3);
+  });
+});
+
+describe("holoRainbow", () => {
+  it("runs red to green to magenta, darkened to 0.8", () => {
+    const close = (a: number[], b: number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 4));
+    close(holoRainbow(0), [0.8, 0.2, 0.2]);
+    close(holoRainbow(1 / (3 * 0.83)), [0.2, 0.8, 0.2]);
+    close(holoRainbow(2 / (3 * 0.83)), [0.2, 0.2, 0.8]);
+    close(holoRainbow(-1), holoRainbow(0));
+    close(holoRainbow(2), holoRainbow(1));
+    const [r, g, b] = holoRainbow(1);
+    expect(r).toBeGreaterThan(g);
+    expect(b).toBeGreaterThan(g);
+  });
+});
+
+describe("holoSweep", () => {
+  it("moves the band from above the frame to below it every 4 s", () => {
+    expect(holoSweep(0)).toBeCloseTo(-0.2, 6);
+    expect(holoSweep(2000)).toBeCloseTo(0.5, 6);
+    expect(holoSweep(3000)).toBeCloseTo(0.85, 6);
+    expect(holoSweep(4000)).toBeCloseTo(-0.2, 6);
+    expect(holoSweep(6000)).toBeCloseTo(0.5, 6);
+  });
+});
+
+describe("holoGlitch", () => {
+  it("is on only for the first 120 ms of each 2.6 s cycle", () => {
+    expect(holoGlitch(0, 1280, 720)).not.toBeNull();
+    expect(holoGlitch(119, 1280, 720)).not.toBeNull();
+    expect(holoGlitch(120, 1280, 720)).toBeNull();
+    expect(holoGlitch(2599, 1280, 720)).toBeNull();
+    expect(holoGlitch(2600, 1280, 720)).not.toBeNull();
+  });
+
+  it("holds one thin line per cycle, inside its bounds", () => {
+    for (let cycle = 0; cycle < 40; cycle++) {
+      const g = holoGlitch(cycle * 2600 + 10, 1280, 720)!;
+      expect(holoGlitch(cycle * 2600 + 100, 1280, 720)).toEqual(g);
+      expect(g.h).toBeCloseTo(0.012 * 720, 6);
+      expect(g.y).toBeGreaterThanOrEqual(0.15 * 720);
+      expect(g.y).toBeLessThanOrEqual(0.9 * 720);
+      expect(Math.abs(g.dx)).toBeGreaterThanOrEqual(0.01 * 1280);
+      expect(Math.abs(g.dx)).toBeLessThanOrEqual(0.02 * 1280);
+    }
+    const sides = new Set(Array.from({ length: 40 }, (_, c) => Math.sign(holoGlitch(c * 2600, 1280, 720)!.dx)));
+    expect(sides).toEqual(new Set([-1, 1]));
+    expect(holoGlitch(0, 1280, 720)!.y).not.toBe(holoGlitch(2600, 1280, 720)!.y);
+  });
+});
+
+describe("holoBytes", () => {
+  it("packs confidence and the two bands as RGBA8", () => {
+    const out = holoBytes(new Float32Array([0, 0.5, 1]), new Float32Array([1, 0, 0.25]), new Float32Array([0, 1, 0.75]));
+    expect([...out]).toEqual([0, 255, 0, 255, 128, 0, 255, 255, 255, 64, 191, 255]);
+  });
+
+  it("reuses a buffer of the right size", () => {
+    const buf = new Uint8Array(4);
+    expect(holoBytes(new Float32Array([1]), new Float32Array([0]), new Float32Array([0]), buf)).toBe(buf);
+  });
+});
+
+describe("HOLO", () => {
+  it("holds the look's constants", () => {
+    expect(HOLO).toEqual({
+      dim: 0.6, dimColor: [14 / 255, 18 / 255, 50 / 255], trace: 0.15, green: [60 / 255, 1, 140 / 255], tint: 0.12,
+      colour: 0.4, colourFrom: 0.3, scan: 0.1, scanPeriod: 1 / 240, sweep: 0.12, sweepWidth: 0.04, rim: 0.5, rimReach: 0.006,
+    });
   });
 });

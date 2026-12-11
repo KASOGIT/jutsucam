@@ -1,5 +1,6 @@
 import type { Point } from "./blade";
 import type { Box } from "./clones";
+import { mulberry32 } from "./random";
 import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
 
 export type Spot = { x: number; y: number; size: number };
@@ -89,4 +90,67 @@ export function edgeBand(mask: Float32Array, w: number, h: number, seed: number,
     }
   }
   return band;
+}
+
+// The GL look (see the hologram pass in compositor.ts): colours 0 to 1, lengths as shares of the frame height.
+export const HOLO = {
+  dim: 0.6,
+  dimColor: [14 / 255, 18 / 255, 50 / 255],
+  trace: 0.15,
+  green: [60 / 255, 1, 140 / 255],
+  tint: 0.12,
+  colour: 0.4,
+  colourFrom: 0.3,
+  scan: 0.1,
+  scanPeriod: 1 / 240,
+  sweep: 0.12,
+  sweepWidth: 0.04,
+  rim: 0.5,
+  rimReach: 0.006,
+};
+
+const MORPH_MS = 1500;
+const SWEEP_MS = 4000;
+const GLITCH_EVERY_MS = 2600;
+const GLITCH_MS = 120;
+
+// The edge's spikes reshape slowly: two seeds crossfaded over 1.5 s, so the outline never jumps.
+export function edgeMorph(tMs: number): { seedA: number; seedB: number; k: number } {
+  const seedA = Math.floor(tMs / MORPH_MS);
+  const x = tMs / MORPH_MS - seedA;
+  return { seedA, seedB: seedA + 1, k: x * x * (3 - 2 * x) };
+}
+
+// A soft spectrum across the person, red through green and blue toward magenta, kept dark.
+export function holoRainbow(u: number): [number, number, number] {
+  const v = 0.83 * Math.min(1, Math.max(0, u));
+  const c = (phase: number) => 0.8 * (0.5 + 0.5 * Math.cos(2 * Math.PI * (v - phase)));
+  return [c(0), c(1 / 3), c(2 / 3)];
+}
+
+// The sweep band's centre as a share of the frame height: from above the frame to below it every 4 s.
+export function holoSweep(tMs: number): number {
+  return -0.2 + (1.4 * (((tMs % SWEEP_MS) + SWEEP_MS) % SWEEP_MS)) / SWEEP_MS;
+}
+
+// One thin line of the hologram slips sideways for 120 ms every 2.6 s; null the rest of the time.
+export function holoGlitch(tMs: number, width: number, height: number): { y: number; h: number; dx: number } | null {
+  const cycle = Math.floor(tMs / GLITCH_EVERY_MS);
+  if (tMs - cycle * GLITCH_EVERY_MS >= GLITCH_MS) return null;
+  const rand = mulberry32(cycle);
+  const y = (0.15 + 0.75 * rand()) * height;
+  const side = rand() < 0.5 ? -1 : 1;
+  return { y, h: 0.012 * height, dx: side * (0.01 + 0.01 * rand()) * width };
+}
+
+// The pass's mask at mask size: confidence in R, the edge band at the two morph seeds in G and B.
+export function holoBytes(conf: Float32Array, bandA: Float32Array, bandB: Float32Array, out?: Uint8Array): Uint8Array {
+  const bytes = out && out.length === conf.length * 4 ? out : new Uint8Array(conf.length * 4);
+  for (let i = 0; i < conf.length; i++) {
+    bytes[i * 4] = Math.round(conf[i] * 255);
+    bytes[i * 4 + 1] = Math.round(bandA[i] * 255);
+    bytes[i * 4 + 2] = Math.round(bandB[i] * 255);
+    bytes[i * 4 + 3] = 255;
+  }
+  return bytes;
 }

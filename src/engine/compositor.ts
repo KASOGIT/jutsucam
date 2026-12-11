@@ -1,5 +1,6 @@
 import { RIBBON, type VortexParams } from "../core/vortex";
 import { EMBER, EMBER_PEAK, GENJUTSU, REVEAL } from "../core/dissolve";
+import { HOLO } from "../core/hologram";
 import { GRID_COLUMNS, GRID_ROWS, type Gain } from "../core/plateMatch";
 import { BOLT_FLOATS } from "../core/boltShape";
 import { FIRE_FLOATS, FIRE_RAMP, type FireLight } from "../core/fireShape";
@@ -382,6 +383,75 @@ void main() {
   color = vec4(c, 1.0);
 }`;
 
+// Hologram, opaque, over the scene (see HOLO in src/core/hologram.ts): the room dims, the person becomes
+// a dark hollow projection (camera trace, green tint, rainbow fading in downward, scanlines, a sweep band
+// and an inner rim), with a jagged edge split into green and rainbow, then the overlay (clouds, eyes).
+// The mask holds confidence in R and the edge band at two seeds in G and B; mask and overlay hold row 0
+// at the top. A glitch line reads the hologram shifted sideways; the room stays put.
+const HOLO_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D scene;
+uniform sampler2D over;
+uniform sampler2D mask;
+uniform vec2 viewport;
+uniform float flip;
+uniform vec4 holo;
+uniform vec4 box;
+uniform vec4 glitch;
+uniform float overOn;
+out vec4 color;
+${POST}
+const vec3 GREEN = ${vec3(HOLO.green)};
+vec3 rainbow(float u) {
+  float v = 0.83 * clamp(u, 0.0, 1.0);
+  return 0.8 * (0.5 + 0.5 * cos(6.2831853 * (v - vec3(0.0, 1.0 / 3.0, 2.0 / 3.0))));
+}
+float conf(vec2 p) { return texture(mask, p / viewport).r; }
+float band(vec2 p) {
+  vec4 m = texture(mask, p / viewport);
+  return mix(m.g, m.b, holo.z);
+}
+void main() {
+  ivec2 size = textureSize(scene, 0);
+  ivec2 q = ivec2(int(gl_FragCoord.x), flip > 0.0 ? size.y - 1 - int(gl_FragCoord.y) : int(gl_FragCoord.y));
+  vec2 p = vec2(q) + 0.5;
+  vec3 c = texelFetch(scene, q, 0).rgb;
+  // holo = (level, split shift, morph, sweep centre); box = the person box, 0 to 1; glitch = (y, h, dx, on).
+  float level = holo.x;
+  vec3 room = mix(c, ${vec3(HOLO.dimColor)}, ${HOLO.dim.toFixed(2)} * level);
+  vec2 h = p;
+  if (glitch.w > 0.5 && p.y >= glitch.x && p.y < glitch.x + glitch.y) h.x -= glitch.z;
+  vec2 uv = h / viewport;
+  float a = smoothstep(0.4, 0.6, conf(h));
+  vec3 cam = texelFetch(scene, ivec2(clamp(int(h.x), 0, size.x - 1), q.y), 0).rgb;
+  bool hasBox = box.z > box.x && box.w > box.y;
+  float u = hasBox ? (uv.x - box.x) / (box.z - box.x) : 0.0;
+  vec3 body = mix(vec3(0.0), cam, ${HOLO.trace.toFixed(2)});
+  body = mix(body, GREEN, ${HOLO.tint.toFixed(2)});
+  if (hasBox) {
+    float from = box.y + ${HOLO.colourFrom.toFixed(2)} * (box.w - box.y);
+    body = mix(body, rainbow(u), ${HOLO.colour.toFixed(2)} * clamp((uv.y - from) / max(1e-4, box.w - from), 0.0, 1.0));
+  }
+  body *= 1.0 - ${HOLO.scan.toFixed(2)} * (0.5 + 0.5 * sin(6.2831853 * p.y / (${HOLO.scanPeriod.toFixed(6)} * viewport.y)));
+  float sw = (p.y / viewport.y - holo.w) / ${HOLO.sweepWidth.toFixed(3)};
+  body += GREEN * ${HOLO.sweep.toFixed(2)} * exp(-sw * sw);
+  float r = ${HOLO.rimReach.toFixed(4)} * viewport.y;
+  float b = 0.25 * (conf(h + vec2(r, 0.0)) + conf(h - vec2(r, 0.0)) + conf(h + vec2(0.0, r)) + conf(h - vec2(0.0, r)));
+  body += GREEN * ${HOLO.rim.toFixed(2)} * a * clamp(2.5 * (1.0 - b), 0.0, 1.0);
+  float eg = band(h - vec2(holo.y, 0.0));
+  float er = hasBox ? band(h + vec2(holo.y, 0.0)) : 0.0;
+  vec3 edge = GREEN * eg + rainbow(u) * er;
+  float alpha = min(1.0, a + max(eg, er));
+  vec3 layer = body * a + edge + grain(gl_FragCoord.xy) * alpha;
+  c = room * (1.0 - level * alpha) + level * layer;
+  if (overOn > 0.5) {
+    vec4 o = texture(over, uv);
+    float k = a * level;
+    c = c * (1.0 - o.a * k) + o.rgb * k;
+  }
+  color = vec4(c, 1.0);
+}`;
+
 // The fire's light: dst + dst * colour, so it warms what is there instead of washing it out.
 const LIGHT_FRAGMENT = `#version 300 es
 precision highp float;
@@ -681,6 +751,22 @@ export type RevealFrame = {
   atmosphere: number;
 };
 
+// This frame's hologram: the mask bytes (holoBytes, at mask size), the overlay (clouds and eyes, null
+// without a face), the level, the split shift in pixels, the morph between the two bands, the sweep
+// centre (share of the height), the eased person box (0 to 1) and the glitch line in pixels.
+export type HoloFrame = {
+  mask: Uint8Array;
+  maskWidth: number;
+  maskHeight: number;
+  over: OffscreenCanvas | null;
+  level: number;
+  shift: number;
+  morph: number;
+  sweep: number;
+  box: { x0: number; y0: number; x1: number; y1: number } | null;
+  glitch: { y: number; h: number; dx: number } | null;
+};
+
 export function createCompositor(onLost: () => void) {
   const canvas = new OffscreenCanvas(1, 1);
   // Opaque: the output is a camera frame, and readPixels then returns alpha 255.
@@ -725,10 +811,16 @@ export function createCompositor(onLost: () => void) {
   const uv = at(vortexProgram, ["room", "person", "over", "viewport", "flip", "pivot", "roomA", "wave", "personA", "flags", "core", "post"]);
   const revealProgram = link(gl, BASE_VERTEX, REVEAL_FRAGMENT);
   const ur = at(revealProgram, ["scene", "plate", "mask", "viewport", "flip", "reveal", "gains", "post"]);
+  const holoProgram = link(gl, BASE_VERTEX, HOLO_FRAGMENT);
+  const uh = at(holoProgram, ["scene", "over", "mask", "viewport", "flip", "holo", "box", "glitch", "overOn", "post"]);
   const revealPlateTex = texture(gl, gl.LINEAR);
   const revealMaskTex = texture(gl, gl.LINEAR);
   let revealPlate: OffscreenCanvas | null = null;
   let revealMaskSize = "";
+  const holoMaskTex = texture(gl, gl.LINEAR);
+  const holoOverTex = texture(gl, gl.LINEAR);
+  let holoMaskSize = "";
+  let holoOverSize = "";
   const gainData = new Float32Array(GRID_COLUMNS * GRID_ROWS * 3);
   const roomTex = texture(gl, gl.LINEAR);
   const personTex = texture(gl, gl.LINEAR);
@@ -1024,6 +1116,7 @@ export function createCompositor(onLost: () => void) {
   let queued = 0;
   let vortexFrame: VortexFrame | null = null;
   let revealFrame: RevealFrame | null = null;
+  let holoFrame: HoloFrame | null = null;
   let boltQueue = new Float32Array(0);
   let boltQueued = 0;
   let fireQueue = new Float32Array(32 * FIRE_FLOATS);
@@ -1066,6 +1159,9 @@ export function createCompositor(onLost: () => void) {
     // overlay canvases (each null when absent), the warp parameters, the dot and the ms since the cast began.
     vortex(next: VortexFrame) {
       vortexFrame = next;
+    },
+    holo(next: HoloFrame) {
+      holoFrame = next;
     },
     reveal(next: RevealFrame) {
       revealFrame = next;
@@ -1115,6 +1211,8 @@ export function createCompositor(onLost: () => void) {
       vortexFrame = null;
       const rf = revealFrame;
       revealFrame = null;
+      const hf = holoFrame;
+      holoFrame = null;
       const bolts = boltQueued;
       boltQueued = 0;
       const fires = fireQueued;
@@ -1202,6 +1300,47 @@ export function createCompositor(onLost: () => void) {
         gl.uniform3fv(ur.gains, gainData);
         // Grain only: the plate is a camera image, already at the camera's levels.
         gl.uniform4f(ur.post, 0, 1, amplitude, seed);
+        gl.bindVertexArray(baseVao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindVertexArray(null);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+      // The scene is still bound on unit 0: the hologram reads it and covers the whole frame.
+      if (plan.layers.includes("holo") && hf && plan.base === "scene") {
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, holoMaskTex);
+        const size = `${hf.maskWidth}x${hf.maskHeight}`;
+        if (size === holoMaskSize) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, hf.maskWidth, hf.maskHeight, gl.RGBA, gl.UNSIGNED_BYTE, hf.mask);
+        else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, hf.maskWidth, hf.maskHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, hf.mask);
+        holoMaskSize = size;
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, holoOverTex);
+        if (hf.over) {
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+          const overSize = `${hf.over.width}x${hf.over.height}`;
+          if (overSize === holoOverSize) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, hf.over);
+          else upload(gl, hf.over);
+          holoOverSize = overSize;
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        }
+        gl.useProgram(holoProgram);
+        gl.uniform1i(uh.scene, 0);
+        gl.uniform1i(uh.over, 1);
+        gl.uniform1i(uh.mask, 2);
+        gl.uniform2f(uh.viewport, width, height);
+        gl.uniform1f(uh.flip, flip);
+        gl.uniform4f(uh.holo, hf.level, hf.shift, hf.morph, hf.sweep);
+        const bx = hf.box;
+        gl.uniform4f(uh.box, bx?.x0 ?? 0, bx?.y0 ?? 0, bx?.x1 ?? 0, bx?.y1 ?? 0);
+        const gx = hf.glitch;
+        gl.uniform4f(uh.glitch, gx?.y ?? 0, gx?.h ?? 0, gx?.dx ?? 0, gx ? 1 : 0);
+        gl.uniform1f(uh.overOn, hf.over ? 1 : 0);
+        // Grain only: the hologram is lit by its own colours, not the camera's levels.
+        gl.uniform4f(uh.post, 0, 1, amplitude, seed);
         gl.bindVertexArray(baseVao);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindVertexArray(null);
