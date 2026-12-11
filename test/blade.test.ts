@@ -204,3 +204,14 @@ describe("createAnchorSmoother hold", () => {
     expect(s.update(null, 1001)).toBeNull();
   });
 });
+
+describe("createBladeAnchor clasped", () => {
+  const palm = (x: number) => Array.from({ length: 21 }, (_, i) => ({ x: x + (i === 9 ? 0.01 : 0), y: 0.5 - (i === 9 ? 0.05 : 0) }));
+  it("reads clasped for two close hands, parted once they move apart", () => {
+    const a = createBladeAnchor();
+    a.update([palm(0.5), palm(0.51)], 1000, 1000, 0, false);
+    expect(a.clasped).toBe(true);
+    a.update([palm(0.2), palm(0.8)], 1000, 1000, 33, false);
+    expect(a.clasped).toBe(false);
+  });
+});

@@ -88,9 +88,9 @@ const STRIKE_LIFE_MS = 500;
 
 export function strikeBolt(anchor: Anchor, dir: Point, width: number, height: number, seed: number): BoltSet {
   const rand = mulberry32(seed);
-  // Distance to the first frame edge along dir.
+  // Distance to the first frame edge along dir; at least 4 hand sizes, for a hand just past an edge pointing out.
   const edge = (p: number, d: number, size: number) => (d > 0 ? (size - p) / d : d < 0 ? -p / d : Infinity);
-  const len = Math.max(1, Math.min(edge(anchor.x, dir.x, width), edge(anchor.y, dir.y, height)));
+  const len = Math.max(4 * anchor.r, Math.min(edge(anchor.x, dir.x, width), edge(anchor.y, dir.y, height)));
   const start = { x: anchor.x, y: anchor.y };
   const points = displace(start, { x: anchor.x + dir.x * len, y: anchor.y + dir.y * len }, STRIKE_LEVELS, rand);
   const main = { points, widths: taper(points.length, STRIKE_WIDTH * anchor.r) };

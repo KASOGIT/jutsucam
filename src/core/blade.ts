@@ -136,6 +136,10 @@ export function createBladeAnchor() {
       if (!clasped) return bladeAnchor(hands, width, height);
       return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, r: (a.r + b.r) / 2 };
     },
+    // Whether the hands read as clasped (the seal), as of the last update.
+    get clasped() {
+      return clasped;
+    },
     reset() {
       clasped = true;
       aloneSinceMs = null;

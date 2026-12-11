@@ -151,6 +151,12 @@ describe("strikeBolt", () => {
     expect(slant.x).toBeCloseTo(250);
     expect(slant.y).toBeCloseTo(0);
   });
+  it("measures from the frame edge when the hand is just outside it", () => {
+    const tip = strikeBolt({ x: 420, y: 200, r: 20 }, { x: -1, y: 0 }, 400, 300, 5).main.points[64];
+    expect(tip.x).toBeCloseTo(0);
+    const out = strikeBolt({ x: 420, y: 200, r: 20 }, { x: 1, y: 0 }, 400, 300, 5).main;
+    expect(Math.hypot(out.points[64].x - 420, out.points[64].y - 200)).toBeGreaterThan(1);
+  });
   it("tapers from 0.12 hand sizes to 0.3 of that", () => {
     const { main } = strikeBolt(hand, { x: 1, y: 0 }, 400, 300, 5);
     expect(main.widths[0]).toBeCloseTo(2.4);

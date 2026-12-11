@@ -100,6 +100,7 @@ let boltSeed0 = 0;
 // The throw: pointing held charges it; each strike runs from where the hand was when it went off.
 const throwCharge = createThrowCharge();
 let strikes: { from: Anchor; dir: Point; born: number; seed: number }[] = [];
+let throwAim: Point | null = null;
 let fps = createFpsCounter();
 // Undefined until tried; null without WebGL2 or after a context loss (2D output, no sprites).
 let compositor: Compositor | null | undefined;
@@ -610,6 +611,7 @@ function resetBlade() {
   boltSeed0 = (Math.random() * 2 ** 31) >>> 0;
   throwCharge.reset();
   strikes = [];
+  throwAim = null;
 }
 
 const SPARK_EVERY_MS = 40;
@@ -696,7 +698,7 @@ function readBladeScene(frame: VideoFrame, t: number, step: BladeStep) {
   bladeFace = { x: ((x0 + x1) / 2) * width, y: ((y0 + y1) / 2) * height, r: ((x1 - x0) / 2) * width };
 }
 
-function drawBlade(frame: VideoFrame, t: number, step: BladeStep, hands: NormalizedLandmark[][], gesture: boolean, ending: boolean) {
+function drawBlade(frame: VideoFrame, t: number, step: BladeStep, hands: NormalizedLandmark[][], gesture: boolean, lit: boolean, ending: boolean) {
   const cfg = settings.jutsus.lightningBlade;
   const { width, height } = canvas;
   boltCount = 0;
@@ -724,12 +726,14 @@ function drawBlade(frame: VideoFrame, t: number, step: BladeStep, hands: Normali
   }
   const anchor = bladeAnchorSmooth.update(bladeHands.update(hands, width, height, t, gesture), t, ending);
   shownBlade = { step, hand: anchor !== null };
-  // Pointing with the blade fully lit charges a throw along the finger.
+  // Pointing with the blade fully lit and the hands parted (never the seal) charges a throw along the finger.
   let aim: Point | null = null;
-  if (anchor && step.power >= 1) {
+  if (anchor && lit && !gesture && !bladeHands.clasped) {
     for (const hand of hands) aim ??= pointingDir(hand, width, height);
   }
+  if (aim) throwAim = aim;
   const { charge, fired } = throwCharge.update(aim, t);
+  const lean = charge > 0 ? throwAim : null;
   if (anchor && fired) {
     strikes.push({ from: { ...anchor }, dir: fired, born: t, seed: (Math.random() * 2 ** 31) >>> 0 });
     for (const spark of throwSparks(anchor, fired, THROW_SPARKS, Math.random)) sparks.push({ spark, born: t });
@@ -737,7 +741,7 @@ function drawBlade(frame: VideoFrame, t: number, step: BladeStep, hands: Normali
   if (anchor && step.power > 0) {
     if (cfg.faceLight && bladeFace && bladeMasked) drawFaceLight(anchor, bladeFace, step.power);
     // While charging it sputters: bolts show on some frames only, more often as it builds.
-    if (step.power >= 1 || Math.random() < step.power * 2) drawBolts(anchor, t, step.power, aim);
+    if (step.power >= 1 || Math.random() < step.power * 2) drawBolts(anchor, t, step.power, lean);
     const flicker = 0.85 + 0.15 * Math.sin(t / 23);
     const radius = anchor.r * 1.2 * step.power * (1 + 0.5 * charge);
     ctx.save();
@@ -3552,7 +3556,7 @@ function draw(frame: VideoFrame, t: number) {
     drawClones(frame, t, step);
     drawPuffs(step);
   } else if (latched === "lightningBlade") {
-    drawBlade(frame, t, bladeStep, hands, gesture !== null, state === "REAPPEAR");
+    drawBlade(frame, t, bladeStep, hands, gesture !== null, state === "VANISHED", state === "REAPPEAR");
   } else if (latched === "substitution") {
     drawSubstitution(frame, t, state, subStep);
   } else if (latched === "fireball") {
