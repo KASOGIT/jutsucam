@@ -2,7 +2,7 @@ import type { CrowFrame } from "./crows";
 import { VANISH_MS } from "./vanishStateMachine";
 
 // A black feather in pixels, y down, falling from where the dissolve front broke the body.
-export type Feather = { x0: number; y0: number; birthMs: number; fall: number; sway: number; swayPhase: number; spin: number; angle0: number; size: number; variant: number };
+export type Feather = { x0: number; y0: number; birthMs: number; fall: number; sway: number; swayPhase: number; spin: number; angle0: number; size: number; variant: number; pop: number; flip0: number; flipRate: number };
 
 export const FEATHER_COUNT = 300;
 const LIFE_MS = 2500;
@@ -36,6 +36,9 @@ export function spawnFeathers(points: { x: number; y: number }[], birthsMs: numb
     angle0: rand() * Math.PI * 2,
     size: (MIN_SIZE_720 + SIZE_RANGE_720 * rand()) * k,
     variant: rand() < 0.5 ? 0 : 1,
+    pop: 0,
+    flip0: 0,
+    flipRate: 0,
   }));
 }
 

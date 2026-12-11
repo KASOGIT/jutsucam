@@ -104,3 +104,7 @@ export function crowFrontOutline(frame: number): CrowOutline {
   wing.push({ x: -span * 0.45, y: lift * 0.45 + BODY * 0.2 }, { x: -BODY * 0.2, y: BODY * 0.15 });
   return { body: FRONT_BODY, wings: [wing, mirrorX(wing)] };
 }
+
+export function crowBackOutline(frame: number): CrowOutline {
+  return crowFrontOutline(frame);
+}

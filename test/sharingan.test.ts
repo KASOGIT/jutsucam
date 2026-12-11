@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createTomoeSpin, pinwheelBlades, sharinganEyes, spinRate, tomoePoints } from "../src/core/sharingan";
+import { createTomoeSpin, irisSpecular, pinwheelBlades, sharinganEyes, spinRate, tomoePoints } from "../src/core/sharingan";
 
 type P = { x: number; y: number };
 const RIGHT_CONTOUR = [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7];
@@ -155,5 +155,21 @@ describe("pinwheelBlades", () => {
       expect(p.x).toBeCloseTo(blades[1][i].x);
       expect(p.y).toBeCloseTo(blades[1][i].y);
     });
+  });
+});
+
+describe("irisSpecular", () => {
+  it("puts a main highlight up-left and a small one down-right, fixed to the eye", () => {
+    const [main, small] = irisSpecular({ x: 100, y: 50, radius: 10, alpha: 0.8, contour: [] });
+    expect(main.x).toBeCloseTo(96.5);
+    expect(main.y).toBeCloseTo(46);
+    expect(main.rx).toBeCloseTo(2);
+    expect(main.ry).toBeCloseTo(1.3);
+    expect(main.alpha).toBeCloseTo(0.6);
+    expect(small.x).toBeCloseTo(103);
+    expect(small.y).toBeCloseTo(53.5);
+    expect(small.rx).toBeCloseTo(0.8);
+    expect(small.ry).toBeCloseTo(0.6);
+    expect(small.alpha).toBeCloseTo(0.28);
   });
 });

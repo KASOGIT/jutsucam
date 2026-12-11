@@ -203,3 +203,21 @@ export function blurAlpha(rgba: Uint8ClampedArray, width: number, height: number
   }
   return res;
 }
+
+export function revealFront(_s: number): { front: number; whole: number } {
+  return { front: 0, whole: 0 };
+}
+
+export function revealBytes(times: Float32Array, _mask: Float32Array, out?: Uint8Array): Uint8Array {
+  return out ?? new Uint8Array(times.length * 4);
+}
+
+export const EMBER: [number, [number, number, number]][] = [];
+
+export function emberAt(_f: number, _cover: number): number {
+  return 0;
+}
+
+export function genjutsuGrade(rgb: [number, number, number], _a: number, _d: number): [number, number, number] {
+  return [0, 0, 0];
+}

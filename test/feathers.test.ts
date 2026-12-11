@@ -6,7 +6,7 @@ const seq = (...values: number[]) => {
   return () => values[Math.min(i++, values.length - 1)];
 };
 const feather = (over: Partial<Feather> = {}): Feather => ({
-  x0: 100, y0: 200, birthMs: 500, fall: 90, sway: 20, swayPhase: 0, spin: 2, angle0: 0, size: 14, variant: 0, ...over,
+  x0: 100, y0: 200, birthMs: 500, fall: 90, sway: 20, swayPhase: 0, spin: 2, angle0: 0, size: 14, variant: 0, pop: 0, flip0: 0.5, flipRate: 4, ...over,
 });
 
 describe("spawnFeathers", () => {
@@ -42,6 +42,23 @@ describe("spawnFeathers", () => {
     expect([hi.fall, hi.sway, hi.size, hi.spin, hi.variant]).toEqual([120, 24, 18, 4, 1]);
   });
 
+  it("draws pop and flip within their ranges", () => {
+    const [lo] = spawnFeathers([{ x: 0.5, y: 0.5 }], [0], 1280, 720, seq(0));
+    const [hi] = spawnFeathers([{ x: 0.5, y: 0.5 }], [0], 1280, 720, seq(1));
+    expect([lo.pop, lo.flip0, lo.flipRate]).toEqual([-40, 0, -3]);
+    expect([hi.pop, hi.flipRate]).toEqual([100, 7]);
+    expect(hi.flip0).toBeCloseTo(2 * Math.PI);
+  });
+
+  it("makes every sixth feather large: 26 to 38 px at 720, slower, swaying more", () => {
+    const points = new Array(12).fill({ x: 0.5, y: 0.5 });
+    const lo = spawnFeathers(points, new Array(12).fill(0), 1280, 720, seq(0));
+    const hi = spawnFeathers(points, new Array(12).fill(0), 1280, 720, seq(1));
+    expect([lo[5].size, lo[5].fall, lo[5].sway]).toEqual([26, 36, 12]);
+    expect([lo[11].size, hi[5].size, hi[11].size]).toEqual([26, 38, 38]);
+    expect([lo[4].size, lo[6].size]).toEqual([10, 10]);
+  });
+
   it("caps the count at 300", () => {
     expect(FEATHER_COUNT).toBe(300);
   });
@@ -70,8 +87,8 @@ describe("featherFrame", () => {
     expect(at(500.001).y).toBeCloseTo(200, 0);
     expect(at(1000).y).toBeGreaterThan(at(600).y);
     expect(at(2000).y).toBeGreaterThan(at(1000).y);
-    // 90 px/s for 1 s, give or take the sway.
-    expect(at(1500).y).toBeCloseTo(290, -1);
+    // Drag: 90 x (1 - 0.35 (1 - e^(-1 / 0.35))) after 1 s.
+    expect(at(1500).y).toBeCloseTo(200 + 90 * (1 - 0.35 * (1 - Math.exp(-1 / 0.35))), 3);
   });
 
   it("starts on its point in x too, whatever its sway phase", () => {
@@ -95,10 +112,26 @@ describe("featherFrame", () => {
     expect(featherFrame(feather(), 500 + 2490)!.alpha).toBeLessThan(0.05);
   });
 
-  it("uses atlas cells 12 and 13, after the 12 crow frames, by its shape, without roll", () => {
+  it("uses atlas cells 12 and 13, after the 12 crow frames, by its shape", () => {
     expect(featherFrame(feather({ variant: 0 }), 800)!.frame).toBe(12);
     expect(featherFrame(feather({ variant: 1 }), 800)!.frame).toBe(13);
     expect(featherFrame(feather(), 800)!.size).toBe(14);
-    expect(featherFrame(feather(), 800)!.roll).toBe(0);
+  });
+
+  it("flips: roll turns from flip0 at flipRate rad/s", () => {
+    expect(featherFrame(feather(), 500.001)!.roll).toBeCloseTo(0.5, 2);
+    expect(featherFrame(feather(), 1500)!.roll).toBeCloseTo(4.5);
+  });
+
+  it("speeds up from rest toward its fall speed", () => {
+    const y = (ms: number) => featherFrame(feather({ sway: 0 }), ms)!.y;
+    expect(y(600) - y(500.001)).toBeLessThan(90 * 0.1 * 0.5);
+    expect((y(2900) - y(2800)) / 0.1).toBeCloseTo(90, -1);
+  });
+
+  it("pops outward and slows to a stop sideways", () => {
+    const x = (ms: number) => featherFrame(feather({ sway: 0, pop: 80 }), ms)!.x;
+    expect(x(1500)).toBeCloseTo(100 + 80 * 0.35 * (1 - Math.exp(-1 / 0.35)), 3);
+    expect(x(2900) - x(2800)).toBeLessThan(1);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atlasCell, ATLAS_COLUMNS, CROW_GUTTER, crowFrontOutline, crowOutline, wingPose, type Point } from "../src/core/crowShape";
+import { atlasCell, ATLAS_COLUMNS, CROW_GUTTER, crowBackOutline, crowFrontOutline, crowOutline, wingPose, type Point } from "../src/core/crowShape";
 
 const all = (o: { body: Point[]; wings: Point[][] }) => [...o.body, ...o.wings.flat()];
 const extent = (pts: Point[], k: "x" | "y") => Math.max(...pts.map((p) => p[k])) - Math.min(...pts.map((p) => p[k]));
@@ -7,8 +7,9 @@ const extent = (pts: Point[], k: "x" | "y") => Math.max(...pts.map((p) => p[k]))
 const LIMIT = 0.5 - 16 / 256;
 
 describe("atlasCell", () => {
-  it("lays cells out row by row in a 4-column grid", () => {
-    expect(ATLAS_COLUMNS).toBe(4);
+  it("lays cells out row by row, in a 5-column grid for the 19 cells", () => {
+    expect(ATLAS_COLUMNS).toBe(5);
+    expect(atlasCell(18, 5)).toEqual({ col: 3, row: 3 });
     expect(atlasCell(0, 4)).toEqual({ col: 0, row: 0 });
     expect(atlasCell(3, 4)).toEqual({ col: 3, row: 0 });
     expect(atlasCell(4, 4)).toEqual({ col: 0, row: 1 });
@@ -85,5 +86,21 @@ describe("crowFrontOutline", () => {
     const tipY = (f: number) => crowFrontOutline(f).wings[0].reduce((t, p) => (p.x < t.x ? p : t)).y;
     expect(tipY(0)).toBeLessThan(0);
     expect(tipY(2)).toBeGreaterThan(0);
+  });
+});
+
+describe("crowBackOutline", () => {
+  it("keeps the front wings, inside the gutter, with a tail fanned below the body", () => {
+    const front = crowFrontOutline(0);
+    const frontLow = Math.max(...front.body.map((p) => p.y));
+    for (let f = 0; f < 4; f++) {
+      const o = crowBackOutline(f);
+      expect(o.wings).toEqual(crowFrontOutline(f).wings);
+      for (const p of all(o)) {
+        expect(Math.abs(p.x)).toBeLessThanOrEqual(LIMIT + 1e-9);
+        expect(Math.abs(p.y)).toBeLessThanOrEqual(LIMIT + 1e-9);
+      }
+      expect(Math.max(...o.body.map((p) => p.y))).toBeGreaterThan(frontLow * 1.2);
+    }
   });
 });

@@ -72,3 +72,9 @@ export function pinwheelBlades(x: number, y: number, radius: number, angle: numb
     return [...outer, ...inner.reverse().slice(1)];
   });
 }
+
+export type Specular = { x: number; y: number; rx: number; ry: number; alpha: number };
+
+export function irisSpecular(_eye: SharinganEye): Specular[] {
+  return [];
+}

@@ -40,6 +40,7 @@ export function createGainTracker() {
       if (measure) gain = gain.map((g, c) => g + EASE * (measure[c] - g)) as Gain;
       return gain;
     },
+    begin() {},
     reset() {
       gain = [1, 1, 1];
     },
@@ -54,4 +55,22 @@ export function applyGain(src: Uint8ClampedArray, gain: Gain, out = new Uint8Cla
     out[i + 3] = src[i + 3];
   }
   return out;
+}
+
+export function backgroundGainGrid(_frame: Uint8ClampedArray, _plate: Uint8ClampedArray, _confidence: Float32Array, _width: number, _height: number): Gain[] | null {
+  return null;
+}
+
+export function createGainGrid() {
+  return {
+    update(_measure: Gain[] | null): Gain[] {
+      return [];
+    },
+    begin() {},
+    reset() {},
+  };
+}
+
+export function easeGrid(shown: Gain[], _target: Gain[], _dtMs: number): Gain[] {
+  return shown;
 }
