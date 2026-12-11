@@ -76,6 +76,21 @@ Design A (chosen over camera texture plus effect layers, which breaks every back
 - Effort: 4 days, plus 1 if readback needs a PBO.
 - Risk: buffer transport adds an upload (about 1 to 2 ms) and a synchronous readback (about 2 to 6 ms) every frame, estimates, for no visual gain in stage 1. Measure `gl avg` first.
 
+## Spec (literals, G3 stage 2)
+Decision, developer 2026-12-11: background matte in GL plus a CPU guided upsample for the cut-outs ("Matte + CPU upsample"). Under design A every effect blends on the 2D canvas, so GL owns the person-over-backdrop composite only on frames where nothing draws after the backdrop; the jutsus' own edges are fixed at their stage 4 port. No sharing of MediaPipe's GL context: coefficients come from the CPU mask (deviation from stage 2 as first written).
+
+Part 1, CPU guided upsample (fast guided filter, He et al.):
+- `src/core/guidedMask.ts`:
+  - `lumaOf(rgba, out?)`: Float32 0..1, Rec. 601 (0.299, 0.587, 0.114).
+  - `guidedCoefficients(mask, luma, width, height, radius = 2, eps = 0.001, out?)`: box means with edge-truncated windows; a = cov(I, p) / (var(I) + eps), b = mean(p) - a mean(I); returns box-averaged (A, B) interleaved, length 2 x width x height.
+  - `guidedUpsample(coef, width, height, fineLuma, fineWidth, fineHeight, out?)`: A and B bilinear at fine pixel centres, alpha = A I + B; RGBA white with that alpha, clamped.
+- Worker: fine luma from the frame at 640 x 360 (memoized per frame), coarse luma from `segInput`. The background picture cut-out and the clone, hologram and reaper cut-outs draw the 640 x 360 matte instead of the 256 px mask (backdrop drops its blur pass). Dissolve, vortex, chakra and hologram edge band stay on the mask.
+- `matte avg` in `report`; above 4 ms a frame (`MATTE_LITE_MS`) the session goes back to the 256 px mask: `matte over 4 ms a frame: coarse mask`.
+
+Part 2, GL background matte and light wrap: on frames where the plan is `person` and no jutsu draws, the compositor composites camera over backdrop with the coefficients as a texture (alpha = A I + B at full res) and wraps a blurred backdrop onto the edge. Specced after part 1 is measured in a call.
+
+Tests (`test/guidedMask.test.ts`): white, black and pure green luma; mask all 0 gives alpha 0 and all 1 gives 255; flat luma 0.5 and flat mask 0.3 give A 0, B 0.3; a 16 x 4 mask ramp from 1 at column 3 to 0 at column 10 (plain crossing at 6.5) with a luma step at column 8 moves the 0.5 crossing between columns 7 and 8, with a jump over 0.3; 2 x 2 coefficients to 4 x 4 keep a flat field flat; a 1 x 1 mask works.
+
 ## Spec (literals, option B)
 - `CROW_COUNT` 600 in three tiers by index, heroes last (drawn on top): 480 swarm 48 to 88 px, 100 mid 88 to 150 px, 20 hero 160 to 240 px at 720p, scaled by height.
 - Growth: swarm and mid 0.6x to 1.2x over the flight; heroes 0.5x to 1.8x at speed 0.3 to 0.6 widths per flight.
