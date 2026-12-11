@@ -137,3 +137,13 @@ export function maskOutline(landmarks: Point[]): Point[] {
     return down ? { x: p.x, y: p.y + down } : p;
   });
 }
+
+export type VortexParams = { roomR: number; roomTurn: number; roomAlpha: number; waveK: number; wavePhase: number; waveTurn: number; waveLight: number; personR: number; personTurn: number; pinch: number; shade: number; ribbons: number; core: number };
+
+export function vortexParams(_step: VortexStep, _tMs: number, _width: number, _height: number): VortexParams {
+  return { roomR: 0, roomTurn: 0, roomAlpha: 0, waveK: 0, wavePhase: 0, waveTurn: 0, waveLight: 0, personR: 0, personTurn: 0, pinch: 0, shade: 0, ribbons: 0, core: 0 };
+}
+
+export function roomSwirl(p: Point, _c: Point, _radius: number, _turn: number, _waveTurn: number, _waveK: number, _phase: number): Point {
+  return p;
+}

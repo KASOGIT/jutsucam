@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { autoEndMs } from "../src/core/fireball";
-import { createVortexController, maskOutline, pickPivot, ribbonAlpha, spiralPoints, twirl } from "../src/core/vortex";
+import { createVortexController, maskOutline, pickPivot, ribbonAlpha, roomSwirl, spiralPoints, twirl, vortexParams } from "../src/core/vortex";
 
 // Timeline from the plan: charge 1000 (mask in by 600); VANISH plate 0-200, twist and ribbons 200-1200, dot
 // 200-1500, lines 0-1800, blades 200-1600, swirl peak 1200 flat by 2100; VANISHED holds the room; REAPPEAR dot
@@ -220,5 +220,52 @@ describe("maskOutline", () => {
     expect(out[17].y).toBeCloseTo(99, 9);
     expect(out[19].y).toBeCloseTo(99, 9);
     expect(out[1].y).toBe(50);
+  });
+});
+
+describe("vortexParams", () => {
+  const step = { face: false, mask: 1, plate: 1, dark: 0.4, twist: 0.5, ribbons: 0.3, dot: 0.7, lines: 1, blades: 1, swirl: 0.2 };
+  it("scales the swirls to the frame diagonal and the step", () => {
+    const p = vortexParams(step, 1000, 300, 400);
+    expect(p.roomR).toBeCloseTo(375);
+    expect(p.roomTurn).toBeCloseTo(0.9);
+    expect(p.roomAlpha).toBeCloseTo(0.8);
+    expect(p.waveK).toBeCloseTo((2 * Math.PI) / 40);
+    expect(p.wavePhase).toBeCloseTo(6);
+    expect(p.waveTurn).toBeCloseTo(0.05);
+    expect(p.waveLight).toBeCloseTo(0.056);
+    expect(p.personR).toBeCloseTo(750);
+    expect(p.personTurn).toBeCloseTo(2 * Math.PI);
+    expect(p.pinch).toBeCloseTo(0.485);
+    expect(p.shade).toBeCloseTo(0.66);
+    expect(p.ribbons).toBe(0.3);
+    expect(p.core).toBe(0.7);
+  });
+  it("caps the room alpha at 1 and is still at rest", () => {
+    expect(vortexParams({ ...step, swirl: 0.5 }, 0, 300, 400).roomAlpha).toBe(1);
+    const rest = vortexParams({ ...step, swirl: 0, twist: 0, dark: 0 }, 0, 300, 400);
+    expect(rest.roomTurn).toBe(0);
+    expect(rest.personTurn).toBe(0);
+    expect(rest.pinch).toBe(0);
+    expect(rest.shade).toBe(1);
+  });
+});
+
+describe("roomSwirl", () => {
+  const c = { x: 100, y: 100 };
+  it("leaves the centre and points at or past the radius alone", () => {
+    expect(roomSwirl(c, c, 50, 3, 0.2, 0.1, 0)).toEqual(c);
+    expect(roomSwirl({ x: 150, y: 100 }, c, 50, 3, 0.2, 0.1, 0)).toEqual({ x: 150, y: 100 });
+  });
+  it("turns by a quarter of the angle at half the radius, keeping the distance", () => {
+    const q = roomSwirl({ x: 125, y: 100 }, c, 50, Math.PI, 0, 0.1, 0);
+    expect(q.x).toBeCloseTo(100 + 25 * Math.cos(Math.PI / 4));
+    expect(q.y).toBeCloseTo(100 + 25 * Math.sin(Math.PI / 4));
+  });
+  it("adds the wave: sin(r k - phase) times the wave turn", () => {
+    // r = 25, k = pi / 50: sin(pi / 2) = 1, so the turn is (0 + 2) / 4 = 0.5 rad.
+    const q = roomSwirl({ x: 125, y: 100 }, c, 50, 0, 2, Math.PI / 50, 0);
+    expect(q.x).toBeCloseTo(100 + 25 * Math.cos(0.5));
+    expect(q.y).toBeCloseTo(100 + 25 * Math.sin(0.5));
   });
 });

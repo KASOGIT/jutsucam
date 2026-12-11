@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compositePlan } from "../src/core/compositePlan";
 
 // A frame where the GPU matte could draw the person: everything set for it.
-const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame", emissive: false, fire: 0 } as const;
+const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame", emissive: false, fire: 0, vortex: false } as const;
 
 describe("compositePlan", () => {
   it("leaves from the 2D canvas without GL, sprites or not", () => {
@@ -54,5 +54,11 @@ describe("compositePlan", () => {
 
   it("has no fire layer without GL", () => {
     expect(compositePlan({ ...ready, gl: false, fire: 4 }).layers).toEqual(["base"]);
+  });
+
+  it("draws the vortex on the base, under the fire, bloom and sprites", () => {
+    expect(compositePlan({ ...ready, vortex: true }).layers).toEqual(["base", "vortex"]);
+    expect(compositePlan({ ...ready, vortex: true, fire: 2, emissive: true, sprites: 1 }).layers).toEqual(["base", "vortex", "fire", "bloom", "sprites"]);
+    expect(compositePlan({ ...ready, gl: false, vortex: true }).layers).toEqual(["base"]);
   });
 });
