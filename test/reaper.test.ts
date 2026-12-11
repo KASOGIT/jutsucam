@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canStart } from "../src/core/clones";
 import { autoEndMs } from "../src/core/fireball";
-import { createReaperController, reaperAnchors, soulPoint } from "../src/core/reaper";
+import { createReaperController, HOOD_WIDTH, REAPER, reaperAnchors, reaperLights, soulPoint } from "../src/core/reaper";
 
 // Timeline from the plan (round 3): charge 1000 (mood in, flames to half); VANISH demon in with its veil
 // open 0-600, beads 200-600, the hands reach 500-1000 and let go 1700-2000, soul pulled 1000-1900 and taken
@@ -208,5 +208,42 @@ describe("soulPoint", () => {
   it("clamps outside 0 to 1", () => {
     expect(soulPoint(chest, hood, -1)).toEqual(chest);
     expect(soulPoint(chest, hood, 2)).toEqual(hood);
+  });
+});
+
+describe("REAPER colours", () => {
+  it("holds the night, lift, soul, stream, flame colours and the vignette", () => {
+    const near = (got: readonly number[], want: number[]) => want.forEach((v, i) => expect(got[i]).toBeCloseTo(v / 255, 6));
+    near(REAPER.night, [150, 215, 215]);
+    near(REAPER.lift, [5, 15, 35]);
+    near(REAPER.soul, [40, 120, 255]);
+    near(REAPER.stream, [200, 235, 255]);
+    near(REAPER.flame, [230, 160, 210]);
+    expect(REAPER.vignette).toBe(0.45);
+  });
+});
+
+describe("reaperLights", () => {
+  const anchors = { chest: { x: 500, y: 400 }, hood: { x: 800, y: 150 }, veil: { x: 800, y: 300 }, height: 1000, side: 1 };
+  const step = (glow: number, flames: number) => ({ mood: 1, ghost: 1, veil: 1, flames, beads: 1, hands: 1, soul: 0.5, glow, drain: 0, body: 1 });
+
+  it("puts the soul light on the soul, 3 hood widths wide, at 0.6 of the glow", () => {
+    const l = reaperLights(step(0.5, 1), anchors, { x: 600, y: 250 }, 1280, 720);
+    expect(l.soul.x).toBe(600);
+    expect(l.soul.y).toBe(250);
+    expect(l.soul.r).toBeCloseTo(3 * HOOD_WIDTH * 1000, 6);
+    expect(l.soul.strength).toBeCloseTo(0.3, 6);
+  });
+
+  it("lights both frame sides from the flames, 0.35 of their level, a quarter of the width deep", () => {
+    const l = reaperLights(step(1, 0.5), anchors, { x: 0, y: 0 }, 1280, 720);
+    expect(l.flames.strength).toBeCloseTo(0.175, 6);
+    expect(l.flames.reach).toBeCloseTo(320, 6);
+  });
+
+  it("is dark without glow or flames", () => {
+    const l = reaperLights(step(0, 0), anchors, { x: 0, y: 0 }, 1280, 720);
+    expect(l.soul.strength).toBe(0);
+    expect(l.flames.strength).toBe(0);
   });
 });

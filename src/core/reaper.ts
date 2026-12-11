@@ -161,3 +161,12 @@ export function soulPoint(chest: Point, hood: Point, soul: number): Point {
   const c = t * t;
   return { x: a * chest.x + b * kx + c * hood.x, y: a * chest.y + b * ky + c * hood.y };
 }
+
+// The reaper's colours (0 to 1) and the vignette's depth at the corners.
+export const REAPER = { night: [0, 0, 0], lift: [0, 0, 0], soul: [0, 0, 0], stream: [0, 0, 0], flame: [0, 0, 0], vignette: 0 };
+
+export type ReaperLights = { soul: { x: number; y: number; r: number; strength: number }; flames: { strength: number; reach: number } };
+
+export function reaperLights(_step: ReaperStep, _anchors: ReaperAnchors, _soul: Point, _width: number, _height: number): ReaperLights {
+  return { soul: { x: 0, y: 0, r: 0, strength: -1 }, flames: { strength: -1, reach: 0 } };
+}
