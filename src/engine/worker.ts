@@ -183,7 +183,7 @@ let revealMaskSize = { width: 0, height: 0 };
 let revealQueued = false;
 const emberCanvas = new OffscreenCanvas(1, 1);
 const emberCtx = emberCanvas.getContext("2d")!;
-let emberPixels: Uint8ClampedArray<ArrayBuffer> | null = null;
+let emberImage: ImageData | null = null;
 const GAIN_STEP = 0.02;
 const GAIN_REBUILD_MS = 250;
 let plateBase: Uint8ClampedArray | null = null;
@@ -945,8 +945,8 @@ function drawAtmosphere(effect: Effect) {
   if (effect.lightning === null) boltOrigins = null;
   if (a <= 0 && effect.lightning === null) return;
   const start = performance.now();
-  // With the compositor the tint is in the reveal pass.
-  if (a > 0 && !compositor) {
+  // With the GL reveal the tint is in its pass.
+  if (a > 0 && !glReveal()) {
     ctx.save();
     ctx.globalCompositeOperation = "color";
     ctx.globalAlpha = 0.7 * a;
@@ -3282,6 +3282,9 @@ function reveal(frame: VideoFrame, t: number, effect: Effect) {
 
 // The GL reveal: queues the plate, the mask bytes and the genjutsu for the compositor, which draws them
 // over the scene. Nothing is queued while neither the plate nor the tint shows.
+// The opaque GL reveal would cover the debug overlay drawn on the 2D canvas, so the overlay keeps the 2D reveal.
+const glReveal = () => compositor !== null && !settings.debugOverlay;
+
 function revealGl(frame: VideoFrame, t: number, effect: Effect) {
   let plan = revealPlan(effect, hasPlate(), segmenter !== null);
   if (plan === "blend") {
@@ -3319,33 +3322,34 @@ function revealGl(frame: VideoFrame, t: number, effect: Effect) {
   revealQueued = true;
 }
 
-const emberColor = (e: number) => {
-  const [[, lo], [mid, m], [, hi]] = EMBER;
-  const k = e < mid ? e / mid : (e - mid) / (1 - mid);
-  const [a, b] = e < mid ? [lo, m] : [m, hi];
-  return a.map((c, i) => Math.round((c + (b[i] - c) * k) * 255));
-};
-
 // The ember band at mask size into the emissive canvas, so it blooms.
 function emberGlow(times: Float32Array, bytes: Uint8Array, s: number, width: number, height: number) {
   const g = glow();
   if (!g) return;
   const { front, whole } = revealFront(s);
   if (whole >= 1) return;
-  if (emberPixels?.length !== times.length * 4) emberPixels = new Uint8ClampedArray(times.length * 4);
+  if (emberImage?.width !== width || emberImage.height !== height) emberImage = new ImageData(width, height);
+  const px = emberImage.data;
+  const [[, lo], [mid, m], [, hi]] = EMBER;
   let lit = false;
   for (let i = 0; i < times.length; i++) {
     const e = emberAt((front - times[i]) / REVEAL.soft, bytes[i * 4 + 1] / 255) * (1 - whole);
-    const [r, gr, b] = e > 0 ? emberColor(e) : [0, 0, 0];
-    emberPixels[i * 4] = r;
-    emberPixels[i * 4 + 1] = gr;
-    emberPixels[i * 4 + 2] = b;
-    emberPixels[i * 4 + 3] = Math.round(e * 255);
-    lit ||= e > 0;
+    const o = i * 4;
+    if (e <= 0) {
+      px[o + 3] = 0;
+      continue;
+    }
+    const k = e < mid ? e / mid : (e - mid) / (1 - mid);
+    const a = e < mid ? lo : m, b = e < mid ? m : hi;
+    px[o] = (a[0] + (b[0] - a[0]) * k) * 255;
+    px[o + 1] = (a[1] + (b[1] - a[1]) * k) * 255;
+    px[o + 2] = (a[2] + (b[2] - a[2]) * k) * 255;
+    px[o + 3] = e * 255;
+    lit = true;
   }
   if (!lit) return;
   sizeTo(emberCanvas, width, height);
-  emberCtx.putImageData(new ImageData(emberPixels, width, height), 0, 0);
+  emberCtx.putImageData(emberImage, 0, 0);
   g.drawImage(emberCanvas, 0, 0, canvas.width, canvas.height);
 }
 
@@ -3795,7 +3799,7 @@ function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect
   crowSpawnOpen = crowsOn && effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
   // The eyes go under the reveal, so the plate covers the Sharingan as the face dissolves.
   if (effect.face) eyeGlow(frame, t, effect);
-  if (compositor) revealGl(frame, t, effect);
+  if (glReveal()) revealGl(frame, t, effect);
   else reveal(frame, t, effect);
   drawAtmosphere(effect);
   if (!effect.segmenter) crows = null;
@@ -3971,7 +3975,7 @@ self.onmessage = (event: MessageEvent) => {
     // Switched between the picture and the room: the room's colour match starts afresh.
     if (pictureOn() !== wasShown) {
       gainTracker.reset();
-  gainGrid.reset();
+      gainGrid.reset();
       matchedAtMs = -Infinity;
       backdropMasked = false;
     }

@@ -39,7 +39,9 @@ void main() {
   // is not, or it would flip each half turn.
   vec2 k = c < 0.0 && alphaFrame.y < ${CROW_FRAMES}.0 - 0.5 ? vec2(corner.x, -corner.y) : corner;
   // Banking tilts the wings toward or away from the camera: the span shortens and the wings shear.
-  k = vec2(k.x + 0.3 * sin(roll) * k.y, k.y * cos(roll));
+  // A feather flipping end over end only squashes.
+  float shear = alphaFrame.y < ${CROW_FRAMES}.0 - 0.5 ? 0.3 * sin(roll) : 0.0;
+  k = vec2(k.x + shear * k.y, k.y * cos(roll));
   vec2 p = posSizeHeading.xy + mat2(c, s, -s, c) * (k * posSizeHeading.z);
   gl_Position = vec4(p.x / viewport.x * 2.0 - 1.0, (1.0 - p.y / viewport.y * 2.0) * flip, 0.0, 1.0);
   float cell = floor(alphaFrame.y + 0.5);
@@ -726,6 +728,7 @@ export function createCompositor(onLost: () => void) {
   const revealPlateTex = texture(gl, gl.LINEAR);
   const revealMaskTex = texture(gl, gl.LINEAR);
   let revealPlate: OffscreenCanvas | null = null;
+  let revealMaskSize = "";
   const gainData = new Float32Array(GRID_COLUMNS * GRID_ROWS * 3);
   const roomTex = texture(gl, gl.LINEAR);
   const personTex = texture(gl, gl.LINEAR);
@@ -1183,7 +1186,10 @@ export function createCompositor(onLost: () => void) {
           gl.activeTexture(gl.TEXTURE2);
           gl.bindTexture(gl.TEXTURE_2D, revealMaskTex);
           gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, rf.maskWidth, rf.maskHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, rf.mask);
+          const size = `${rf.maskWidth}x${rf.maskHeight}`;
+          if (size === revealMaskSize) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, rf.maskWidth, rf.maskHeight, gl.RGBA, gl.UNSIGNED_BYTE, rf.mask);
+          else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, rf.maskWidth, rf.maskHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, rf.mask);
+          revealMaskSize = size;
         }
         gl.useProgram(revealProgram);
         gl.uniform1i(ur.scene, 0);
