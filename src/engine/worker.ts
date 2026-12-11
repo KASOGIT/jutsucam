@@ -3084,7 +3084,7 @@ function drawSubstitution(frame: VideoFrame, t: number, state: VanishState, step
   }
   if (pose) drawLogAt(rect, pose);
   if (state === "VANISH" && plate && since >= LAND_MS) subDust ??= landingDust(rect, Math.random);
-  if (state !== "VANISH") subDust = null;
+  if (state !== "VANISH" || !plate) subDust = null;
   if (step.puffMs === null) subPuffs = null;
   else if (!subPuffs) {
     const box = subBox ?? { x0: rect.x / width, y0: rect.y / height, x1: (rect.x + rect.w) / width, y1: (rect.y + rect.h) / height };
@@ -3764,7 +3764,6 @@ function draw(frame: VideoFrame, t: number) {
     resetBlade();
     subPuffs = null;
     subDust = null;
-    subLight = null;
     resetFireball();
     resetDustCube();
     resetVortex();

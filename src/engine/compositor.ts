@@ -524,12 +524,12 @@ void main() {
   color = vec4(c, 1.0);
 }`;
 
-// The substitution log, opaque, over the scene (see LOG_LIGHT in src/core/substitution.ts). A soft contact
+// The substitution log, blended over either base (see LOG_LIGHT in src/core/substitution.ts). A soft contact
 // shadow on the floor, then the log's flat albedo placed by its pose and shaded as a cylinder lit by the room:
-// its tint and level, the key light from the brighter side.
+// its tint and level, the key light from the brighter side. Premultiplied out = log + dst (1 - a), with
+// a = 1 - (1 - shadow)(1 - log): the shadow darkens what is under the log, then the log covers it.
 const LOG_FRAGMENT = `#version 300 es
 precision highp float;
-uniform sampler2D scene;
 uniform sampler2D albedo;
 uniform vec2 viewport;
 uniform float flip;
@@ -541,14 +541,13 @@ uniform float key;
 out vec4 color;
 ${POST}
 void main() {
-  ivec2 size = textureSize(scene, 0);
-  ivec2 q = ivec2(int(gl_FragCoord.x), flip > 0.0 ? size.y - 1 - int(gl_FragCoord.y) : int(gl_FragCoord.y));
-  vec2 p = vec2(q) + 0.5;
-  vec3 c = texelFetch(scene, q, 0).rgb;
+  vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
   // rect = (x, y, w, h) at rest; shadow = (alpha, scale, unused), centred on the base on the floor.
   vec2 floorAt = vec2(rect.x + 0.5 * rect.z, rect.y + rect.w);
   vec2 e = (p - floorAt) / (vec2(${LOG_LIGHT.shadowRx.toFixed(2)}, ${LOG_LIGHT.shadowRy.toFixed(2)}) * rect.z * max(1e-3, shadow.y));
-  c *= 1.0 - shadow.x * (1.0 - smoothstep(0.3, 1.0, length(e)));
+  float s = shadow.x * (1.0 - smoothstep(0.3, 1.0, length(e)));
+  vec3 c = vec3(0.0);
+  float k = 0.0;
   // pose = (dy share of the height, angle in radians, squash x, squash y); alpha in tint.w.
   vec2 d = p - (floorAt + vec2(0.0, pose.x * rect.w));
   float cs = cos(pose.y), sn = sin(pose.y);
@@ -560,11 +559,11 @@ void main() {
     vec3 n = vec3(nx, 0.0, sqrt(max(0.0, 1.0 - nx * nx)));
     float lit = ${LOG_LIGHT.ambient.toFixed(2)} + ${LOG_LIGHT.diffuse.toFixed(2)} * max(0.0, dot(n, normalize(vec3(key, 0.0, 1.0))));
     vec3 l = a.rgb * tint.rgb * lit;
-    float k = a.a * tint.w;
+    k = a.a * tint.w;
     // Premultiplied: the levels and the grain scale with the log's own alpha, like the sprites.
-    c = c * (1.0 - k) + (post.x * a.a + l * (post.y - post.x) + grain(p) * a.a) * tint.w;
+    c = (post.x * a.a + l * (post.y - post.x) + grain(p) * a.a) * tint.w;
   }
-  color = vec4(c, 1.0);
+  color = vec4(c, 1.0 - (1.0 - s) * (1.0 - k));
 }`;
 
 // The fire's light: dst + dst * colour, so it warms what is there instead of washing it out.
@@ -974,7 +973,7 @@ export function createCompositor(onLost: () => void) {
   let dustOverSize = "";
   const hullData = new Float32Array(16);
   const logProgram = link(gl, BASE_VERTEX, LOG_FRAGMENT);
-  const ug = at(logProgram, ["scene", "albedo", "viewport", "flip", "rect", "pose", "shadow", "tint", "key", "post"]);
+  const ug = at(logProgram, ["albedo", "viewport", "flip", "rect", "pose", "shadow", "tint", "key", "post"]);
   const logTex = texture(gl, gl.LINEAR);
   let logAlbedo: OffscreenCanvas | null = null;
   const revealPlateTex = texture(gl, gl.LINEAR);
@@ -1580,8 +1579,7 @@ export function createCompositor(onLost: () => void) {
         gl.bindVertexArray(null);
         gl.activeTexture(gl.TEXTURE0);
       }
-      // The scene is still bound on unit 0: the log reads it and covers the whole frame.
-      if (plan.layers.includes("log") && lf && plan.base === "scene") {
+      if (plan.layers.includes("log") && lf) {
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, logTex);
         if (lf.albedo !== logAlbedo) {
@@ -1593,7 +1591,6 @@ export function createCompositor(onLost: () => void) {
           logAlbedo = lf.albedo;
         }
         gl.useProgram(logProgram);
-        gl.uniform1i(ug.scene, 0);
         gl.uniform1i(ug.albedo, 1);
         gl.uniform2f(ug.viewport, width, height);
         gl.uniform1f(ug.flip, flip);
@@ -1605,9 +1602,12 @@ export function createCompositor(onLost: () => void) {
         gl.uniform4f(ug.tint, tl[0], tl[1], tl[2], lf.alpha);
         gl.uniform1f(ug.key, lf.light.key);
         setPost(ug.post);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.bindVertexArray(baseVao);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindVertexArray(null);
+        gl.disable(gl.BLEND);
         gl.activeTexture(gl.TEXTURE0);
       }
       if (plan.layers.includes("vortex") && vf) {
