@@ -1,4 +1,5 @@
-// A procedural upright log, drawn once per size: bark with vertical grain, end grain with rings on top.
+// A procedural upright log, drawn once and scaled: bark with vertical grain, end grain with rings on top.
+// Lit from the left for the 2D path; flat (the albedo) for the GL pass, which lights it by the room.
 const BARK = "#5b3d22";
 const BARK_LIGHT = "#7a5532";
 const BARK_DARK = "#3a2614";
@@ -15,7 +16,7 @@ function seeded(seed: number) {
   };
 }
 
-export function drawLog(g: OffscreenCanvasRenderingContext2D, w: number, h: number) {
+export function drawLog(g: OffscreenCanvasRenderingContext2D, w: number, h: number, lit: boolean) {
   const rand = seeded(7);
   const cx = w / 2;
   const rx = w / 2 - 1;
@@ -23,13 +24,15 @@ export function drawLog(g: OffscreenCanvasRenderingContext2D, w: number, h: numb
   const top = ry + 1;
   const bottom = h - ry - 1;
   g.clearRect(0, 0, w, h);
-  // Body: a cylinder, lit from the left.
-  const shade = g.createLinearGradient(0, 0, w, 0);
-  shade.addColorStop(0, BARK_DARK);
-  shade.addColorStop(0.3, BARK_LIGHT);
-  shade.addColorStop(0.7, BARK);
-  shade.addColorStop(1, BARK_DARK);
-  g.fillStyle = shade;
+  // Body: a cylinder.
+  if (lit) {
+    const shade = g.createLinearGradient(0, 0, w, 0);
+    shade.addColorStop(0, BARK_DARK);
+    shade.addColorStop(0.3, BARK_LIGHT);
+    shade.addColorStop(0.7, BARK);
+    shade.addColorStop(1, BARK_DARK);
+    g.fillStyle = shade;
+  } else g.fillStyle = BARK_LIGHT;
   g.beginPath();
   g.moveTo(cx - rx, top);
   g.lineTo(cx - rx, bottom);

@@ -229,9 +229,24 @@ Same pattern (GPU port, checked in Meet). The look of the dust cube decisions in
 - Bug, dustMs dilution (`dustBusy(step, moteClockMs)`): only frames that draw motes, the orbit, the boom, the shards or a flash count in `dustMs`: cube > 0, or boom in (0, 1), or the motes still flying (void > 0 and the mote clock under DUST_MS + MOTE_MS), or shatter in (0, 1), or flash > 0. A frame holding the void or the room alone does not count.
 - Without GL: the grid void, the plate, the faint faces and stroked edges (no `shadowBlur`), the core, orbit, boom, shards and flash, and the motes as coloured squares on 2D.
 
+### Spec (literals, substitution slice)
+Same pattern (GPU port, checked in Meet). Decisions 2026-12-11, developer: GL pass lit by the room; the log hops up into the smoke on REAPPEAR; a plate that stops fitting mid-effect keeps the documented path (live frame, no log) with a log line.
+
+- The cut: `SWAP_MS` 150 to 60 (the smoke is densest at 56 ms, when its fade-in ends), in VANISH (hidden from 60 ms) and REAPPEAR (shown from 60 ms). Changed requirement: the frame at the cut showed the silhouette through 62 % smoke.
+- Smoke: `PuffParticle` gains `roll`, drawn last in `spawnPuff`: 0.7 x rand (the sprite flattens to cos(roll) of its height), returned by `puffFrame`. Changed requirement: puffs were identical round stamps.
+- Squash (`logSquash(tMs)`, VANISH time): from 550 to 700 ms, k = 1 - (t - 550) / 150, sx = 1 + 0.06k, sy = 1 - 0.12k, about the base centre; else (1, 1). At 550 (1.06, 0.88), 625 (1.03, 0.94), 549 and 700 (1, 1).
+- Lift-off (`logLift(tMs)`, REAPPEAR time): from 0 to 450 ms, u = t / 450, dy = -0.15 (1 - (1 - u)^2), angle = -8u degrees, alpha = 1 - u; null before 0 and from 450. At 225: (-0.1125, -4, 0.5). It plays over the plate, then over the live frame after the cut.
+- Contact shadow (`logShadow(dy)`): lift = clamp(-dy / 0.6, 0, 1), alpha = 0.5 (1 - 0.7 lift), scale = 1 - 0.4 lift. dy 0: (0.5, 1); -0.3: (0.325, 0.8); -0.6 and beyond: (0.15, 0.6). A soft ellipse on the floor at the base centre (it does not follow dy; its alpha also scales with the lift alpha, so it fades with the log), half axes 0.8 w x scale and 0.14 w x scale, darkening alpha x (1 - smoothstep(0.3, 1, d)), d the ellipse distance.
+- Room light (`logLight(pixels, pw, ph, rect)`, the plate at small size, rect in 0 to 1): two bands of the log's size, left [x - w, x) and right [x + w, x + 2w), rows [y, y + h), cells by centre, clipped to the frame. Luminance Rec. 709. mean = the mean colour of both bands' cells pooled (a band clipped by the frame weighs less), lum its luminance; tint_c = clamp(1 + 0.5 (mean_c / lum - 1), 0, 1.5); level = clamp(2 lum, 0.5, 1.2); key = (lumRight - lumLeft) / (lumRight + lumLeft), 0 when both are 0. An empty band takes the other's values; both empty, or lum 0: tint (1, 1, 1), level 1, key 0 (level 0.5 when lum is 0 and the bands are not empty). Read once at the swap.
+- Landing dust (`landingDust(rect, rand)`): 12 smoke particles, 6 left (s = -1) then 6 right (s = 1): x0 = cx + 0.3 s w, y0 = the base, vx = s w (0.8 + 0.8 r1), vy = -w (0.1 + 0.2 r2), size = w (0.3 + 0.2 r3), spin = 2 (r4 - 0.5), heading = 2 pi r5, roll 1. Spawned at 550 ms of VANISH and played with `puffFrame` from there.
+- GL pass (layer "log" after "dust", before "vortex", blended over either base, so the guided matte of a background picture keeps the person through the lift-off; changed after review, it first forced the scene base): the shadow, then the log, its albedo a fixed 144 x 320 texture (premultiplied) placed by the pose (dy, angle about the base centre, squash, lift alpha). Cylinder shading: n = (2u - 1, 0, sqrt(1 - (2u - 1)^2)), L = normalize(key, 0, 1), light = tint x level x (0.45 + 0.7 max(0, n.L)); out = premultiplied albedo x light x alpha with alpha 1 - (1 - shadow)(1 - a alpha), blended ONE, ONE_MINUS_SRC_ALPHA, graded and grained like the sprites. Constants `LOG_LIGHT` = { ambient 0.45, diffuse 0.7, shadow 0.5, shadowRx 0.8, shadowRy 0.14 }.
+- Bug, sprite rebuilt on 1 px jitter: the log sprite is drawn once at 144 x 320 (flat albedo for GL, the left-lit one for 2D) and scaled, never rebuilt. Engine only: checked by reading, no Node test.
+- Without GL: plate, left-lit sprite with the pose, squash and lift alpha, the shadow as a 2D ellipse; no dust (2D has no sprites).
+- No plate mid-effect: live frame, no log, one line `substitution: no room photo fits, live frame` per cast.
+
 ### Bugs found in passing (confirm each with a failing test before fixing)
 - Hologram stops drawing on a frame with no mask (worker.ts:1112); reaper reuses the last mask. Confirmed by reading.
-- Substitution with no plate plays the puffs over the live person and never swaps (worker.ts:2697).
+- Substitution with no plate plays the puffs over the live person and never swaps (worker.ts:2697). Kept as the documented failure path, with a log line (decision 2026-12-11).
 - `logSprite` rebuilds on every 1 px box change (logSprite.ts:61).
 - Fireball: `fireMs` only counts the flight, so charge, burst and puffs never trigger lite.
 - Dust cube: `dustMs` counts cheap frames too, so lite kicks in late.

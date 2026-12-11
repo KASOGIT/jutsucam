@@ -11,6 +11,7 @@ import { guidedCoefficients, guidedUpsample } from "../core/guidedMask";
 import { WRAP_STRENGTH, wrapWidth } from "../core/matte";
 import { BLOOM_STRENGTH, bloomLevels, GRAIN_SD, grainAmplitude, IDENTITY_LEVELS, type Levels } from "../core/post";
 import { SMOKE_FRAME } from "../core/smoke";
+import { LOG_LIGHT, type LogLight } from "../core/substitution";
 
 // The GL compositor owns the final frame: the 2D canvas, which holds the whole scene, is uploaded as
 // the base texture and the sprites are drawn over it on one WebGL2 OffscreenCanvas.
@@ -523,6 +524,48 @@ void main() {
   color = vec4(c, 1.0);
 }`;
 
+// The substitution log, blended over either base (see LOG_LIGHT in src/core/substitution.ts). A soft contact
+// shadow on the floor, then the log's flat albedo placed by its pose and shaded as a cylinder lit by the room:
+// its tint and level, the key light from the brighter side. Premultiplied out = log + dst (1 - a), with
+// a = 1 - (1 - shadow)(1 - log): the shadow darkens what is under the log, then the log covers it.
+const LOG_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D albedo;
+uniform vec2 viewport;
+uniform float flip;
+uniform vec4 rect;
+uniform vec4 pose;
+uniform vec3 shadow;
+uniform vec4 tint;
+uniform float key;
+out vec4 color;
+${POST}
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
+  // rect = (x, y, w, h) at rest; shadow = (alpha, scale, unused), centred on the base on the floor.
+  vec2 floorAt = vec2(rect.x + 0.5 * rect.z, rect.y + rect.w);
+  vec2 e = (p - floorAt) / (vec2(${LOG_LIGHT.shadowRx.toFixed(2)}, ${LOG_LIGHT.shadowRy.toFixed(2)}) * rect.z * max(1e-3, shadow.y));
+  float s = shadow.x * (1.0 - smoothstep(0.3, 1.0, length(e)));
+  vec3 c = vec3(0.0);
+  float k = 0.0;
+  // pose = (dy share of the height, angle in radians, squash x, squash y); alpha in tint.w.
+  vec2 d = p - (floorAt + vec2(0.0, pose.x * rect.w));
+  float cs = cos(pose.y), sn = sin(pose.y);
+  d = vec2(cs * d.x + sn * d.y, -sn * d.x + cs * d.y);
+  vec2 uv = vec2(d.x / (rect.z * pose.z) + 0.5, 1.0 + d.y / (rect.w * pose.w));
+  if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+    vec4 a = texture(albedo, uv);
+    float nx = 2.0 * uv.x - 1.0;
+    vec3 n = vec3(nx, 0.0, sqrt(max(0.0, 1.0 - nx * nx)));
+    float lit = ${LOG_LIGHT.ambient.toFixed(2)} + ${LOG_LIGHT.diffuse.toFixed(2)} * max(0.0, dot(n, normalize(vec3(key, 0.0, 1.0))));
+    vec3 l = a.rgb * tint.rgb * lit;
+    k = a.a * tint.w;
+    // Premultiplied: the levels and the grain scale with the log's own alpha, like the sprites.
+    c = (post.x * a.a + l * (post.y - post.x) + grain(p) * a.a) * tint.w;
+  }
+  color = vec4(c, 1.0 - (1.0 - s) * (1.0 - k));
+}`;
+
 // The fire's light: dst + dst * colour, so it warms what is there instead of washing it out.
 const LIGHT_FRAGMENT = `#version 300 es
 precision highp float;
@@ -858,6 +901,20 @@ export type DustFrame = {
   glass: { x: number; y: number; r: number; alpha: number; hull: { x: number; y: number }[] } | null;
 };
 
+// This frame's substitution log: its flat albedo (uploaded when the canvas changes), its rest rect in pixels,
+// its pose (dy share of the height, angle in degrees, squash, alpha), the contact shadow and the room light.
+export type LogFrame = {
+  albedo: OffscreenCanvas;
+  rect: { x: number; y: number; w: number; h: number };
+  dy: number;
+  angle: number;
+  sx: number;
+  sy: number;
+  alpha: number;
+  shadow: { alpha: number; scale: number };
+  light: LogLight;
+};
+
 export function createCompositor(onLost: () => void) {
   const canvas = new OffscreenCanvas(1, 1);
   // Opaque: the output is a camera frame, and readPixels then returns alpha 255.
@@ -915,6 +972,10 @@ export function createCompositor(onLost: () => void) {
   let dustMaskKey = NaN;
   let dustOverSize = "";
   const hullData = new Float32Array(16);
+  const logProgram = link(gl, BASE_VERTEX, LOG_FRAGMENT);
+  const ug = at(logProgram, ["albedo", "viewport", "flip", "rect", "pose", "shadow", "tint", "key", "post"]);
+  const logTex = texture(gl, gl.LINEAR);
+  let logAlbedo: OffscreenCanvas | null = null;
   const revealPlateTex = texture(gl, gl.LINEAR);
   const revealMaskTex = texture(gl, gl.LINEAR);
   let revealPlate: OffscreenCanvas | null = null;
@@ -1220,6 +1281,7 @@ export function createCompositor(onLost: () => void) {
   let revealFrame: RevealFrame | null = null;
   let holoFrame: HoloFrame | null = null;
   let dustFrame: DustFrame | null = null;
+  let logFrame: LogFrame | null = null;
   let boltQueue = new Float32Array(0);
   let boltQueued = 0;
   let fireQueue = new Float32Array(32 * FIRE_FLOATS);
@@ -1268,6 +1330,9 @@ export function createCompositor(onLost: () => void) {
     },
     dust(next: DustFrame) {
       dustFrame = next;
+    },
+    log(next: LogFrame) {
+      logFrame = next;
     },
     reveal(next: RevealFrame) {
       revealFrame = next;
@@ -1321,6 +1386,8 @@ export function createCompositor(onLost: () => void) {
       holoFrame = null;
       const df = dustFrame;
       dustFrame = null;
+      const lf = logFrame;
+      logFrame = null;
       const bolts = boltQueued;
       boltQueued = 0;
       const fires = fireQueued;
@@ -1510,6 +1577,37 @@ export function createCompositor(onLost: () => void) {
         gl.bindVertexArray(baseVao);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindVertexArray(null);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+      if (plan.layers.includes("log") && lf) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, logTex);
+        if (lf.albedo !== logAlbedo) {
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+          gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+          upload(gl, lf.albedo);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+          logAlbedo = lf.albedo;
+        }
+        gl.useProgram(logProgram);
+        gl.uniform1i(ug.albedo, 1);
+        gl.uniform2f(ug.viewport, width, height);
+        gl.uniform1f(ug.flip, flip);
+        const r = lf.rect;
+        gl.uniform4f(ug.rect, r.x, r.y, r.w, r.h);
+        gl.uniform4f(ug.pose, lf.dy, (lf.angle * Math.PI) / 180, lf.sx, lf.sy);
+        gl.uniform3f(ug.shadow, lf.shadow.alpha, lf.shadow.scale, 0);
+        const tl = lf.light.tint.map((v) => v * lf.light.level);
+        gl.uniform4f(ug.tint, tl[0], tl[1], tl[2], lf.alpha);
+        gl.uniform1f(ug.key, lf.light.key);
+        setPost(ug.post);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.bindVertexArray(baseVao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindVertexArray(null);
+        gl.disable(gl.BLEND);
         gl.activeTexture(gl.TEXTURE0);
       }
       if (plan.layers.includes("vortex") && vf) {

@@ -13,7 +13,7 @@ import type { SoundCue } from "../core/crowSound";
 import { activeJutsu, canStart, cloneLayout, cloneRect, createCloneController, cutoutAlpha, personBox, pickDelayed, type Box, type CloneStep, type CloneTransform, type Rect } from "../core/clones";
 import { CHARM_PINK, cloudBands, type Heart, heartFrame, spawnHeart } from "../core/charm";
 import { puffFrame, spawnPuff, type PuffParticle } from "../core/smoke";
-import { createSubstitutionController, logDrop, logLayout, type SubstitutionStep } from "../core/substitution";
+import { createSubstitutionController, landingDust, logDrop, logLayout, LAND_MS, logLift, logLight, logShadow, logSquash, type LogLight, type LogRect, type SubstitutionStep } from "../core/substitution";
 import { type Aim, autoEndMs, breathFire, burstFrame, type CastMode, castMode, createFireballController, detachedBall, edgePoint, type Ember, emberFrame, fireballBall, type FireballStep, headAim, launchPoint, mouthAnchor } from "../core/fireball";
 import { drawLog } from "./logSprite";
 import { createFpsCounter, irisGlow } from "../core/glow";
@@ -250,12 +250,21 @@ let personAt: Box | null = null;
 let layout: CloneTransform[] | null = null;
 let puffs: PuffParticle[][] | null = null;
 let cloneMs: number[] = [];
-// Substitution: the person box frozen at the end of the charge, its puffs, the cached log sprite.
+// Substitution: the person box frozen at the end of the charge, its puffs and landing dust, the room light
+// read at the swap, the log sprites (lit for 2D, the flat albedo for GL), drawn once at LOG_SPRITE and scaled.
 const substitution = createSubstitutionController();
 let subBox: Box | null = null;
 let subPuffs: PuffParticle[][] | null = null;
+let subDust: PuffParticle[] | null = null;
 let subHidden = false;
+let subLight: LogLight | null = null;
+let subNoPlateLogged = false;
+let logQueued = false;
 let logSprite: OffscreenCanvas | null = null;
+let logAlbedo: OffscreenCanvas | null = null;
+const LOG_SPRITE = { w: 144, h: 320 };
+const subGrid = new OffscreenCanvas(32, 18);
+const subGridCtx = subGrid.getContext("2d", { willReadFrequently: true })!;
 // Set when the sprite threw: plate only until IDLE, so the error prints once.
 let logFailed = false;
 let stateSinceMs = 0;
@@ -3015,22 +3024,26 @@ function drawPuffs(step: CloneStep) {
 function renderPuffs(groups: PuffParticle[][], puffMs: number) {
   if (!compositor) return;
   let count = 0;
-  for (const puff of groups) {
-    for (const p of puff) {
-      const f = puffFrame(p, puffMs);
-      if (!f) continue;
-      const o = count++ * CROW_FLOATS;
-      crowData.set([f.x, f.y, f.size, f.heading, f.alpha, f.frame, f.roll], o);
-    }
-  }
+  for (const puff of groups) count = queuePuff(puff, puffMs, count);
   compositor.sprites(crowData, count);
+}
+
+// Queues a puff's live particles as sprites after the first count; returns the new count.
+function queuePuff(puff: PuffParticle[], puffMs: number, count: number) {
+  for (const p of puff) {
+    const f = puffFrame(p, puffMs);
+    if (!f) continue;
+    crowData.set([f.x, f.y, f.size, f.heading, f.alpha, f.frame, f.roll], count++ * CROW_FLOATS);
+  }
+  return count;
 }
 
 const SUB_GAIN_MS = 100;
 const SUB_PUFF_AT = [0.25, 0.5, 0.75];
 
-// The person box (and the room light) is read during the charge; from the swap the matched plate
-// covers the frame and the log drops in where the person stood, under the smoke.
+// The person box (and the camera gain) is read during the charge; from the swap the matched plate covers the
+// frame, its light is read around the log, and the log drops in where the person stood, under the smoke,
+// squashes and kicks dust as it lands. On the return it hops up into the smoke and fades.
 function drawSubstitution(frame: VideoFrame, t: number, state: VanishState, step: SubstitutionStep) {
   if (step.segmenter && segmenter) {
     try {
@@ -3046,24 +3059,51 @@ function drawSubstitution(frame: VideoFrame, t: number, state: VanishState, step
   }
   const { width, height } = canvas;
   const rect = logLayout(subBox, width, height);
+  const since = t - stateSinceMs;
+  const plate = hasPlate();
   if (step.hidden && !subHidden) matchedAtMs = -Infinity;
   subHidden = step.hidden;
-  if (step.hidden && hasPlate()) {
-    ctx.drawImage(matchedPlate(), 0, 0, width, height);
-    const pose = state === "VANISH" ? logDrop(t - stateSinceMs) : { dy: 0, angle: 0 };
-    if (pose) drawLogAt(rect, pose.dy, pose.angle);
+  if (!step.hidden) subNoPlateLogged = false;
+  else if (!plate && !subNoPlateLogged) {
+    log("substitution: no room photo fits, live frame");
+    subNoPlateLogged = true;
   }
-  if (step.puffMs === null) {
-    subPuffs = null;
-    return;
+  if (step.hidden && plate) {
+    const room = matchedPlate();
+    ctx.drawImage(room, 0, 0, width, height);
+    subLight ??= readLogLight(room, rect, width, height);
   }
-  if (!subPuffs) {
+  let pose: { dy: number; angle: number; sx: number; sy: number; alpha: number } | null = null;
+  if (plate && state === "REAPPEAR") {
+    const lift = logLift(since);
+    if (lift) pose = { ...lift, sx: 1, sy: 1 };
+  } else if (step.hidden && plate) {
+    const drop = state === "VANISH" ? logDrop(since) : { dy: 0, angle: 0 };
+    const squash = state === "VANISH" ? logSquash(since) : { sx: 1, sy: 1 };
+    if (drop) pose = { ...drop, ...squash, alpha: 1 };
+  }
+  if (pose) drawLogAt(rect, pose);
+  if (state === "VANISH" && plate && since >= LAND_MS) subDust ??= landingDust(rect, Math.random);
+  if (state !== "VANISH" || !plate) subDust = null;
+  if (step.puffMs === null) subPuffs = null;
+  else if (!subPuffs) {
     const box = subBox ?? { x0: rect.x / width, y0: rect.y / height, x1: (rect.x + rect.w) / width, y1: (rect.y + rect.h) / height };
     const cx = ((box.x0 + box.x1) / 2) * width;
     const radius = (box.x1 - box.x0) * width * 0.6;
     subPuffs = SUB_PUFF_AT.map((f) => spawnPuff(cx, (box.y0 + f * (box.y1 - box.y0)) * height, radius, Math.random));
   }
-  renderPuffs(subPuffs, step.puffMs);
+  if (!compositor) return;
+  let count = 0;
+  if (subPuffs && step.puffMs !== null) for (const puff of subPuffs) count = queuePuff(puff, step.puffMs, count);
+  if (subDust) count = queuePuff(subDust, since - LAND_MS, count);
+  if (count) compositor.sprites(crowData, count);
+}
+
+// The room's light around the log, from the plate shrunk to the light grid.
+function readLogLight(room: OffscreenCanvas, rect: LogRect, width: number, height: number): LogLight {
+  subGridCtx.drawImage(room, 0, 0, subGrid.width, subGrid.height);
+  const pixels = subGridCtx.getImageData(0, 0, subGrid.width, subGrid.height).data;
+  return logLight(pixels, subGrid.width, subGrid.height, { x: rect.x / width, y: rect.y / height, w: rect.w / width, h: rect.h / height });
 }
 
 function resetFireball() {
@@ -3332,26 +3372,48 @@ function drawFire(ball: Anchor, t: number, alpha: number) {
   glowDisc(ball.x, ball.y, ball.r * 0.45, "255, 240, 200", 0.8 * alpha * flicker);
 }
 
-function drawLogAt(rect: { x: number; y: number; w: number; h: number }, dy: number, angle: number) {
+// The log at its pose (dy a share of its height, angle in degrees, squash about the base centre, alpha) with its
+// contact shadow: through the GL pass, else the lit sprite on the 2D canvas.
+function drawLogAt(rect: LogRect, pose: { dy: number; angle: number; sx: number; sy: number; alpha: number }) {
   if (logFailed) return;
-  const w = Math.max(1, Math.round(rect.w));
-  const h = Math.max(1, Math.round(rect.h));
+  const gl = glReveal();
   try {
-    if (!logSprite || logSprite.width !== w || logSprite.height !== h) {
-      logSprite = new OffscreenCanvas(w, h);
-      drawLog(logSprite.getContext("2d")!, w, h);
-    }
+    if (gl && !logAlbedo) logAlbedo = logCanvas(false);
+    if (!gl && !logSprite) logSprite = logCanvas(true);
   } catch (err) {
     logError(`log sprite failed, plate only: ${err}`);
     logSprite = null;
+    logAlbedo = null;
     logFailed = true;
     return;
   }
+  const shade = logShadow(pose.dy);
+  const shadow = { alpha: shade.alpha * pose.alpha, scale: shade.scale };
+  if (gl && compositor && logAlbedo) {
+    compositor.log({ albedo: logAlbedo, rect, ...pose, shadow, light: subLight ?? { tint: [1, 1, 1], level: 1, key: 0 } });
+    logQueued = true;
+    return;
+  }
+  if (!logSprite) return;
+  const cx = rect.x + rect.w / 2;
+  const base = rect.y + rect.h;
   ctx.save();
-  ctx.translate(rect.x + rect.w / 2, rect.y + rect.h + dy * rect.h);
-  ctx.rotate((angle * Math.PI) / 180);
+  ctx.fillStyle = `rgba(0, 0, 0, ${shadow.alpha})`;
+  ctx.beginPath();
+  ctx.ellipse(cx, base, 0.8 * rect.w * shadow.scale, 0.14 * rect.w * shadow.scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = pose.alpha;
+  ctx.translate(cx, base + pose.dy * rect.h);
+  ctx.rotate((pose.angle * Math.PI) / 180);
+  ctx.scale(pose.sx, pose.sy);
   ctx.drawImage(logSprite, -rect.w / 2, -rect.h, rect.w, rect.h);
   ctx.restore();
+}
+
+function logCanvas(lit: boolean) {
+  const c = new OffscreenCanvas(LOG_SPRITE.w, LOG_SPRITE.h);
+  drawLog(c.getContext("2d")!, LOG_SPRITE.w, LOG_SPRITE.h, lit);
+  return c;
 }
 
 // out = frame + (plate - frame) * alpha, alpha the person mask cut by the dissolve front: the plate
@@ -3500,6 +3562,8 @@ function resetJutsus() {
   resetClones();
   subBox = null;
   subPuffs = null;
+  subDust = null;
+  subLight = null;
   logFailed = false;
   sizeTo(holoLayer, 1, 1);
   sizeTo(holoOverlay, 1, 1);
@@ -3699,6 +3763,7 @@ function draw(frame: VideoFrame, t: number) {
     resetClones();
     resetBlade();
     subPuffs = null;
+    subDust = null;
     resetFireball();
     resetDustCube();
     resetVortex();
@@ -3778,6 +3843,8 @@ function draw(frame: VideoFrame, t: number) {
       resetBlade();
       subBox = null;
       subPuffs = null;
+      subDust = null;
+      subLight = null;
       logFailed = false;
       resetFireball();
       // The full-size hologram layer is a few MB: give it back between casts.
@@ -3876,10 +3943,11 @@ function present() {
   glowFrame = false;
   const warp = vortexFrame;
   vortexFrame = false;
-  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp, bolt: compositor?.boltQueued ?? 0, reveal: revealQueued, holo: holoQueued, dust: dustQueued });
+  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp, bolt: compositor?.boltQueued ?? 0, reveal: revealQueued, holo: holoQueued, dust: dustQueued, log: logQueued });
   revealQueued = false;
   holoQueued = false;
   dustQueued = false;
+  logQueued = false;
   const uploadMs = matteUploadMs;
   matteFrame = false;
   matteUploadMs = 0;
