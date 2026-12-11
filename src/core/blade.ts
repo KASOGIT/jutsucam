@@ -112,6 +112,11 @@ export function spawnSparks(anchor: Anchor, count: number, rand: () => number): 
   return sparks;
 }
 
+// A spark's streak: where it was tailMs ago (no earlier than its birth) to where it is now.
+export function sparkTail(spark: Spark, ageMs: number, tailMs: number): { x0: number; y0: number; x1: number; y1: number; alpha: number } | null {
+  return null;
+}
+
 export function sparkFrame(spark: Spark, ageMs: number): { x: number; y: number; alpha: number } | null {
   if (ageMs < 0 || ageMs >= SPARK_MS) return null;
   return {
