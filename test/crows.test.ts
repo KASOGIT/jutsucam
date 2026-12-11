@@ -208,9 +208,16 @@ describe("crowFrame", () => {
     expect(crowFrame(hero({ phase: 0.5 }), 0.4 * 0.95, false)!.frame).toBe(9);
   });
 
-  it("keeps a hero upright, facing the camera: heading 0, or PI when the flight plays backward", () => {
+  it("keeps a hero upright at heading 0, facing the camera or, played backward, showing its back", () => {
     expect(crowFrame(hero({ turn: 0.5 }), 0.2, false)!.heading).toBe(0);
-    expect(crowFrame(hero({ turn: 0.5 }), 0.2, true)!.heading).toBeCloseTo(Math.PI);
+    expect(crowFrame(hero({ turn: 0.5 }), 0.2, true)!.heading).toBe(0);
+  });
+
+  it("draws a hero played backward in the 4 back-view frames 15 to 18, gliding on 16 from local 0.7", () => {
+    expect(crowFrame(hero(), 0.2, true)!.frame).toBe(17);
+    expect(crowFrame(hero({ phase: 0.25 }), 0.2, true)!.frame).toBe(18);
+    expect(crowFrame(hero(), 0.4 * 0.8, true)!.frame).toBe(16);
+    expect(crowFrame(hero(), 0.2, false)!.frame).toBe(10);
   });
 
   it("banks into its turn: roll 0.75 * turn, at most 0.6 rad, mirrored when the flight plays backward", () => {

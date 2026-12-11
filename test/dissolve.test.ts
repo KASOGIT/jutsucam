@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blurAlpha, createDissolveLock, dilateMask, dissolveAlpha, dissolveTimes, distanceInside, eyeReach, frontPassS, maxDepth, noiseField, timeAt } from "../src/core/dissolve";
+import { blurAlpha, createDissolveLock, dilateMask, dissolveAlpha, dissolveTimes, distanceInside, EMBER, emberAt, eyeReach, frontPassS, genjutsuGrade, maxDepth, noiseField, revealBytes, revealFront, timeAt } from "../src/core/dissolve";
 
 // 5x5 mask, a 3x3 person block in the middle.
 const block = () => {
@@ -392,5 +392,71 @@ describe("blurAlpha", () => {
     const out = new Uint8ClampedArray(4);
     expect(blurAlpha(rgba([9]), 1, 1, out)).toBe(out);
     expect(out[3]).toBe(9);
+  });
+});
+
+describe("revealFront", () => {
+  it("runs the front over 0.6 of the phase with a 0.1 soft band, and the whole frame from 0.75", () => {
+    expect(revealFront(0)).toEqual({ front: 0, whole: 0 });
+    const mid = revealFront(0.3);
+    expect(mid.front).toBeCloseTo(0.55);
+    expect(mid.whole).toBe(0);
+    const late = revealFront(0.875);
+    expect(late.front).toBeCloseTo((0.875 / 0.6) * 1.1);
+    expect(late.whole).toBeCloseTo(0.5);
+    expect(revealFront(1).whole).toBe(1);
+  });
+
+  it("is the front dissolveAlpha cuts with", () => {
+    const rgba = dissolveAlpha(new Float32Array([1]), new Float32Array([0.5]), 0.3);
+    expect(rgba[3]).toBe(128);
+  });
+});
+
+describe("revealBytes", () => {
+  it("packs the time in R and the cover from 0.1 to 0.5 confidence in G, opaque", () => {
+    const out = revealBytes(new Float32Array([0, 0.5, 1]), new Float32Array([0.05, 0.3, 0.9]));
+    expect(Array.from(out)).toEqual([0, 0, 0, 255, 128, 128, 0, 255, 255, 255, 0, 255]);
+  });
+
+  it("reuses an output buffer of the right size", () => {
+    const buf = new Uint8Array(4);
+    expect(revealBytes(new Float32Array([1]), new Float32Array([1]), buf)).toBe(buf);
+  });
+});
+
+describe("emberAt", () => {
+  it("glows in the middle of the soft band and nowhere on either side, scaled by the cover", () => {
+    expect(emberAt(0, 1)).toBe(0);
+    expect(emberAt(1, 1)).toBe(0);
+    expect(emberAt(0.5, 1)).toBeCloseTo(0.55);
+    expect(emberAt(0.25, 1)).toBeCloseTo(0.4125);
+    expect(emberAt(0.5, 0.5)).toBeCloseTo(0.275);
+    expect(emberAt(-0.2, 1)).toBe(0);
+    expect(emberAt(1.3, 1)).toBe(0);
+  });
+
+  it("runs from deep red to hot white-orange", () => {
+    expect(EMBER).toEqual([[0, [0.35, 0.02, 0]], [0.5, [1, 0.35, 0.05]], [1, [1, 0.85, 0.5]]]);
+  });
+});
+
+describe("genjutsuGrade", () => {
+  it("leaves the colour alone at no atmosphere", () => {
+    expect(genjutsuGrade([0.5, 0.4, 0.3], 0, 1)).toEqual([0.5, 0.4, 0.3]);
+  });
+
+  it("pulls the colour 70% toward its luminance in red at full atmosphere", () => {
+    const [r, g, b] = genjutsuGrade([0.5, 0.5, 0.5], 1, 0);
+    expect(r).toBeCloseTo(0.15 + 0.7 * 0.625);
+    expect(g).toBeCloseTo(0.15 + 0.7 * 0.09);
+    expect(b).toBeCloseTo(0.15 + 0.7 * 0.06);
+  });
+
+  it("darkens toward the corners by up to 85%, from 0.35 of the half diagonal", () => {
+    const centre = genjutsuGrade([0.5, 0.5, 0.5], 1, 0.35);
+    const corner = genjutsuGrade([0.5, 0.5, 0.5], 1, 1);
+    expect(centre[0]).toBeCloseTo(0.15 + 0.7 * 0.625);
+    expect(corner[0]).toBeCloseTo((0.15 + 0.7 * 0.625) * 0.15);
   });
 });

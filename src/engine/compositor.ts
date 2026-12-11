@@ -1,7 +1,9 @@
 import { RIBBON, type VortexParams } from "../core/vortex";
+import { EMBER, EMBER_PEAK, GENJUTSU, REVEAL } from "../core/dissolve";
+import { GRID_COLUMNS, GRID_ROWS, type Gain } from "../core/plateMatch";
 import { BOLT_FLOATS } from "../core/boltShape";
 import { FIRE_FLOATS, FIRE_RAMP, type FireLight } from "../core/fireShape";
-import { atlasCell, ATLAS_COLUMNS, crowFrontOutline, crowOutline, wingPose, type Point } from "../core/crowShape";
+import { atlasCell, ATLAS_COLUMNS, crowBackOutline, crowFrontOutline, crowOutline, wingPose, type Point } from "../core/crowShape";
 import type { CompositePlan } from "../core/compositePlan";
 import { guidedCoefficients, guidedUpsample } from "../core/guidedMask";
 import { WRAP_STRENGTH, wrapWidth } from "../core/matte";
@@ -11,10 +13,13 @@ import { SMOKE_FRAME } from "../core/smoke";
 // The GL compositor owns the final frame: the 2D canvas, which holds the whole scene, is uploaded as
 // the base texture and the sprites are drawn over it on one WebGL2 OffscreenCanvas.
 // Sprites are instanced quads. Per instance: x, y (px, y down), size (px), heading (rad, 0 = facing right), alpha, atlas cell
-// (0-7 crow top-view flap frames, 8-11 crow front view, 12-13 feathers, 14 smoke), roll (rad, bank).
+// (0-7 crow top-view flap frames, 8-11 crow front view, 12-13 feathers, 14 smoke, 15-18 crow back view),
+// roll (rad: a crow's bank, a feather's flip).
 export const CROW_FLOATS = 7;
 const CROW_FRAMES = 12;
 const TOP_FRAMES = 8;
+const BACK_FIRST = 15;
+const BACK_FRAMES = 4;
 const CELL = 256;
 // The 16 px gutter keeps mip levels up to 4 (1 px of gutter left) from bleeding between cells.
 const MAX_MIP = 4;
@@ -34,7 +39,9 @@ void main() {
   // is not, or it would flip each half turn.
   vec2 k = c < 0.0 && alphaFrame.y < ${CROW_FRAMES}.0 - 0.5 ? vec2(corner.x, -corner.y) : corner;
   // Banking tilts the wings toward or away from the camera: the span shortens and the wings shear.
-  k = vec2(k.x + 0.3 * sin(roll) * k.y, k.y * cos(roll));
+  // A feather flipping end over end only squashes.
+  float shear = alphaFrame.y < ${CROW_FRAMES}.0 - 0.5 ? 0.3 * sin(roll) : 0.0;
+  k = vec2(k.x + shear * k.y, k.y * cos(roll));
   vec2 p = posSizeHeading.xy + mat2(c, s, -s, c) * (k * posSizeHeading.z);
   gl_Position = vec4(p.x / viewport.x * 2.0 - 1.0, (1.0 - p.y / viewport.y * 2.0) * flip, 0.0, 1.0);
   float cell = floor(alphaFrame.y + 0.5);
@@ -98,6 +105,8 @@ void main() {
 // The blade's bolts: one quad per segment, a white core and a blue halo by distance to the segment,
 // added as light. Each joint is split along its bisector, so every pixel belongs to one segment; the
 // polyline's ends get round caps. Additive light is not graded: a black lift would show its quad.
+// Palette (look.w): 0 the blade, light only (alpha 0, so it adds); 1 the genjutsu, a purple halo added
+// around a near-black core that covers what is under it.
 const BOLT_VERTEX = `#version 300 es
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 ends;
@@ -112,6 +121,7 @@ out vec4 cut;
 out float len;
 out float width;
 out float alpha;
+out float palette;
 void main() {
   vec2 a = ends.xy, b = ends.zw;
   float l = length(b - a);
@@ -127,6 +137,7 @@ void main() {
   fromB = p - b;
   cut = cuts;
   alpha = look.y;
+  palette = look.w;
 }`;
 
 const BOLT_FRAGMENT = `#version 300 es
@@ -138,12 +149,17 @@ in vec4 cut;
 in float len;
 in float width;
 in float alpha;
+in float palette;
 out vec4 color;
 void main() {
   if (dot(fromA, cut.xy) < 0.0 || dot(fromB, cut.zw) > 0.0) discard;
   float d = length(vec2(q.x - clamp(q.x, 0.0, len), q.y));
   float core = exp(-(d / width) * (d / width) * 4.0);
   float halo = 0.5 * exp(-d / (2.5 * width));
+  if (palette > 0.5) {
+    color = vec4((vec3(0.5, 0.15, 1.0) * halo * (1.0 - core) + vec3(0.05, 0.0, 0.09) * core) * alpha, core * alpha);
+    return;
+  }
   color = vec4((vec3(core) + vec3(0.35, 0.6, 1.0) * halo) * alpha, 0.0);
 }`;
 
@@ -303,6 +319,67 @@ void main() {
     acc = o + acc * (1.0 - o.a);
   }
   color = acc;
+}`;
+
+// Crow vanish reveal, opaque, over the scene: the plate (graded per cell of a 4 x 3 grid, grained)
+// covers the person where the dissolve front has passed (revealFront, revealBytes and emberAt in
+// src/core/dissolve.ts), an ember band burns at the front, then the genjutsu (genjutsuGrade) grades
+// the whole frame. The mask holds time in R and cover in G; mask and plate hold row 0 at the top.
+const vec3 = (c: readonly number[]) => `vec3(${c.map((x) => x.toFixed(3)).join(", ")})`;
+const REVEAL_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D scene;
+uniform sampler2D plate;
+uniform sampler2D mask;
+uniform vec2 viewport;
+uniform float flip;
+uniform vec4 reveal;
+uniform vec3 gains[${GRID_COLUMNS * GRID_ROWS}];
+out vec4 color;
+${POST}
+${NOISE}
+vec3 gainAt(vec2 uv) {
+  vec2 c = clamp(uv * vec2(${GRID_COLUMNS}.0, ${GRID_ROWS}.0) - 0.5, vec2(0.0), vec2(${GRID_COLUMNS - 1}.0, ${GRID_ROWS - 1}.0));
+  ivec2 i = ivec2(min(floor(c), vec2(${GRID_COLUMNS - 2}.0, ${GRID_ROWS - 2}.0)));
+  vec2 f = c - vec2(i);
+  int k = i.y * ${GRID_COLUMNS} + i.x;
+  return mix(mix(gains[k], gains[k + 1], f.x), mix(gains[k + ${GRID_COLUMNS}], gains[k + ${GRID_COLUMNS + 1}], f.x), f.y);
+}
+vec3 ember(float e) {
+  vec3 c = mix(${vec3(EMBER[0][1])}, ${vec3(EMBER[1][1])}, clamp(e / ${EMBER[1][0].toFixed(2)}, 0.0, 1.0));
+  return mix(c, ${vec3(EMBER[2][1])}, clamp((e - ${EMBER[1][0].toFixed(2)}) / ${(EMBER[2][0] - EMBER[1][0]).toFixed(2)}, 0.0, 1.0));
+}
+void main() {
+  ivec2 size = textureSize(scene, 0);
+  ivec2 q = ivec2(int(gl_FragCoord.x), flip > 0.0 ? size.y - 1 - int(gl_FragCoord.y) : int(gl_FragCoord.y));
+  vec2 p = vec2(q) + 0.5;
+  vec2 uv = p / viewport;
+  vec3 c = texelFetch(scene, q, 0).rgb;
+  // reveal = (front, whole, atmosphere, plate: 0 none, 1 the room graded per cell, 2 a picture as is).
+  if (reveal.w > 0.5) {
+    float alpha = reveal.y;
+    float e = 0.0;
+    if (reveal.y < 1.0) {
+      vec4 m = texture(mask, uv);
+      // Full-res noise breaks the edge finer than a mask pixel.
+      float time = m.r + 0.04 * (vnoise(p / 3.0) - 0.5);
+      float f = clamp((reveal.x - time) / ${REVEAL.soft.toFixed(2)}, 0.0, 1.0);
+      alpha = max(m.g * f, reveal.y);
+      e = ${EMBER_PEAK.toFixed(2)} * m.g * 4.0 * f * (1.0 - f) * (1.0 - reveal.y);
+    }
+    vec3 room = textureLod(plate, uv, 0.0).rgb;
+    if (reveal.w < 1.5) room *= gainAt(uv);
+    room += grain(gl_FragCoord.xy);
+    c = mix(c, room, alpha) + ember(e) * e;
+  }
+  float a = reveal.z;
+  if (a > 0.0) {
+    float lum = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(c, lum * ${vec3(GENJUTSU.red)}, ${GENJUTSU.mix.toFixed(2)} * a);
+    float d = length(p - viewport * 0.5) / (0.5 * length(viewport));
+    c *= 1.0 - ${GENJUTSU.vignette.toFixed(2)} * a * smoothstep(${GENJUTSU.inner.toFixed(2)}, 1.0, d);
+  }
+  color = vec4(c, 1.0);
 }`;
 
 // The fire's light: dst + dst * colour, so it warms what is there instead of washing it out.
@@ -489,6 +566,7 @@ function drawAtlas(): OffscreenCanvas {
   };
   for (let f = 0; f < TOP_FRAMES; f++) inCell(f, () => drawCrow(g, crowOutline(wingPose(f)), false));
   for (let f = 0; f < CROW_FRAMES - TOP_FRAMES; f++) inCell(TOP_FRAMES + f, () => drawCrow(g, crowFrontOutline(f), true));
+  for (let f = 0; f < BACK_FRAMES; f++) inCell(BACK_FIRST + f, () => drawCrow(g, crowBackOutline(f), true));
   // Two black feathers lying along x: a straight one and a curled one, quill to the left. Drawn on a 64 px grid.
   [0, 0.25].forEach((curl, i) =>
     inCell(CROW_FRAMES + i, () => {
@@ -589,6 +667,20 @@ export type VortexFrame = {
   tMs: number;
 };
 
+// This frame's crow reveal: the plate (re-uploaded when it changes), the mask bytes (revealBytes, at
+// mask size, null once the plate covers everything), the front, the shown gain grid and the atmosphere.
+export type RevealFrame = {
+  plate: OffscreenCanvas | null;
+  graded: boolean;
+  mask: Uint8Array | null;
+  maskWidth: number;
+  maskHeight: number;
+  front: number;
+  whole: number;
+  gains: Gain[];
+  atmosphere: number;
+};
+
 export function createCompositor(onLost: () => void) {
   const canvas = new OffscreenCanvas(1, 1);
   // Opaque: the output is a camera frame, and readPixels then returns alpha 255.
@@ -631,6 +723,13 @@ export function createCompositor(onLost: () => void) {
   const ul = at(lightProgram, ["light", "viewport", "flip"]);
   const vortexProgram = link(gl, BASE_VERTEX, VORTEX_FRAGMENT);
   const uv = at(vortexProgram, ["room", "person", "over", "viewport", "flip", "pivot", "roomA", "wave", "personA", "flags", "core", "post"]);
+  const revealProgram = link(gl, BASE_VERTEX, REVEAL_FRAGMENT);
+  const ur = at(revealProgram, ["scene", "plate", "mask", "viewport", "flip", "reveal", "gains", "post"]);
+  const revealPlateTex = texture(gl, gl.LINEAR);
+  const revealMaskTex = texture(gl, gl.LINEAR);
+  let revealPlate: OffscreenCanvas | null = null;
+  let revealMaskSize = "";
+  const gainData = new Float32Array(GRID_COLUMNS * GRID_ROWS * 3);
   const roomTex = texture(gl, gl.LINEAR);
   const personTex = texture(gl, gl.LINEAR);
   const overTex = texture(gl, gl.LINEAR);
@@ -924,6 +1023,7 @@ export function createCompositor(onLost: () => void) {
   let queue = new Float32Array(0);
   let queued = 0;
   let vortexFrame: VortexFrame | null = null;
+  let revealFrame: RevealFrame | null = null;
   let boltQueue = new Float32Array(0);
   let boltQueued = 0;
   let fireQueue = new Float32Array(32 * FIRE_FLOATS);
@@ -966,6 +1066,9 @@ export function createCompositor(onLost: () => void) {
     // overlay canvases (each null when absent), the warp parameters, the dot and the ms since the cast began.
     vortex(next: VortexFrame) {
       vortexFrame = next;
+    },
+    reveal(next: RevealFrame) {
+      revealFrame = next;
     },
     get boltQueued() {
       return boltQueued;
@@ -1010,6 +1113,8 @@ export function createCompositor(onLost: () => void) {
       queued = 0;
       const vf = vortexFrame;
       vortexFrame = null;
+      const rf = revealFrame;
+      revealFrame = null;
       const bolts = boltQueued;
       boltQueued = 0;
       const fires = fireQueued;
@@ -1064,6 +1169,44 @@ export function createCompositor(onLost: () => void) {
           }
         }
       } else drawScene();
+      // The scene is still bound on unit 0: the reveal reads it and covers the whole frame.
+      if (plan.layers.includes("reveal") && rf && plan.base === "scene") {
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+        if (rf.plate) {
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, revealPlateTex);
+          if (rf.plate !== revealPlate) {
+            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+            upload(gl, rf.plate);
+            revealPlate = rf.plate;
+          }
+        }
+        if (rf.mask) {
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, revealMaskTex);
+          gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+          const size = `${rf.maskWidth}x${rf.maskHeight}`;
+          if (size === revealMaskSize) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, rf.maskWidth, rf.maskHeight, gl.RGBA, gl.UNSIGNED_BYTE, rf.mask);
+          else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, rf.maskWidth, rf.maskHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, rf.mask);
+          revealMaskSize = size;
+        }
+        gl.useProgram(revealProgram);
+        gl.uniform1i(ur.scene, 0);
+        gl.uniform1i(ur.plate, 1);
+        gl.uniform1i(ur.mask, 2);
+        gl.uniform2f(ur.viewport, width, height);
+        gl.uniform1f(ur.flip, flip);
+        gl.uniform4f(ur.reveal, rf.front, rf.mask ? rf.whole : 1, rf.atmosphere, rf.plate ? (rf.graded ? 1 : 2) : 0);
+        rf.gains.forEach((g, k) => gainData.set(g, k * 3));
+        gl.uniform3fv(ur.gains, gainData);
+        // Grain only: the plate is a camera image, already at the camera's levels.
+        gl.uniform4f(ur.post, 0, 1, amplitude, seed);
+        gl.bindVertexArray(baseVao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindVertexArray(null);
+        gl.activeTexture(gl.TEXTURE0);
+      }
       if (plan.layers.includes("vortex") && vf) {
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -1144,7 +1287,8 @@ export function createCompositor(onLost: () => void) {
         gl.bindBuffer(gl.ARRAY_BUFFER, boltInstances);
         gl.bufferData(gl.ARRAY_BUFFER, boltQueue.subarray(0, bolts * BOLT_FLOATS), gl.STREAM_DRAW);
         gl.enable(gl.BLEND);
-        gl.blendFunc(gl.ONE, gl.ONE);
+        // Premultiplied over: the blade's alpha 0 makes it purely additive.
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, bolts);
         gl.bindVertexArray(null);
         gl.disable(gl.BLEND);
