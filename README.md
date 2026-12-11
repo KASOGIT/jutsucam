@@ -26,7 +26,7 @@ Chrome and Firefox extension that turns hand gestures into effects on your camer
 | **Hologram** | **Dust cube** |
 | <img src="docs/media/hologram.gif" alt="Hologram: a dark silhouette with a glowing rainbow outline, violet ringed eyes and a cloud emblem"> | <img src="docs/media/dust-cube.gif" alt="Dust cube: a glass cube closes around the user, who turns to dust, then reappears as the cube shatters"> |
 | **Vortex vanish** | |
-| <img src="docs/media/vortex-vanish.gif" alt="Vortex vanish: a red lacquer spiral mask forms, then the user twists into a vortex around a spinning red eye and is pulled into it, leaving the empty room"> | |
+| <img src="docs/media/vortex-vanish.gif" alt="Vortex vanish: a red lacquer spiral mask forms, then the user twists into a vortex around a spinning red eye and is pulled into it, leaving the empty room"> | <img src="docs/media/reaper-seal.gif" alt="Reaper seal: a horned oni rises holding its white veil open, hands reach out of it and pull a glowing blue soul away as the user vanishes"> |
 
 <img src="docs/media/popup.png" width="320" alt="JutsuCam popup: Jutsus tab with Crow vanish open">
 
