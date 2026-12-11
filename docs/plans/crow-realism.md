@@ -1,0 +1,85 @@
+# Crow realism and global effect quality
+
+## Question
+Feedback from a user: the crows of the crow vanish are too small and do not look real. Make them bigger and bird-like. Second question: is there a global way to raise the quality and realism of every effect?
+
+## Constraints
+- 30 fps at 1280x720, 33 ms a frame. The hand model takes about 17 ms (12 to 26), so drawing has about 8 to 16 ms. Each jutsu has a lite mode above 8 ms of drawing (`worker.ts:3426-3442`).
+- Main canvas is Canvas2D with `willReadFrequently` (`worker.ts:38`): CPU raster. Compositing the GL crow canvas with `drawImage` reads it back every frame.
+- Crows are the only WebGL2 path (`src/engine/crowRenderer.ts`). Any new GL path returns null when WebGL2 is missing and the effect still runs.
+- Every API must exist in Chrome and Firefox, or come with a fallback (CLAUDE.md).
+- No new dependency without escalation (no three.js, regl).
+- Sprites are procedural: no licence to check (`vanish-jutsu.md:36`). An image asset would change that decision and ship to the stores.
+- `src/core/` stays pure and Node-tested; shaders are checked by hand in a call.
+- Crow motion stays closed-form in `s` (REAPPEAR plays it backward). SPAN stays 0.4: `frontPassS(1)` = 0.573, so a crow must land by s = 0.973.
+- No `crow avg` baseline is recorded; every perf figure below is an estimate until read in a call.
+
+## Findings
+Crows:
+- Size 18 to 42 px at 720p, growing 0.6x to 1.2x, and the sprite fills about 81% of its quad: visible crow 9 to 41 px long. In a 320 px Meet tile (4x down) that is 2 to 10 px. A wing shape needs about 12 px there.
+- Wingspan equals body length (56 vs 52 px in the 64 px cell). A real crow spans about 2x its length: the main reason it reads as a blob.
+- Flat `#050505` fill, no sheen, no feather fingers, 64 px cells upscaled, no mipmaps.
+- A crow moves 26 to 60 px a frame. The two trail copies sit 0.012 of `s` back (about one frame, 2500 ms VANISH): ghost birds, not motion blur.
+- 4 frames x 6 flaps = 24 steps over about 30 frames: the flap strobes.
+
+All effects:
+- Segmentation mask is 256 wide (`worker.ts:124`), upscaled 5x: soft, haloed edges on every effect.
+- No bloom: glow is gradients drawn `lighter`, which clips without a wide tail.
+- No relighting: fire, bolts and red eyes never light the face or the room.
+- No grain match: sprites are clean on a noisy, compressed camera feed.
+- Fireball is a gradient disc plus 150 blob sprites (sticker look). Vortex warps a 384x216 grid upscaled 3.3x. Hologram and dust work on 256x144 canvases.
+
+## Options
+### Crows
+- **A. Numbers only (1 day).** 600 crows in three tiers, sizes 48 to 240 px, atlas redrawn at 256 px cells with mipmaps. Bigger, but still a blob.
+- **B. A plus a redrawn procedural atlas and motion (3 to 4 days).** 8 top-view flap frames with a 2x wingspan, five primary feathers, wing folded on the upstroke, fan tail, blue-black sheen baked in. 4 front-view frames for hero crows flying at the camera. Curved paths, takeoff ease, per-crow flap rate, hero glide. Same perf as A.
+- **C. Sprite sheet asset or 3D mesh (5 to 8 days).** Sheet breaks the procedural decision and adds a licence row; a skinned mesh is 400+ untestable renderer lines, invisible at swarm size. Rejected.
+
+### Global quality
+- **G1. Canvas2D wins (2 to 3 days).** Relight: on fire, bolts and red eyes, tint the person through the mask (`source-atop`, `screen`) with the effect colour, scaled by distance. Grain: a pre-generated noise tile drawn over sprite layers at low alpha. Velocity-stretched sprites for crows, embers and sparks instead of trail copies. No architecture change.
+- **G2. Shared GL post chain for emissive layers (4 to 6 days).** Draw fire, eyes, bolts and sparks into the existing GL canvas, run a dual-Kawase bloom (about 1 to 2 ms at 720p, estimate), composite once. Extends the GL path to new effects: a pattern deviation the earlier plans declined (`vortex-vanish.md:15`, `hologram-jutsu.md:38`, `dust-cube.md:32`).
+- **G3. Whole composite in GL (2 weeks or more).** Frame, plate, mask, sprites in one shader chain: guided mask upsampling against full-res luma (fixes the halo everywhere), light wrap, bloom, grain, colour grade. Biggest gain, rewrites most of `worker.ts` drawing. Architecture change.
+
+## Recommendation
+Crows: option B. Global: G3, staged so each step ships and is checked in a call on its own. G1 and G2 would be thrown away on the way to G3.
+
+## Decision
+Developer, 2026-12-11:
+- Crows: option B, hero peak 432 px kept, bank roll included (7th instance float).
+- Global: G3, the whole composite in WebGL2, in four stages (below). This is the architecture change and pattern deviation the earlier plans declined; it is decided here. WebGL2 on the worker's OffscreenCanvas, not WebGPU (Chrome and Firefox support across OSes is not solid enough).
+- Order: crows (B) first, on the current renderer, then G3 stage 1. Stage 1 absorbs the crow renderer into the compositor.
+
+## G3 stages
+1. **GL compositor owns the final frame.** One WebGL2 context on an OffscreenCanvas in the worker. The camera frame goes in as a texture; the existing 2D effect canvases keep drawing and are uploaded as textures, composited in order. Nothing else changes. Context loss or no WebGL2 falls back to today's 2D path (the compositor cannot just switch off like the crows).
+2. **Guided mask upsampling and light wrap.** The segmenter shares the compositor's GL context (`canvas` option of `ImageSegmenter.createFromOptions`, tasks-vision 1.3.0) and hands the mask as a texture (`MPMask.getAsWebGLTexture()`). A joint bilateral or guided filter upsamples the 256 px mask against full-res luma; a light wrap blends the blurred plate or background onto the person edge. The CPU mask readback stays only where pure code needs it (dissolve, crow sampling, plate match, `worker.ts:912`).
+3. **Bloom and grain at the end of the chain.** Emissive layers (fire, eyes, bolts, sparks) go to their own target; dual-Kawase bloom (4 down, 4 up); a grain pass matched to the camera noise; one colour grade.
+4. **Port effects one at a time**, largest gain first: fireball, lightning blade, hologram. Each port deletes its 2D path.
+
+Rules for every stage: the maths stays in `src/core/` (timings, state machines, particle sims) and is Node-tested; shaders are dumb renderers checked by hand in a call. Each stage logs its GPU cost (`gl avg`) next to the existing timers.
+
+## Spec (literals, option B)
+- `CROW_COUNT` 600 in three tiers by index, heroes last (drawn on top): 480 swarm 48 to 88 px, 100 mid 88 to 150 px, 20 hero 160 to 240 px at 720p, scaled by height.
+- Growth: swarm and mid 0.6x to 1.2x over the flight; heroes 0.5x to 1.8x at speed 0.3 to 0.6 widths per flight.
+- Flaps: 8 frames, 3 flaps per flight (24 steps), per-crow rate 2.5 to 3.5. Heroes use the 4 front-view frames and glide (hold one frame) from local 0.7.
+- Path: per-crow turn -0.8 to 0.8 rad along a circular arc; takeoff speed eases from 0.5x to 1.5x. Turn 0 gives today's straight line.
+- Trail: step 0.004 of `s`, alphas 0.5 and 0.25; none for heroes.
+- Atlas: 4x4 grid of 256 px cells (1024x1024, under the WebGL2 guaranteed 2048), 16 px gutters, mipmaps, `TEXTURE_MAX_LEVEL` 4, `LINEAR_MIPMAP_LINEAR`. Cells: crow top 0 to 7, crow front 8 to 11, feathers 12 and 13, smoke 14.
+- Sprite: wingspan 2x body length, five primary feather fingers, colours `#05060a` to `#1b2233`.
+- Bank roll: an instance float 7 (`CROW_FLOATS` 7), roll proportional to the path's turn rate, at most 0.6 rad; feathers and smoke puffs write 0.
+- Feathers 300, unchanged sizes; only their cell numbers move. Smoke (also used by clones, substitution, fireball) moves to cell 14.
+- `crowLite` like `fireLite`: above 8 ms of `crow avg`, drop the mid tier trail and halve the swarm.
+
+## Test plan
+- `test/crows.test.ts` (RED first):
+  - `spawnCrows` on 600 points: rand 0 gives sizes 48, 88, 160 per tier; rand 1 gives 88, 150, 240; halved at 360p.
+  - `crowFrame`: swarm size 60 at local 0.5 gives 54; hero size 200 at local 0.5 gives 230; frame 4 at local 0.5 (8 frames, 3 flaps, rate 3); hero frames 8 to 11, held from local 0.7; turn 0 equals the straight line.
+  - `crowTrail`: copies at s - 0.004 and s - 0.008; one frame for a hero.
+- New pure functions under `src/core/`: `wingPose(frame)` (span 1 at frame 0, at most 0.7 on upstroke frames), `crowOutline(pose)` (points inside the gutter, span-to-body ratio 2), `atlasCell(index, columns)` (`atlasCell(9, 4)` gives column 1, row 2).
+- Updated pins: tests on size 18 and 21, growth 0.9, 4 frames x 6 flaps, the three trail tests, feather cells 4 and 5, smoke cell 6.
+- By hand in a Meet call: `crow avg` before and after, at 1280x720 and in a 320 px tile; 30 fps held.
+- `crowFrame` roll: 0 for turn 0, sign follows the turn, at most 0.6 rad.
+- G3 stage 1: by hand in Chrome and Firefox, the composited frame matches today's 2D output on a fixed frame (screenshot diff); forcing a context loss falls back to the 2D path without a black frame.
+- G3 stages 2 and 3: pure parameters (bloom levels, grain amplitude, wrap width at a frame size) tested under Node; the look and `gl avg` checked in a call.
+
+## Open questions
+1. G3 stage 1 needs its own spec (texture upload path per pipeline, fallback switch, where the 2D effect canvases live). Write it as a separate plan `docs/plans/gl-compositor.md` after the crows ship, or fold it in here now?
