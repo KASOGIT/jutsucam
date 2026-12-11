@@ -84,7 +84,7 @@ Design A (chosen over camera texture plus effect layers, which breaks every back
 - Trail: step 0.004 of `s`, alphas 0.5 and 0.25; none for heroes.
 - Atlas: 4x4 grid of 256 px cells (1024x1024, under the WebGL2 guaranteed 2048), 16 px gutters, mipmaps, `TEXTURE_MAX_LEVEL` 4, `LINEAR_MIPMAP_LINEAR`. Cells: crow top 0 to 7, crow front 8 to 11, feathers 12 and 13, smoke 14.
 - Sprite: wingspan 2x body length, five primary feather fingers, colours `#05060a` to `#1b2233`.
-- Bank roll: an instance float 7 (`CROW_FLOATS` 7), roll proportional to the path's turn rate, at most 0.6 rad; feathers and smoke puffs write 0.
+- Bank roll: an instance float 7 (`CROW_FLOATS` 7), roll 0.75 x turn (proportional to the arc's curvature, constant over the flight), at most 0.6 rad; heroes (front view), feathers and smoke puffs write 0.
 - Feathers 300, unchanged sizes; only their cell numbers move. Smoke (also used by clones, substitution, fireball) moves to cell 14.
 - `crowLite` like `fireLite`: above 8 ms of `crow avg`, drop the mid tier trail and halve the swarm.
 

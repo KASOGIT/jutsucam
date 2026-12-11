@@ -113,8 +113,9 @@ export function crowFrame(crow: Crow, s: number, reverse: boolean): CrowFrame | 
     frame: hero
       ? local >= GLIDE_FROM ? GLIDE_FRAME : FRONT_FIRST + (Math.floor(cycle * FRONT_FRAMES) % FRONT_FRAMES)
       : Math.floor(cycle * TOP_FRAMES) % TOP_FRAMES,
-    // Played backward the same arc turns the other way, so the bank flips.
-    roll: ROLL_PER_TURN * crow.turn * (reverse ? -1 : 1),
+    // Played backward the same arc turns the other way, so the bank flips. The bank is drawn for the
+    // top view only: a hero facing the camera does not bank.
+    roll: hero ? 0 : ROLL_PER_TURN * crow.turn * (reverse ? -1 : 1),
   };
 }
 

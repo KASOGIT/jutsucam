@@ -219,6 +219,11 @@ describe("crowFrame", () => {
     expect(crowFrame(crow({ turn: -0.4 }), 0.2, false)!.roll).toBeCloseTo(-0.3);
     expect(crowFrame(crow({ turn: 0.8 }), 0.2, true)!.roll).toBeCloseTo(-0.6);
   });
+
+  it("does not bank a hero: the bank is drawn for the top view, and a hero faces the camera", () => {
+    expect(crowFrame(hero({ turn: 0.8 }), 0.2, false)!.roll).toBe(0);
+    expect(crowFrame(hero({ turn: 0.8 }), 0.2, true)!.roll).toBe(0);
+  });
 });
 
 describe("crows born on the dissolve front", () => {
