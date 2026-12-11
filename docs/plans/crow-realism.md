@@ -50,12 +50,30 @@ Developer, 2026-12-11:
 - Order: crows (B) first, on the current renderer, then G3 stage 1. Stage 1 absorbs the crow renderer into the compositor.
 
 ## G3 stages
-1. **GL compositor owns the final frame.** One WebGL2 context on an OffscreenCanvas in the worker. The camera frame goes in as a texture; the existing 2D effect canvases keep drawing and are uploaded as textures, composited in order. Nothing else changes. Context loss or no WebGL2 falls back to today's 2D path (the compositor cannot just switch off like the crows).
+1. **GL compositor owns the final frame.** One WebGL2 context on an OffscreenCanvas in the worker. The 2D canvas keeps drawing today's whole scene and is uploaded once a frame as the base texture; sprites draw on top in GL; the GL canvas is the output. Context loss or no WebGL2 falls back to the 2D canvas as output (spec below).
 2. **Guided mask upsampling and light wrap.** The segmenter shares the compositor's GL context (`canvas` option of `ImageSegmenter.createFromOptions`, tasks-vision 1.3.0) and hands the mask as a texture (`MPMask.getAsWebGLTexture()`). A joint bilateral or guided filter upsamples the 256 px mask against full-res luma; a light wrap blends the blurred plate or background onto the person edge. The CPU mask readback stays only where pure code needs it (dissolve, crow sampling, plate match, `worker.ts:912`).
 3. **Bloom and grain at the end of the chain.** Emissive layers (fire, eyes, bolts, sparks) go to their own target; dual-Kawase bloom (4 down, 4 up); a grain pass matched to the camera noise; one colour grade.
 4. **Port effects one at a time**, largest gain first: fireball, lightning blade, hologram. Each port deletes its 2D path.
 
 Rules for every stage: the maths stays in `src/core/` (timings, state machines, particle sims) and is Node-tested; shaders are dumb renderers checked by hand in a call. Each stage logs its GPU cost (`gl avg`) next to the existing timers.
+
+## Spec (literals, G3 stage 1)
+Code facts (verified):
+- Frames arrive as a transferred VideoFrame or a `{buffer, init}` pixel buffer, picked by a probe at connect (`protocol.ts:11-13`, `engineClient.ts:44`, `worker.ts:3487-3491`). Meet in Chrome uses `buffer` (`vanish-jutsu.md:135`); the Firefox transport is not recorded.
+- Exit: frame mode `new VideoFrame(canvas)` (`worker.ts:3464`), buffer mode `ctx.getImageData` every frame (`worker.ts:3468`).
+- Layers in order: camera (`:3245`), background picture (`:3331`), the latched effect (`:3332-3351`), GL sprites, debug text (`:3353`). Effects draw straight on the main ctx with backdrop blends (`color` `:584`, `screen` `:671`, `lighter` at `:591`, `:769`, `:1051` and more). There are no separate effect layers: splitting them is stage 4 work. Sprites (crows `:751`, smoke `:2659`) are always the effect's last draw.
+
+Design A (chosen over camera texture plus effect layers, which breaks every backdrop blend):
+- `src/engine/compositor.ts`: `createCompositor(onLost)` returns null without WebGL2, else `{ canvas, sprites(data, count), present(base, flipY): boolean }`. It absorbs `crowRenderer.ts` as it stands after crow option B (`CROW_FLOATS` 7); `crowRenderer.ts` is deleted.
+- Base upload: `texImage2D(OffscreenCanvas)` of the 2D canvas, NEAREST, 1:1 viewport, opaque, `UNPACK_COLORSPACE_CONVERSION_WEBGL` NONE.
+- `src/core/compositePlan.ts`: `compositePlan({ gl, sprites, transport })` returns `{ output: "gl" | "2d", layers: ("base" | "sprites")[], flipY: boolean }`.
+- Exit, frame mode: `new VideoFrame(compositor.canvas, { timestamp })`, synchronous after the draw. Exit, buffer mode: `gl.readPixels` RGBA, scene drawn Y-flipped by a uniform so rows arrive top-down.
+- Fallback: module-level `compositor`, created at CONNECT before `loadModels` (`:3561`). `present()` returns false on `gl.isContextLost()` and that frame leaves from the 2D canvas, which always holds a full frame (no black frame). `webglcontextlost` nulls it; `resetSession` retries (as `:341`). 2D mode draws no sprites, as today without WebGL2.
+- Stage 2 readiness: the compositor exports `canvas` and rebinds program, VAO, textures, viewport, blend and pixelStore every frame, so MediaPipe can share the context.
+- Worker changes: `drawSprites` (`:751`) and `renderPuffs` (`:2659`) call `compositor.sprites`; `ensureCrowRenderer` (`:648`) goes; `draw` ends with `present`; `reply` (`:3462`) picks the exit; `report` (`:3425`) adds `gl avg`; `glMs` joins both reset lists (`:326-337`, `:3446-3457`).
+- Logs: `compositor ready`, `compositor: no WebGL2, 2D output, sprites off`, `compositor: WebGL context lost, 2D output`.
+- Effort: 4 days, plus 1 if readback needs a PBO.
+- Risk: buffer transport adds an upload (about 1 to 2 ms) and a synchronous readback (about 2 to 6 ms) every frame, estimates, for no visual gain in stage 1. Measure `gl avg` first.
 
 ## Spec (literals, option B)
 - `CROW_COUNT` 600 in three tiers by index, heroes last (drawn on top): 480 swarm 48 to 88 px, 100 mid 88 to 150 px, 20 hero 160 to 240 px at 720p, scaled by height.
@@ -78,8 +96,12 @@ Rules for every stage: the maths stays in `src/core/` (timings, state machines, 
 - Updated pins: tests on size 18 and 21, growth 0.9, 4 frames x 6 flaps, the three trail tests, feather cells 4 and 5, smoke cell 6.
 - By hand in a Meet call: `crow avg` before and after, at 1280x720 and in a 320 px tile; 30 fps held.
 - `crowFrame` roll: 0 for turn 0, sign follows the turn, at most 0.6 rad.
+- `test/compositePlan.test.ts` (RED first): gl false gives output `2d`, layers `["base"]`; gl true with 0 sprites gives `gl`, `["base"]`; 5 sprites gives `["base", "sprites"]`; transport `buffer` gives flipY true, `frame` false. No existing test references `crowRenderer`.
+- G3 stage 1 identity check: before deleting the old renderer, a temporary log compares `readPixels` with `ctx.getImageData` on the same frame and prints the max delta (expected 0 off sprites, 1 to 2 LSB on sprite pixels), in Chrome (`--use-file-for-fake-video-capture` for a fixed frame) and Firefox. Force a loss with `WEBGL_lose_context`.
 - G3 stage 1: by hand in Chrome and Firefox, the composited frame matches today's 2D output on a fixed frame (screenshot diff); forcing a context loss falls back to the 2D path without a black frame.
 - G3 stages 2 and 3: pure parameters (bloom levels, grain amplitude, wrap width at a frame size) tested under Node; the look and `gl avg` checked in a call.
 
 ## Open questions
-1. G3 stage 1 needs its own spec (texture upload path per pipeline, fallback switch, where the 2D effect canvases live). Write it as a separate plan `docs/plans/gl-compositor.md` after the crows ship, or fold it in here now?
+1. Buffer exit: `gl.readPixels` (sync, recommended) or `packFrame(new VideoFrame(glCanvas))` (async, unverified in Firefox)? Also: what does `[jutsucam] transport:` print in Firefox?
+2. Debug text ends up under the sprites unless a second "over" layer is added. Acceptable for a developer overlay?
+3. If `gl avg` costs too much in buffer mode: ship escape hatch C (GL only on sprite frames, stage 2 cannot build on it) or stop and rethink?
