@@ -1,5 +1,6 @@
 import { FaceLandmarker, FilesetResolver, HandLandmarker, ImageSegmenter, type NormalizedLandmark } from "@mediapipe/tasks-vision";
-import { type Anchor, createAnchorSmoother, createBladeAnchor, type Point, createBladeController, handArcs, type BladeStep, type Spark, sparkFrame, spawnSparks } from "../core/blade";
+import { type Anchor, createAnchorSmoother, createBladeAnchor, type Point, createBladeController, type BladeStep, type Spark, sparkTail, spawnSparks } from "../core/blade";
+import { bladeBolt, BOLT_FLOATS, BOLT_SLOTS, boltLife, boltSlot, faceLight, forward } from "../core/boltShape";
 import type { PlateReply } from "../core/capturePanel";
 import { createEffectController, type Effect } from "../core/effectController";
 import { applyGain, backgroundGain, createGainTracker, smoothMask, type Gain } from "../core/plateMatch";
@@ -90,6 +91,11 @@ const bladeHands = createBladeAnchor();
 let sparks: { spark: Spark; born: number }[] = [];
 let lastSparkMs = -Infinity;
 let shownBlade: { step: BladeStep; hand: boolean } | null = null;
+// The blade's face (centre and half width) and whether cutMask holds this frame's person; the bolts' seed base.
+let bladeFace: Anchor | null = null;
+let bladeFaceMs = -Infinity;
+let bladeMasked = false;
+let boltSeed0 = 0;
 let fps = createFpsCounter();
 // Undefined until tried; null without WebGL2 or after a context loss (2D output, no sprites).
 let compositor: Compositor | null | undefined;
@@ -595,17 +601,88 @@ function resetBlade() {
   bladeHands.reset();
   sparks = [];
   lastSparkMs = -Infinity;
+  bladeFace = null;
+  bladeFaceMs = -Infinity;
+  boltSeed0 = (Math.random() * 2 ** 31) >>> 0;
 }
 
-const ARC_RESEED_MS = 50;
 const SPARK_EVERY_MS = 40;
+const SPARK_TAIL_MS = 30;
+const SPARK_WIDTH = 1.5;
+const BOLT_MAX = 256;
+const FACE_EVERY_MS = 100;
+// The dim leaves this share of itself on the person.
+const DIM_ON_PERSON = 0.2;
+const boltBuf = new Float32Array(BOLT_MAX * BOLT_FLOATS);
+let boltCount = 0;
+const bladeShade = new OffscreenCanvas(1, 1);
+const bladeShadeCtx = bladeShade.getContext("2d")!;
 
-function drawBlade(t: number, step: BladeStep, hands: NormalizedLandmark[][], gesture: boolean) {
+function queueBolt(x0: number, y0: number, x1: number, y1: number, w: number, alpha: number, caps: number) {
+  if (boltCount === BOLT_MAX || alpha <= 0) return;
+  boltBuf.set([x0, y0, x1, y1, w, alpha, caps, 0], boltCount * BOLT_FLOATS);
+  boltCount++;
+}
+
+// The person's cut-out and the face, for the dim and the face light; the face model runs at most every 100 ms.
+function readBladeScene(frame: VideoFrame, t: number, step: BladeStep) {
+  const cfg = settings.jutsus.lightningBlade;
+  bladeMasked = false;
+  if (segmenter && ((cfg.dim && step.dim > 0) || (cfg.faceLight && step.power > 0))) {
+    try {
+      segmentMask(frame, t, (confidence, mask) => {
+        sizeTo(cutMask, mask.width, mask.height);
+        cutPixels = cutoutAlpha(confidence, cutPixels);
+        cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
+        bladeMasked = true;
+      });
+    } catch (err) {
+      logError(`segmenter failed, blade dims the person too: ${err}`);
+      dispose(segmenter);
+      segmenter = null;
+    }
+  }
+  if (!cfg.faceLight || step.power <= 0) {
+    bladeFace = null;
+    return;
+  }
+  if (t - bladeFaceMs < FACE_EVERY_MS) return;
+  bladeFaceMs = t;
+  const landmarks = faceLandmarks(frame, t);
+  if (!landmarks) {
+    bladeFace = null;
+    return;
+  }
+  let x0 = 1, x1 = 0, y0 = 1, y1 = 0;
+  for (const p of landmarks) {
+    x0 = Math.min(x0, p.x);
+    x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y);
+    y1 = Math.max(y1, p.y);
+  }
+  const { width, height } = canvas;
+  bladeFace = { x: ((x0 + x1) / 2) * width, y: ((y0 + y1) / 2) * height, r: ((x1 - x0) / 2) * width };
+}
+
+function drawBlade(frame: VideoFrame, t: number, step: BladeStep, hands: NormalizedLandmark[][], gesture: boolean, ending: boolean) {
   const cfg = settings.jutsus.lightningBlade;
   const { width, height } = canvas;
+  boltCount = 0;
+  readBladeScene(frame, t, step);
   if (cfg.dim && step.dim > 0) {
-    ctx.fillStyle = `rgba(4, 8, 28, ${0.45 * step.dim})`;
-    ctx.fillRect(0, 0, width, height);
+    // The dim falls on the room; the person keeps most of their light.
+    sizeTo(bladeShade, width, height);
+    bladeShadeCtx.globalCompositeOperation = "copy";
+    bladeShadeCtx.fillStyle = `rgba(4, 8, 28, ${0.45 * step.dim})`;
+    bladeShadeCtx.fillRect(0, 0, width, height);
+    if (bladeMasked) {
+      bladeShadeCtx.globalCompositeOperation = "destination-out";
+      bladeShadeCtx.globalAlpha = 1 - DIM_ON_PERSON;
+      bladeShadeCtx.imageSmoothingEnabled = true;
+      bladeShadeCtx.drawImage(cutMask, 0, 0, width, height);
+      bladeShadeCtx.globalAlpha = 1;
+    }
+    ctx.drawImage(bladeShade, 0, 0);
   }
   shownBlade = { step, hand: false };
   if (!step.hands) {
@@ -613,23 +690,16 @@ function drawBlade(t: number, step: BladeStep, hands: NormalizedLandmark[][], ge
     bladeHands.reset();
     return;
   }
-  const anchor = bladeAnchorSmooth.update(bladeHands.update(hands, width, height, t, gesture), t);
+  const anchor = bladeAnchorSmooth.update(bladeHands.update(hands, width, height, t, gesture), t, ending);
   shownBlade = { step, hand: anchor !== null };
   if (anchor && step.power > 0) {
-    ctx.save();
-    if (cfg.faceLight) {
-      ctx.globalCompositeOperation = "screen";
-      const light = ctx.createRadialGradient(anchor.x, anchor.y, 0, anchor.x, anchor.y, anchor.r * 6);
-      light.addColorStop(0, `rgba(110, 180, 255, ${0.35 * step.power})`);
-      light.addColorStop(1, "rgba(110, 180, 255, 0)");
-      ctx.fillStyle = light;
-      ctx.fillRect(0, 0, width, height);
-    }
-    ctx.globalCompositeOperation = "lighter";
-    // While charging it sputters: arcs show on some frames only, more often as it builds.
-    if (step.power >= 1 || Math.random() < step.power * 2) drawArcs(anchor, t, step.power);
+    if (cfg.faceLight && bladeFace && bladeMasked) drawFaceLight(anchor, bladeFace, step.power);
+    // While charging it sputters: bolts show on some frames only, more often as it builds.
+    if (step.power >= 1 || Math.random() < step.power * 2) drawBolts(anchor, t, step.power);
     const flicker = 0.85 + 0.15 * Math.sin(t / 23);
     const radius = anchor.r * 1.2 * step.power;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
     const core = ctx.createRadialGradient(anchor.x, anchor.y, 0, anchor.x, anchor.y, radius);
     core.addColorStop(0, `rgba(255, 255, 255, ${flicker})`);
     core.addColorStop(0.35, `rgba(150, 210, 255, ${0.8 * flicker})`);
@@ -642,57 +712,107 @@ function drawBlade(t: number, step: BladeStep, hands: NormalizedLandmark[][], ge
     glowDisc(anchor.x, anchor.y, radius * 0.5, "200, 230, 255", flicker);
   }
   if (cfg.sparks) drawSparks(anchor, t, step.power);
+  if (compositor && boltCount) compositor.bolt(boltBuf, boltCount);
+  else if (boltCount) strokeBolts();
 }
 
-function drawArcs(anchor: Anchor, t: number, power: number) {
-  const arcs = handArcs({ ...anchor, r: anchor.r * (0.5 + 0.5 * power) }, Math.floor(t / ARC_RESEED_MS));
-  const path = new Path2D();
-  for (const arc of arcs) {
-    path.moveTo(arc[0].x, arc[0].y);
-    for (let i = 1; i < arc.length; i++) path.lineTo(arc[i].x, arc[i].y);
-  }
-  ctx.lineJoin = "round";
-  for (const [width, color] of [
-    [anchor.r * 0.22, "rgba(70, 150, 255, 0.35)"],
-    [anchor.r * 0.06, "rgba(235, 245, 255, 0.95)"],
-  ] as const) {
-    ctx.lineWidth = Math.max(1, width);
-    ctx.strokeStyle = color;
-    ctx.stroke(path);
-  }
-  // The white core glows, not its blue halo.
+// The blade's cold light on the face, kept to the person.
+function drawFaceLight(anchor: Anchor, face: Anchor, power: number) {
+  const light = faceLight(anchor, face, power);
+  if (light.intensity <= 0) return;
+  const { width, height } = canvas;
+  sizeTo(bladeShade, width, height);
+  bladeShadeCtx.globalCompositeOperation = "copy";
+  const g = bladeShadeCtx.createRadialGradient(light.x, light.y, 0, light.x, light.y, light.radius);
+  g.addColorStop(0, `rgba(110, 180, 255, ${light.intensity})`);
+  g.addColorStop(1, "rgba(110, 180, 255, 0)");
+  bladeShadeCtx.fillStyle = g;
+  bladeShadeCtx.fillRect(0, 0, width, height);
+  bladeShadeCtx.globalCompositeOperation = "destination-in";
+  bladeShadeCtx.imageSmoothingEnabled = true;
+  bladeShadeCtx.drawImage(cutMask, 0, 0, width, height);
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  ctx.drawImage(bladeShade, 0, 0);
+  ctx.restore();
+}
+
+// Each slot's bolt grows out of the hand and fades; its white core also goes to the glow.
+function drawBolts(anchor: Anchor, t: number, power: number) {
+  const dir = forward(bladeFace, anchor);
   const g = glow();
   if (g) {
-    g.lineJoin = "round";
-    g.lineWidth = Math.max(1, anchor.r * 0.06);
-    g.strokeStyle = "rgba(235, 245, 255, 0.95)";
-    g.stroke(path);
+    g.save();
+    g.lineCap = "round";
+    g.strokeStyle = "rgb(235, 245, 255)";
   }
+  for (let slot = 0; slot < BOLT_SLOTS; slot++) {
+    const { seed, age } = boltSlot(slot, t, boltSeed0);
+    const { reach, alpha } = boltLife(age);
+    if (alpha <= 0) continue;
+    const { main, branches } = bladeBolt(anchor, dir, power, seed);
+    const shown = Math.max(1, Math.ceil(reach * (main.points.length - 1)));
+    const lines = [{ bolt: main, n: shown }];
+    // A fork shows once the bolt has passed the point it leaves from.
+    for (const b of branches) {
+      const from = main.points.indexOf(b.points[0]);
+      if (from < shown) lines.push({ bolt: b, n: b.points.length - 1 });
+    }
+    for (const { bolt, n } of lines) {
+      for (let i = 0; i < n; i++) {
+        const p = bolt.points[i];
+        const q = bolt.points[i + 1];
+        queueBolt(p.x, p.y, q.x, q.y, bolt.widths[i], alpha, (i === 0 ? 1 : 0) + (i === n - 1 ? 2 : 0));
+      }
+      if (g) {
+        g.globalAlpha = alpha;
+        g.lineWidth = Math.max(1, bolt.widths[0]);
+        g.beginPath();
+        for (let i = 0; i <= n; i++) (i ? g.lineTo(bolt.points[i].x, bolt.points[i].y) : g.moveTo(bolt.points[i].x, bolt.points[i].y));
+        g.stroke();
+      }
+    }
+  }
+  g?.restore();
 }
 
+// Without the compositor: the queued segments stroked on 2D, a blue halo under a white core.
+function strokeBolts() {
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.lineCap = "round";
+  for (const [scale, color] of [
+    [4, "70, 150, 255"],
+    [1, "235, 245, 255"],
+  ] as const) {
+    for (let i = 0; i < boltCount; i++) {
+      const o = i * BOLT_FLOATS;
+      ctx.strokeStyle = `rgba(${color}, ${(scale > 1 ? 0.3 : 0.95) * boltBuf[o + 5]})`;
+      ctx.lineWidth = Math.max(1, boltBuf[o + 4] * scale);
+      ctx.beginPath();
+      ctx.moveTo(boltBuf[o], boltBuf[o + 1]);
+      ctx.lineTo(boltBuf[o + 2], boltBuf[o + 3]);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+// Sparks fly off as short streaks, into the bolt layer.
 function drawSparks(anchor: Anchor | null, t: number, power: number) {
   if (anchor && power >= 1 && t - lastSparkMs >= SPARK_EVERY_MS) {
     for (const spark of spawnSparks(anchor, 2, Math.random)) sparks.push({ spark, born: t });
     lastSparkMs = t;
   }
   if (!sparks.length) return;
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
   const alive: typeof sparks = [];
-  const g = glow();
   for (const s of sparks) {
-    const f = sparkFrame(s.spark, t - s.born);
+    const f = sparkTail(s.spark, t - s.born, SPARK_TAIL_MS);
     if (!f) continue;
     alive.push(s);
-    ctx.fillStyle = `rgba(190, 225, 255, ${f.alpha})`;
-    ctx.fillRect(f.x - 2, f.y - 2, 4, 4);
-    if (g) {
-      g.fillStyle = ctx.fillStyle;
-      g.fillRect(f.x - 2, f.y - 2, 4, 4);
-    }
+    queueBolt(f.x0, f.y0, f.x1, f.y1, SPARK_WIDTH, f.alpha, 3);
   }
   sparks = alive;
-  ctx.restore();
 }
 
 // Built at connect, before the models load, so the shader compile and the atlas do not stall a frame.
@@ -3342,7 +3462,7 @@ function draw(frame: VideoFrame, t: number) {
     drawClones(frame, t, step);
     drawPuffs(step);
   } else if (latched === "lightningBlade") {
-    drawBlade(t, bladeStep, hands, gesture !== null);
+    drawBlade(frame, t, bladeStep, hands, gesture !== null, state === "REAPPEAR");
   } else if (latched === "substitution") {
     drawSubstitution(frame, t, state, subStep);
   } else if (latched === "fireball") {
@@ -3408,7 +3528,7 @@ function present() {
   glowFrame = false;
   const warp = vortexFrame;
   vortexFrame = false;
-  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp });
+  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp, bolt: compositor?.boltQueued ?? 0 });
   const uploadMs = matteUploadMs;
   matteFrame = false;
   matteUploadMs = 0;

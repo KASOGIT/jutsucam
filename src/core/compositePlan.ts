@@ -16,6 +16,7 @@ export function compositePlan(input: { gl: boolean; matte: boolean; backdrop: Ba
   const layers: CompositePlan["layers"] = ["base"];
   if (vortex) layers.push("vortex");
   if (fire > 0) layers.push("fire");
+  if (bolt > 0) layers.push("bolt");
   if (emissive) layers.push("bloom");
   if (sprites > 0) layers.push("sprites");
   return { output: "gl", base, layers, flipY: transport === "buffer" };

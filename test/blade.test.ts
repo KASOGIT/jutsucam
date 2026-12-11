@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bladeAnchor, createAnchorSmoother, createBladeAnchor, createBladeController, handArcs, sparkFrame, sparkTail, spawnSparks } from "../src/core/blade";
+import { bladeAnchor, createAnchorSmoother, createBladeAnchor, createBladeController, sparkFrame, sparkTail, spawnSparks } from "../src/core/blade";
 
 const seeded = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 
@@ -83,28 +83,6 @@ describe("createAnchorSmoother", () => {
     s.update({ x: 100, y: 100, r: 10 }, 0);
     s.reset();
     expect(s.update(null, 10)).toBeNull();
-  });
-});
-
-describe("handArcs", () => {
-  const anchor = { x: 300, y: 200, r: 40 };
-
-  it("gives 6 arcs of 7 points from the centre, 1.5 r to 3 r long", () => {
-    const arcs = handArcs(anchor, 42);
-    expect(arcs).toHaveLength(6);
-    for (const arc of arcs) {
-      expect(arc).toHaveLength(7);
-      expect(arc[0]).toEqual({ x: 300, y: 200 });
-      const end = arc[6];
-      const len = Math.hypot(end.x - 300, end.y - 200);
-      expect(len).toBeGreaterThanOrEqual(60 - 1e-9);
-      expect(len).toBeLessThanOrEqual(120 + 1e-9);
-    }
-  });
-
-  it("is the same for the same seed and differs for another", () => {
-    expect(handArcs(anchor, 7)).toEqual(handArcs(anchor, 7));
-    expect(handArcs(anchor, 7)).not.toEqual(handArcs(anchor, 8));
   });
 });
 

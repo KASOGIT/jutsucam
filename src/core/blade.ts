@@ -1,5 +1,4 @@
 import { CHARGE_MS, type VanishState } from "./vanishStateMachine";
-import { mulberry32 } from "./random";
 
 export type Point = { x: number; y: number };
 export type Anchor = { x: number; y: number; r: number };
@@ -11,8 +10,6 @@ const IGNITE_MS = 300;
 const FADE_MS = 400;
 const HOLD_MS = 300;
 const EASE = 0.5;
-const ARCS = 6;
-const ARC_STEPS = 6;
 const SPARK_MS = 600;
 // px per ms squared: a spark thrown up comes back down within its life.
 const GRAVITY = 0.0012;
@@ -63,9 +60,10 @@ export function createAnchorSmoother() {
   let last: Anchor | null = null;
   let seenMs = 0;
   return {
-    update(anchor: Anchor | null, tMs: number): Anchor | null {
+    // hold keeps the last anchor however long the hands are lost (the ending fade runs to its end).
+    update(anchor: Anchor | null, tMs: number, hold = false): Anchor | null {
       if (!anchor) {
-        if (last && tMs - seenMs > HOLD_MS) last = null;
+        if (last && !hold && tMs - seenMs > HOLD_MS) last = null;
         return last;
       }
       last = last
@@ -81,26 +79,6 @@ export function createAnchorSmoother() {
 }
 
 
-// Jagged arcs from the palm; the jitter is across the arc, so its end stays at the drawn length.
-export function handArcs(anchor: Anchor, seed: number): Point[][] {
-  const rand = mulberry32(seed);
-  const arcs: Point[][] = [];
-  for (let i = 0; i < ARCS; i++) {
-    const angle = rand() * Math.PI * 2;
-    const len = anchor.r * (1.5 + 1.5 * rand());
-    const ux = Math.cos(angle);
-    const uy = Math.sin(angle);
-    const arc: Point[] = [{ x: anchor.x, y: anchor.y }];
-    for (let k = 1; k <= ARC_STEPS; k++) {
-      const along = (len * k) / ARC_STEPS;
-      const side = k === ARC_STEPS ? 0 : (rand() - 0.5) * anchor.r * 0.5;
-      arc.push({ x: anchor.x + ux * along - uy * side, y: anchor.y + uy * along + ux * side });
-    }
-    arcs.push(arc);
-  }
-  return arcs;
-}
-
 export function spawnSparks(anchor: Anchor, count: number, rand: () => number): Spark[] {
   const sparks: Spark[] = [];
   for (let i = 0; i < count; i++) {
@@ -114,7 +92,10 @@ export function spawnSparks(anchor: Anchor, count: number, rand: () => number): 
 
 // A spark's streak: where it was tailMs ago (no earlier than its birth) to where it is now.
 export function sparkTail(spark: Spark, ageMs: number, tailMs: number): { x0: number; y0: number; x1: number; y1: number; alpha: number } | null {
-  return null;
+  const now = sparkFrame(spark, ageMs);
+  if (!now) return null;
+  const then = sparkFrame(spark, Math.max(0, ageMs - tailMs))!;
+  return { x0: then.x, y0: then.y, x1: now.x, y1: now.y, alpha: now.alpha };
 }
 
 export function sparkFrame(spark: Spark, ageMs: number): { x: number; y: number; alpha: number } | null {

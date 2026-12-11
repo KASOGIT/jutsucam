@@ -1,4 +1,5 @@
 import { RIBBON, type VortexParams } from "../core/vortex";
+import { BOLT_FLOATS } from "../core/boltShape";
 import { FIRE_FLOATS, FIRE_RAMP, type FireLight } from "../core/fireShape";
 import { atlasCell, ATLAS_COLUMNS, crowFrontOutline, crowOutline, wingPose, type Point } from "../core/crowShape";
 import type { CompositePlan } from "../core/compositePlan";
@@ -92,6 +93,49 @@ void main() {
   alpha = posRadiusAlpha.w;
   progress = kindProgress.y;
   seed = float(gl_InstanceID);
+}`;
+
+// The blade's bolts: one quad per segment, a white core and a blue halo by distance to the segment,
+// added as light. Round caps only at a polyline's ends (caps bits 1 and 2), so joints do not double up.
+const BOLT_VERTEX = `#version 300 es
+layout(location = 0) in vec2 corner;
+layout(location = 1) in vec4 ends;
+layout(location = 2) in vec4 look;
+uniform vec2 viewport;
+uniform float flip;
+out vec2 q;
+out float len;
+out float width;
+out float alpha;
+out float caps;
+void main() {
+  vec2 a = ends.xy, b = ends.zw;
+  len = max(1e-3, length(b - a));
+  vec2 u = (b - a) / len, n = vec2(-u.y, u.x);
+  width = look.x;
+  float pad = 10.0 * width;
+  q = vec2(mix(-pad, len + pad, corner.x + 0.5), corner.y * 2.0 * pad);
+  vec2 p = a + u * q.x + n * q.y;
+  gl_Position = vec4(p.x / viewport.x * 2.0 - 1.0, (1.0 - p.y / viewport.y * 2.0) * flip, 0.0, 1.0);
+  alpha = look.y;
+  caps = look.z;
+}`;
+
+const BOLT_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 q;
+in float len;
+in float width;
+in float alpha;
+in float caps;
+out vec4 color;
+void main() {
+  bool start = mod(caps, 2.0) > 0.5, end = caps > 1.5;
+  if ((q.x < 0.0 && !start) || (q.x > len && !end)) discard;
+  float d = length(vec2(q.x - clamp(q.x, 0.0, len), q.y));
+  float core = exp(-(d / width) * (d / width) * 4.0);
+  float halo = 0.5 * exp(-d / (2.5 * width));
+  color = vec4((vec3(core) + vec3(0.35, 0.6, 1.0) * halo) * alpha, 0.0);
 }`;
 
 // Flame colour by temperature, from the same stops as fireColor (src/core/fireShape.ts).
@@ -597,6 +641,21 @@ export function createCompositor(onLost: () => void) {
   gl.enableVertexAttribArray(2);
   gl.vertexAttribPointer(2, 2, gl.FLOAT, false, FIRE_FLOATS * 4, 16);
   gl.vertexAttribDivisor(2, 1);
+  const boltProgram = link(gl, BOLT_VERTEX, BOLT_FRAGMENT);
+  const ub = at(boltProgram, ["viewport", "flip"]);
+  const boltVao = gl.createVertexArray();
+  gl.bindVertexArray(boltVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const boltInstances = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, boltInstances);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, BOLT_FLOATS * 4, 0);
+  gl.vertexAttribDivisor(1, 1);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, BOLT_FLOATS * 4, 16);
+  gl.vertexAttribDivisor(2, 1);
   // The base triangle needs no attribute: its corners come from gl_VertexID.
   const baseVao = gl.createVertexArray();
   gl.bindVertexArray(null);
@@ -853,6 +912,8 @@ export function createCompositor(onLost: () => void) {
   let queue = new Float32Array(0);
   let queued = 0;
   let vortexFrame: VortexFrame | null = null;
+  let boltQueue = new Float32Array(0);
+  let boltQueued = 0;
   let fireQueue = new Float32Array(32 * FIRE_FLOATS);
   let fireQueued = 0;
   let fireLight: FireLight | null = null;
@@ -894,6 +955,15 @@ export function createCompositor(onLost: () => void) {
     vortex(next: VortexFrame) {
       vortexFrame = next;
     },
+    get boltQueued() {
+      return boltQueued;
+    },
+    // This frame's bolt segments (BOLT_FLOATS each).
+    bolt(data: Float32Array, count: number) {
+      if (boltQueue.length < count * BOLT_FLOATS) boltQueue = new Float32Array(count * BOLT_FLOATS);
+      boltQueue.set(data.subarray(0, count * BOLT_FLOATS));
+      boltQueued = count;
+    },
     get fireQueued() {
       return fireQueued;
     },
@@ -928,6 +998,8 @@ export function createCompositor(onLost: () => void) {
       queued = 0;
       const vf = vortexFrame;
       vortexFrame = null;
+      const bolts = boltQueued;
+      boltQueued = 0;
       const fires = fireQueued;
       const light = fireLight;
       fireQueued = 0;
@@ -1049,6 +1121,19 @@ export function createCompositor(onLost: () => void) {
         gl.bufferData(gl.ARRAY_BUFFER, fireQueue.subarray(0, fires * FIRE_FLOATS), gl.STREAM_DRAW);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, fires);
+        gl.bindVertexArray(null);
+        gl.disable(gl.BLEND);
+      }
+      if (plan.layers.includes("bolt") && bolts) {
+        gl.useProgram(boltProgram);
+        gl.uniform2f(ub.viewport, width, height);
+        gl.uniform1f(ub.flip, flip);
+        gl.bindVertexArray(boltVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, boltInstances);
+        gl.bufferData(gl.ARRAY_BUFFER, boltQueue.subarray(0, bolts * BOLT_FLOATS), gl.STREAM_DRAW);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, bolts);
         gl.bindVertexArray(null);
         gl.disable(gl.BLEND);
       }
