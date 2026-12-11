@@ -125,7 +125,7 @@ export function createReaperController() {
   };
 }
 
-// Where the arm reaches and the soul leaves (chest), where the soul goes (hood) and how tall the spectre is.
+// Where the hands reach and the soul leaves (chest), where the soul goes (hood) and how tall the spectre is.
 // In pixels. A hood above the head would leave the frame in a normal webcam shot, so it stands beside it.
 export function reaperAnchors(face: ReaperFace | null, box: Box | null, frameW: number, _frameH: number): ReaperAnchors | null {
   if (!box) return null;

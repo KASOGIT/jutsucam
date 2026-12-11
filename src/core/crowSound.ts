@@ -52,13 +52,13 @@ const VORTEX_OUT: SoundEvent = { at: 0.3, kind: "charge", duration: 1, pitch: 16
 
 // The reaper seal: a low rumble through the charge and as the ghost comes, a swell as the soul is pulled
 // from 1 s and a whoosh as it is taken at 1.9 s; on the way back a swell as the ghost returns and a whoosh
-// with the burst of flames at 1.2 s.
+// as the person forms at 1.2 s.
 const REAPER_CHARGE: SoundEvent = { at: 0, kind: "rumble", duration: 1, pitch: 0, gain: 0.3 };
 const REAPER_RISE: SoundEvent = { at: 0, kind: "rumble", duration: 0.6, pitch: 0, gain: 0.4 };
 const REAPER_PULL: SoundEvent = { at: 1, kind: "charge", duration: 0.9, pitch: 120, gain: 0.4 };
 const REAPER_TAKEN: SoundEvent = { at: 1.9, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 };
 const REAPER_BACK: SoundEvent = { at: 0, kind: "charge", duration: 0.6, pitch: 90, gain: 0.3 };
-const REAPER_BURST: SoundEvent = { at: 1.2, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 };
+const REAPER_FORM: SoundEvent = { at: 1.2, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 };
 
 // Times in seconds from the cue; every sound ends inside the cue's window.
 export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
@@ -72,7 +72,7 @@ export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
   if (cue === "vortexEnd") return [VORTEX_OPEN, VORTEX_OUT];
   if (cue === "reaperCharge") return [REAPER_CHARGE];
   if (cue === "reaper") return [REAPER_RISE, REAPER_PULL, REAPER_TAKEN];
-  if (cue === "reaperEnd") return [REAPER_BACK, REAPER_BURST];
+  if (cue === "reaperEnd") return [REAPER_BACK, REAPER_FORM];
   if (cue === "dustCube") return [CUBE_RISE, CUBE_FLASH, CUBE_DUST];
   if (cue === "dustCubeEnd") {
     const events: SoundEvent[] = [CUBE_REFORM, SHATTER_PUFF, SHATTER_DUST];

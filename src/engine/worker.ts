@@ -1367,8 +1367,9 @@ function drawOniHair(t: number, x: number, y: number, hw: number) {
     };
     const bend = { x: root.x + ox * length * 0.45, y: root.y + oy * length * 0.3 * lift + length * (1 - lift) * 0.3 };
     const w = hw * 0.13;
-    const nx = -(tip.y - root.y) / length;
-    const ny = (tip.x - root.x) / length;
+    const d = Math.hypot(tip.x - root.x, tip.y - root.y) || 1;
+    const nx = -(tip.y - root.y) / d;
+    const ny = (tip.x - root.x) / d;
     ctx.beginPath();
     ctx.moveTo(root.x + nx * w, root.y + ny * w);
     ctx.quadraticCurveTo(bend.x + nx * w * 0.6, bend.y + ny * w * 0.6, tip.x, tip.y);
@@ -1408,8 +1409,9 @@ function drawOniFace(x: number, y: number, hw: number) {
     ctx.fillStyle = `rgb(${HORN})`;
     ctx.beginPath();
     ctx.moveTo(bx - s * hw * 0.1, by);
-    ctx.quadraticCurveTo(bx + s * hw * 0.05, by - hw * 0.6, bx + s * hw * 0.45, by - hw * 0.85);
-    ctx.quadraticCurveTo(bx + s * hw * 0.15, by - hw * 0.45, bx + s * hw * 0.12, by + hw * 0.02);
+    // Short, so the tips (1.1 hw above the head) stay inside the frame at the top margin.
+    ctx.quadraticCurveTo(bx + s * hw * 0.05, by - hw * 0.3, bx + s * hw * 0.42, by - hw * 0.4);
+    ctx.quadraticCurveTo(bx + s * hw * 0.15, by - hw * 0.2, bx + s * hw * 0.12, by + hw * 0.02);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -1545,7 +1547,7 @@ function drawSoulHands(t: number, chest: Point, soul: Point, hw: number, reach: 
 
 const lerpPoint = (a: Point, b: Point, k: number): Point => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
 
-// The soul: the person's cut-out in glowing blue, blurred, at 0.6 scale on its path, and a stream of two
+// The soul: the person's cut-out in glowing blue, blurred, at 0.7 scale on its path, and a stream of two
 // intertwined blue bands spiralling from where it left (the chest, or the ghost's head on the way back).
 function drawSoul(t: number, state: VanishState, chest: Point, hood: Point, hw: number, step: ReaperStep, masked: boolean) {
   const { width, height } = canvas;
@@ -1594,10 +1596,13 @@ function drawSoul(t: number, state: VanishState, chest: Point, hood: Point, hw: 
     blueCutout(8, SOUL_BLUE);
     ctx.globalAlpha = alpha;
     place();
-    place();
-    blueCutout(1.5, STREAM_CORE);
-    ctx.globalAlpha = 0.85 * alpha;
-    place();
+    // Lite keeps one cloud pass and no separate core blur.
+    if (!reaperLite) {
+      place();
+      blueCutout(1.5, STREAM_CORE);
+      ctx.globalAlpha = 0.85 * alpha;
+      place();
+    }
     // Cloudy puffs drifting inside it.
     const puffs = reaperLite ? 5 : 9;
     ctx.globalAlpha = 1;
@@ -3384,7 +3389,7 @@ function report(t: number) {
     }
     if (!reaperLite && reaperMs.length && Number(avg(reaperMs)) > REAPER_LITE_MS) {
       reaperLite = true;
-      log(`reaper over ${REAPER_LITE_MS} ms a frame: fewer smoke puffs`);
+      log(`reaper over ${REAPER_LITE_MS} ms a frame: fewer hands, strands and flames, a lighter soul`);
     }
     if (!holoLite && holoMs.length && Number(avg(holoMs)) > HOLO_LITE_MS) {
       holoLite = true;
