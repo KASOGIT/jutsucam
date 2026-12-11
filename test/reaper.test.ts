@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canStart } from "../src/core/clones";
 import { autoEndMs } from "../src/core/fireball";
-import { armJoints, createReaperController, handGrip, HOOD_WIDTH, noise1, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
+import { armJoints, createReaperController, hairStrand, handGrip, HOOD_WIDTH, noise1, ONI_FACE, ONI_HORN, veilCorners, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
 
 // Timeline from the plan (round 3): charge 1000 (mood in, flames to half); VANISH demon in with its veil
 // open 0-600, beads 200-600, the hands reach 500-1000 and let go 1700-2000, soul pulled 1000-1900 and taken
@@ -371,5 +371,93 @@ describe("handGrip", () => {
     expect(handGrip(1, 0)).toBeCloseTo(1, 9);
     expect(handGrip(0.2, 0.01)).toBe(1);
     expect(handGrip(0, 1)).toBe(1);
+  });
+});
+
+describe("ONI_FACE", () => {
+  it("is a closed symmetric outline of 24 points from the brow top to the chin", () => {
+    expect(ONI_FACE).toHaveLength(24);
+    expect(ONI_FACE[0].x).toBeCloseTo(0, 9);
+    expect(ONI_FACE[0].y).toBeCloseTo(-0.85, 9);
+    expect(ONI_FACE[12].x).toBeCloseTo(0, 9);
+    expect(ONI_FACE[12].y).toBeCloseTo(1.3, 9);
+    for (let k = 1; k < 12; k++) {
+      expect(ONI_FACE[24 - k].x).toBeCloseTo(-ONI_FACE[k].x, 9);
+      expect(ONI_FACE[24 - k].y).toBeCloseTo(ONI_FACE[k].y, 9);
+    }
+    const widest = Math.max(...ONI_FACE.map((p) => Math.abs(p.x)));
+    expect(widest).toBeLessThanOrEqual(0.62);
+    expect(widest).toBeGreaterThan(0.4);
+    for (const p of ONI_FACE) {
+      expect(p.y).toBeGreaterThanOrEqual(-0.85);
+      expect(p.y).toBeLessThanOrEqual(1.3);
+    }
+  });
+});
+
+describe("ONI_HORN", () => {
+  it("is the right horn outline from its base at (0.22, -0.7) to the tip at (0.74, -1.1) and back to (0.44, -0.68)", () => {
+    const has = (x: number, y: number) => ONI_HORN.some((p) => Math.abs(p.x - x) < 1e-9 && Math.abs(p.y - y) < 1e-9);
+    expect(has(0.22, -0.7)).toBe(true);
+    expect(has(0.74, -1.1)).toBe(true);
+    expect(has(0.44, -0.68)).toBe(true);
+    expect(ONI_HORN.length).toBeGreaterThanOrEqual(8);
+    for (const p of ONI_HORN) {
+      expect(p.x).toBeGreaterThan(0);
+      expect(p.y).toBeGreaterThanOrEqual(-1.1);
+      expect(p.y).toBeLessThanOrEqual(-0.68);
+    }
+  });
+});
+
+describe("veilCorners", () => {
+  it("spreads the held corners out and up with the veil, swaying in opposition, in head units", () => {
+    const [l0, r0] = veilCorners(0, 0);
+    expect(l0).toEqual({ x: -1.6, y: 3.2 });
+    expect(r0).toEqual({ x: 1.6, y: 3.2 });
+    const [l1, r1] = veilCorners(1, 1);
+    expect(l1.x).toBeCloseTo(-5.6, 9);
+    expect(r1.x).toBeCloseTo(5.6, 9);
+    expect(l1.y).toBeCloseTo(1.0 + 0.15, 9);
+    expect(r1.y).toBeCloseTo(1.0 - 0.15, 9);
+  });
+});
+
+describe("hairStrand", () => {
+  it("roots each strand on the scalp ellipse, in head units", () => {
+    for (let i = 0; i < 28; i++) {
+      const { root } = hairStrand(i, 28, 0);
+      const a = Math.PI * (0.02 + (0.96 * i) / 27);
+      expect(root.x).toBeCloseTo(-Math.cos(a) * 0.55, 9);
+      expect(root.y).toBeCloseTo(-0.35 - Math.sin(a) * 0.75, 9);
+    }
+  });
+
+  it("flies the top strands out and up and lets the side strands fall", () => {
+    const top = hairStrand(14, 28, 0);
+    expect(top.tip.y).toBeLessThan(top.root.y);
+    for (const i of [0, 27]) {
+      const side = hairStrand(i, 28, 0);
+      expect(side.tip.y - side.root.y).toBeGreaterThan(2);
+    }
+  });
+
+  it("sways only its tip, by up to 0.25 head widths either way, with time", () => {
+    for (let i = 0; i < 28; i++) {
+      const a = hairStrand(i, 28, 0);
+      const b = hairStrand(i, 28, 1000);
+      expect(Math.abs(a.tip.x - b.tip.x)).toBeLessThanOrEqual(0.5 + 1e-9);
+      expect(b.root).toEqual(a.root);
+      expect(b.bend).toEqual(a.bend);
+      expect(a.tip.y - b.tip.y).toBeCloseTo(0, 9);
+    }
+    const moved = Array.from({ length: 28 }, (_, i) => Math.abs(hairStrand(i, 28, 0).tip.x - hairStrand(i, 28, 1000).tip.x));
+    expect(Math.max(...moved)).toBeGreaterThan(0.1);
+  });
+
+  it("spreads 16 strands over the same arc in lite", () => {
+    expect(hairStrand(0, 16, 0).root).toEqual(hairStrand(0, 28, 0).root);
+    expect(hairStrand(15, 16, 0).root.x).toBeCloseTo(hairStrand(27, 28, 0).root.x, 9);
+    expect(hairStrand(1, 16, 0).root.x).toBeGreaterThan(hairStrand(1, 28, 0).root.x);
   });
 });

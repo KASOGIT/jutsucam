@@ -251,3 +251,14 @@ export function handGrip(reach: number, soul: number): number {
   if (soul > 0) return 1;
   return Math.min(1, Math.max(0, (reach - 0.8) / 0.2));
 }
+
+export const ONI_FACE: Point[] = [];
+export const ONI_HORN: Point[] = [];
+
+export function veilCorners(_veil: number, _sway: number): [Point, Point] {
+  return [{ x: 0, y: 0 }, { x: 0, y: 0 }];
+}
+
+export function hairStrand(_i: number, _n: number, _tMs: number): { root: Point; bend: Point; tip: Point } {
+  return { root: { x: 0, y: 0 }, bend: { x: 0, y: 0 }, tip: { x: 0, y: 0 } };
+}
