@@ -86,6 +86,7 @@ describe("backdropPlan", () => {
 
   it("skips the backdrop while the vortex keeps the room over the whole frame", () => {
     expect(backdropPlan("VANISHED", "vortexVanish", ready)).toBe("none");
+    expect(backdropPlan("VANISHED", "reaperSeal", ready)).toBe("picture");
   });
 
   it("shows the picture alone under the dust cube's room fade, with no segmenter run", () => {

@@ -3,10 +3,10 @@ import { canStart } from "../src/core/clones";
 import { autoEndMs } from "../src/core/fireball";
 import { createReaperController, reaperAnchors, soulPoint } from "../src/core/reaper";
 
-// Timeline from the plan: charge 1000 (mood in); VANISH spectre 0-800, eyes 500-800, arm 800-1400 and out
-// 2200-2500, soul and drain 1400-2200, swallow 2200-2500, outline 2000-2500; VANISHED holds drained for 3000;
-// REAPPEAR eyes out 0-400, soul back 0-1200, swallow 0-200, spectre out 600-1600, drain 800-2000,
-// outline 800-1400, mood 1200-2000.
+// Timeline from the plan (round 2): charge 1000 (mood in, flames to half); VANISH ghost in 0-600, beads
+// 200-600, arm 500-1000 and out 1700-2000, soul pulled 1000-1900 and taken 1900-2200, grey 1000-1600, body
+// gone 1700-2200, mood, ghost, flames and beads out 2200-2500; VANISHED is the empty room; REAPPEAR ghost back
+// 0-400 and opens 400-800, soul falls 600-1200, burst and body in from 1200, colour back 1400-1900, out by 2000.
 describe("createReaperController", () => {
   const at = (path: [string, number][]) => {
     const c = createReaperController();
@@ -17,72 +17,104 @@ describe("createReaperController", () => {
   const charging = (e: number) => at([["CHARGING", 0], ["CHARGING", e]]);
   const vanish = (e: number) => at([["VANISH", 0], ["VANISH", e]]);
   const reappear = (e: number) => at([["REAPPEAR", 0], ["REAPPEAR", e]]);
-  const off = { mood: 0, spectre: 0, eyes: 0, arm: 0, soul: 0, swallow: 0, drain: 0, outline: 0 };
-  const sealed = { mood: 1, spectre: 1, eyes: 1, arm: 0, soul: 1, swallow: 1, drain: 1, outline: 1 };
+  const gone = { mood: 0, ghost: 0, flames: 0, beads: 0, arm: 0, soul: 0, glow: 0, drain: 0, body: 0, open: 0, burst: 0 };
+  const off = { ...gone, body: 1 };
 
-  it("is off when idle", () => {
+  it("shows the person and nothing else when idle", () => {
     expect(at([])).toEqual(off);
   });
 
-  it("only darkens the mood through the charge", () => {
+  it("darkens the mood and brings the flames to half through the charge", () => {
     expect(charging(0)).toEqual(off);
-    expect(charging(500)).toEqual({ ...off, mood: 0.5 });
-    expect(charging(1000)).toEqual({ ...off, mood: 1 });
+    expect(charging(500)).toEqual({ ...off, mood: 0.5, flames: 0.25 });
+    expect(charging(1000)).toEqual({ ...off, mood: 1, flames: 0.5 });
   });
 
-  it("raises the spectre over 800 ms and opens its eyes from 500", () => {
-    expect(vanish(0)).toEqual({ ...off, mood: 1 });
-    expect(vanish(400).spectre).toBeCloseTo(0.5, 6);
-    expect(vanish(499).eyes).toBe(0);
-    expect(vanish(650).eyes).toBeCloseTo(0.5, 6);
-    expect(vanish(800)).toEqual({ ...off, mood: 1, spectre: 1, eyes: 1 });
+  it("brings the ghost in over 600 ms, the flames to full by 300, the beads from 200", () => {
+    expect(vanish(0)).toEqual({ ...off, mood: 1, flames: 0.5 });
+    const v = vanish(300);
+    expect(v.ghost).toBeCloseTo(0.5, 6);
+    expect(v.flames).toBe(1);
+    expect(v.beads).toBeCloseTo(0.25, 6);
+    expect(vanish(600)).toMatchObject({ ghost: 1, beads: 1 });
   });
 
-  it("reaches the arm into the chest from 800 to 1400, the soul and drain not yet started", () => {
-    expect(vanish(1100).arm).toBeCloseTo(0.5, 6);
-    expect(vanish(1400)).toEqual({ ...off, mood: 1, spectre: 1, eyes: 1, arm: 1 });
+  it("reaches the arm into the chest from 500 to 1000, before the soul moves", () => {
+    expect(vanish(499).arm).toBe(0);
+    expect(vanish(750).arm).toBeCloseTo(0.5, 6);
+    expect(vanish(1000)).toEqual({ ...off, mood: 1, ghost: 1, flames: 1, beads: 1, arm: 1 });
   });
 
-  it("pulls the soul to the hood and drains the person from 1400 to 2200, the outline from 2000", () => {
-    const mid = vanish(1800);
+  it("pulls the soul up from 1000 to 1900 as the person turns grey by 1600", () => {
+    expect(vanish(1100).glow).toBeCloseTo(0.5, 6);
+    const mid = vanish(1450);
     expect(mid.soul).toBeCloseTo(0.5, 6);
-    expect(mid.drain).toBeCloseTo(0.5, 6);
-    expect(mid.arm).toBe(1);
-    expect(vanish(1999).outline).toBe(0);
-    expect(vanish(2200).soul).toBe(1);
-    expect(vanish(2200).swallow).toBe(0);
-    expect(vanish(2250).outline).toBeCloseTo(0.5, 6);
+    expect(mid.drain).toBeCloseTo(0.75, 6);
+    expect(mid.glow).toBe(1);
+    expect(mid.body).toBe(1);
+    expect(vanish(1600).drain).toBe(1);
   });
 
-  it("swallows the soul and draws the arm back over the last 300 ms", () => {
-    expect(vanish(2350).swallow).toBeCloseTo(0.5, 6);
-    expect(vanish(2350).arm).toBeCloseTo(0.5, 6);
-    expect(vanish(2500)).toEqual(sealed);
+  it("fades the person out from 1700, draws the arm back, and the ghost takes the soul from 1900", () => {
+    expect(vanish(1700)).toMatchObject({ body: 1, arm: 1 });
+    expect(vanish(1850).arm).toBeCloseTo(0.5, 6);
+    expect(vanish(1850).body).toBeCloseTo(0.7, 6);
+    expect(vanish(1900)).toMatchObject({ soul: 1, glow: 1 });
+    expect(vanish(2050).glow).toBeCloseTo(0.5, 6);
+    expect(vanish(2200)).toMatchObject({ body: 0, glow: 0, arm: 0, ghost: 1, mood: 1 });
   });
 
-  it("holds the drained look while vanished, and ends it by itself after 3000 ms", () => {
-    expect(at([["VANISHED", 0], ["VANISHED", 2000]])).toEqual(sealed);
-    expect(autoEndMs("reaperSeal")).toBe(3000);
+  it("lets the ghost, flames, beads and mood go over the last 300 ms, leaving the empty room", () => {
+    expect(vanish(2350)).toMatchObject({ mood: 0.5, ghost: 0.5, flames: 0.5, beads: 0.5 });
+    expect(vanish(2500)).toEqual({ ...gone, soul: 1, drain: 1 });
+    expect(at([["VANISHED", 0], ["VANISHED", 60000]])).toEqual(gone);
   });
 
-  it("closes the eyes, lets the soul flow back and the spectre fade, then gives the colour back", () => {
-    expect(reappear(0)).toEqual(sealed);
-    expect(reappear(100).swallow).toBeCloseTo(0.5, 6);
-    expect(reappear(200).eyes).toBeCloseTo(0.5, 6);
-    expect(reappear(600).soul).toBeCloseTo(0.5, 6);
-    expect(reappear(600).spectre).toBe(1);
-    expect(reappear(1100).spectre).toBeCloseTo(0.5, 6);
-    expect(reappear(1100).outline).toBeCloseTo(0.5, 6);
-    expect(reappear(1400).drain).toBeCloseTo(0.5, 6);
-    expect(reappear(1199).mood).toBe(1);
-    expect(reappear(1600).mood).toBeCloseTo(0.5, 6);
-    expect(reappear(2000)).toEqual(off);
+  it("stays gone until the gesture is made again", () => {
+    expect(autoEndMs("reaperSeal")).toBeNull();
+  });
+
+  it("brings the ghost back over 400 ms and opens it from 400", () => {
+    expect(reappear(0)).toEqual({ ...gone, soul: 1, drain: 1 });
+    const r = reappear(200);
+    expect(r.ghost).toBeCloseTo(0.5, 6);
+    expect(r.beads).toBeCloseTo(0.5, 6);
+    expect(r.mood).toBeCloseTo(2 / 3, 6);
+    expect(r.glow).toBe(0);
+    expect(reappear(500).glow).toBeCloseTo(0.5, 6);
+    expect(reappear(500).open).toBeCloseTo(0.25, 6);
+  });
+
+  it("lets the soul fall back to the chest from 600 to 1200", () => {
+    expect(reappear(600)).toMatchObject({ soul: 1, glow: 1, open: 0.5 });
+    expect(reappear(900).soul).toBeCloseTo(0.5, 6);
+    expect(reappear(1200)).toMatchObject({ soul: 0, glow: 1, body: 0, burst: 0 });
+  });
+
+  it("fades the person in from the soul in a burst of flames, grey first, colour back by 1900", () => {
+    const r = reappear(1300);
+    expect(r.glow).toBeCloseTo(0.5, 6);
+    expect(r.burst).toBeCloseTo(0.2, 6);
+    expect(r.body).toBeCloseTo(0.25, 6);
+    expect(reappear(1450).body).toBeCloseTo(0.625, 6);
+    expect(reappear(1450).drain).toBeCloseTo(0.9, 6);
+    expect(reappear(1600)).toMatchObject({ body: 1, mood: 1, flames: 1 });
+    expect(reappear(1600).ghost).toBeCloseTo(0.8, 6);
+  });
+
+  it("lets everything go by 2000", () => {
+    const r = reappear(1800);
+    expect(r.mood).toBeCloseTo(0.5, 6);
+    expect(r.ghost).toBeCloseTo(0.4, 6);
+    expect(r.drain).toBeCloseTo(0.2, 6);
+    expect(reappear(2000)).toEqual({ ...off, open: 1, burst: 1 });
   });
 });
 
 describe("canStart reaperSeal", () => {
-  it("needs only the segmenter", () => {
-    expect(canStart("reaperSeal", { plate: false, segmenter: true, hands: false, face: false })).toBe(true);
+  it("needs the segmenter and the room photo", () => {
+    expect(canStart("reaperSeal", { plate: true, segmenter: true, hands: false, face: false })).toBe(true);
+    expect(canStart("reaperSeal", { plate: false, segmenter: true, hands: true, face: true })).toBe(false);
     expect(canStart("reaperSeal", { plate: true, segmenter: false, hands: true, face: true })).toBe(false);
   });
 });

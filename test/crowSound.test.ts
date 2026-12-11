@@ -142,16 +142,19 @@ describe("reaper seal", () => {
     expect(crowSoundPlan("reaperCharge", Math.random)).toEqual([{ at: 0, kind: "rumble", duration: 1, pitch: 0, gain: 0.3 }]);
   });
 
-  it("rumbles as the spectre rises, swells as the soul is pulled from 1.4 s, a whoosh as it is swallowed at 2.2 s", () => {
+  it("rumbles as the ghost comes, swells as the soul is pulled from 1 s, a whoosh as it is taken at 1.9 s", () => {
     expect(crowSoundPlan("reaper", Math.random)).toEqual([
-      { at: 0, kind: "rumble", duration: 0.8, pitch: 0, gain: 0.4 },
-      { at: 1.4, kind: "charge", duration: 0.8, pitch: 120, gain: 0.4 },
-      { at: 2.2, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 },
+      { at: 0, kind: "rumble", duration: 0.6, pitch: 0, gain: 0.4 },
+      { at: 1, kind: "charge", duration: 0.9, pitch: 120, gain: 0.4 },
+      { at: 1.9, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 },
     ]);
   });
 
-  it("swells as the soul flows back", () => {
-    expect(crowSoundPlan("reaperEnd", Math.random)).toEqual([{ at: 0, kind: "charge", duration: 1.2, pitch: 120, gain: 0.35 }]);
+  it("swells as the ghost returns, a whoosh with the burst at 1.2 s", () => {
+    expect(crowSoundPlan("reaperEnd", Math.random)).toEqual([
+      { at: 0, kind: "charge", duration: 0.6, pitch: 90, gain: 0.3 },
+      { at: 1.2, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 },
+    ]);
   });
 });
 
