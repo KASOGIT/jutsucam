@@ -188,6 +188,8 @@ let matteCoef: Float32Array | undefined;
 let mattePixels: Uint8ClampedArray<ArrayBuffer> | undefined;
 let matteLite = false;
 let matteMs: number[] = [];
+// Where a matte run spends its time: frame readback, the filter, the write back.
+let matteSplit = [0, 0, 0];
 const personLayer = new OffscreenCanvas(1, 1);
 const personLayerCtx = personLayer.getContext("2d")!;
 // Set once loadModels is done: a null segmenter then means it failed, not that it is loading.
@@ -374,6 +376,7 @@ function resetSession() {
   reaperMs = [];
   glMs = [];
   matteMs = [];
+  matteSplit = [0, 0, 0];
   identityChecked = false;
   if (plateCanvas) resetPlateMatch();
   // A compositor lost to a GPU reset gets another try with the next camera session.
@@ -972,13 +975,19 @@ function refineMatte(frame: VideoFrame, t: number, alpha: Uint8ClampedArray, w: 
     coarseLuma = lumaOf(coarseInputCtx.getImageData(0, 0, w, h).data, coarseLuma);
     lumaAt = t;
   }
+  const read = performance.now();
   if (matteMask?.length !== w * h) matteMask = new Float32Array(w * h);
   for (let i = 0; i < matteMask.length; i++) matteMask[i] = alpha[i * 4 + 3] / 255;
   matteCoef = guidedCoefficients(matteMask, coarseLuma!, w, h, 2, 0.001, matteCoef);
   mattePixels = guidedUpsample(matteCoef, w, h, fineLuma!, MATTE_WIDTH, fh, mattePixels);
+  const filtered = performance.now();
   sizeTo(target, MATTE_WIDTH, fh);
   target.getContext("2d")!.putImageData(new ImageData(mattePixels, MATTE_WIDTH, fh), 0, 0);
-  matteMs.push(performance.now() - start);
+  const end = performance.now();
+  matteSplit[0] += read - start;
+  matteSplit[1] += filtered - read;
+  matteSplit[2] += end - filtered;
+  matteMs.push(end - start);
   return true;
 }
 
@@ -3499,7 +3508,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
 function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, reaper avg ${avg(reaperMs)} ms over ${reaperMs.length} frames, gl avg ${avg(glMs)} ms over ${glMs.length} frames, matte avg ${avg(matteMs)} ms over ${matteMs.length} runs, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, reaper avg ${avg(reaperMs)} ms over ${reaperMs.length} frames, gl avg ${avg(glMs)} ms over ${glMs.length} frames, matte avg ${avg(matteMs)} ms over ${matteMs.length} runs (read ${(matteSplit[0] / (matteMs.length || 1)).toFixed(1)}, filter ${(matteSplit[1] / (matteMs.length || 1)).toFixed(1)}, write ${(matteSplit[2] / (matteMs.length || 1)).toFixed(1)}), ${shownFps} fps`);
     if (!matteLite && matteMs.length && Number(avg(matteMs)) > MATTE_LITE_MS) {
       matteLite = true;
       log(`matte over ${MATTE_LITE_MS} ms a run: coarse mask`);
@@ -3542,6 +3551,7 @@ function report(t: number) {
     reaperMs = [];
     glMs = [];
     matteMs = [];
+    matteSplit = [0, 0, 0];
     lastReportMs = t;
   }
 }
