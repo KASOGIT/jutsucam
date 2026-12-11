@@ -90,4 +90,23 @@ describe("guidedUpsample", () => {
     const out = guidedUpsample(guidedCoefficients(mask, luma, width, height), width, height, luma, width, height);
     for (let y = 0; y < height; y++) for (let x = 0; x < 7; x++) expect(alphaAt(out, width, x, y)).toBe(1);
   });
+
+  it("follows a diagonal mask edge without a staircase", () => {
+    // A hard edge at slope 1/2 (half a mask pixel right per row) on a flat image, scaled 5x: where the
+    // matte reaches 0.9, 0.5 and 0.1 should move about half a fine pixel per fine row, never a whole
+    // mask pixel at once.
+    const width = 16;
+    const height = 16;
+    const scale = 5;
+    const mask = Float32Array.from({ length: width * height }, (_, i) => (i % width < Math.floor(i / width) / 2 + 4 ? 1 : 0));
+    const out = guidedUpsample(guidedCoefficients(mask, filled(width * height, 0.5), width, height), width, height, filled(width * height * scale * scale, 0.5), width * scale, height * scale);
+    const crossing = (y: number, level: number) => {
+      let x = 0;
+      while (alphaAt(out, width * scale, x, y) >= level) x++;
+      return x;
+    };
+    for (const level of [0.9, 0.5, 0.1]) {
+      for (let y = 15; y < 65; y++) expect(Math.abs(crossing(y + 1, level) - crossing(y, level)), `level ${level} row ${y}`).toBeLessThanOrEqual(2);
+    }
+  });
 });
