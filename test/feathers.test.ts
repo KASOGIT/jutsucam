@@ -95,9 +95,10 @@ describe("featherFrame", () => {
     expect(featherFrame(feather(), 500 + 2490)!.alpha).toBeLessThan(0.05);
   });
 
-  it("uses atlas cells 4 and 5, after the 4 crow frames, by its shape", () => {
-    expect(featherFrame(feather({ variant: 0 }), 800)!.frame).toBe(4);
-    expect(featherFrame(feather({ variant: 1 }), 800)!.frame).toBe(5);
+  it("uses atlas cells 12 and 13, after the 12 crow frames, by its shape, without roll", () => {
+    expect(featherFrame(feather({ variant: 0 }), 800)!.frame).toBe(12);
+    expect(featherFrame(feather({ variant: 1 }), 800)!.frame).toBe(13);
     expect(featherFrame(feather(), 800)!.size).toBe(14);
+    expect(featherFrame(feather(), 800)!.roll).toBe(0);
   });
 });
