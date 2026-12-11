@@ -1,6 +1,6 @@
 import type { BackdropPlan } from "./background";
 
-export type CompositePlan = { output: "gl" | "2d"; base: "scene" | "person"; layers: ("base" | "vortex" | "fire" | "bloom" | "sprites")[]; flipY: boolean };
+export type CompositePlan = { output: "gl" | "2d"; base: "scene" | "person"; layers: ("base" | "vortex" | "fire" | "bolt" | "bloom" | "sprites")[]; flipY: boolean };
 
 // Without GL the frame leaves from the 2D canvas as drawn, and sprites are off. With GL the 2D canvas
 // is the base texture and sprites go on top; the buffer exit reads pixels bottom-up, so the scene is
@@ -9,13 +9,14 @@ export type CompositePlan = { output: "gl" | "2d"; base: "scene" | "person"; lay
 // Only when nothing was drawn after the backdrop (no overlay) and this frame's matte inputs are in.
 // The vortex warp sits right on the base. GL fire sits on the base, under the glow and the sprites.
 // The bloom of this frame's glow sources sits under the sprites, which hide it as they hide 2D glows.
-export function compositePlan(input: { gl: boolean; matte: boolean; backdrop: BackdropPlan; overlay: boolean; sprites: number; transport: "frame" | "buffer"; emissive: boolean; fire: number; vortex: boolean }): CompositePlan {
-  const { gl, matte, backdrop, overlay, sprites, transport, emissive, fire, vortex } = input;
+export function compositePlan(input: { gl: boolean; matte: boolean; backdrop: BackdropPlan; overlay: boolean; sprites: number; transport: "frame" | "buffer"; emissive: boolean; fire: number; vortex: boolean; bolt: number }): CompositePlan {
+  const { gl, matte, backdrop, overlay, sprites, transport, emissive, fire, vortex, bolt } = input;
   if (!gl) return { output: "2d", base: "scene", layers: ["base"], flipY: false };
   const base = matte && backdrop === "person" && !overlay ? "person" : "scene";
   const layers: CompositePlan["layers"] = ["base"];
   if (vortex) layers.push("vortex");
   if (fire > 0) layers.push("fire");
+  if (bolt > 0) layers.push("bolt");
   if (emissive) layers.push("bloom");
   if (sprites > 0) layers.push("sprites");
   return { output: "gl", base, layers, flipY: transport === "buffer" };

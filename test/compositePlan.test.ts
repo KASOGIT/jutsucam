@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compositePlan } from "../src/core/compositePlan";
 
 // A frame where the GPU matte could draw the person: everything set for it.
-const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame", emissive: false, fire: 0, vortex: false } as const;
+const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame", emissive: false, fire: 0, vortex: false, bolt: 0 } as const;
 
 describe("compositePlan", () => {
   it("leaves from the 2D canvas without GL, sprites or not", () => {
@@ -60,5 +60,10 @@ describe("compositePlan", () => {
     expect(compositePlan({ ...ready, vortex: true }).layers).toEqual(["base", "vortex"]);
     expect(compositePlan({ ...ready, vortex: true, fire: 2, emissive: true, sprites: 1 }).layers).toEqual(["base", "vortex", "fire", "bloom", "sprites"]);
     expect(compositePlan({ ...ready, gl: false, vortex: true }).layers).toEqual(["base"]);
+  });
+  it("puts the blade's bolts after the fire and before the bloom", () => {
+    expect(compositePlan({ ...ready, bolt: 3 }).layers).toEqual(["base", "bolt"]);
+    expect(compositePlan({ ...ready, vortex: true, fire: 1, bolt: 3, emissive: true, sprites: 1 }).layers).toEqual(["base", "vortex", "fire", "bolt", "bloom", "sprites"]);
+    expect(compositePlan({ ...ready, gl: false, bolt: 3 }).layers).toEqual(["base"]);
   });
 });

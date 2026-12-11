@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bladeAnchor, createAnchorSmoother, createBladeAnchor, createBladeController, handArcs, sparkFrame, spawnSparks } from "../src/core/blade";
+import { bladeAnchor, createAnchorSmoother, createBladeAnchor, createBladeController, sparkFrame, sparkTail, spawnSparks } from "../src/core/blade";
 
 const seeded = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 
@@ -83,28 +83,6 @@ describe("createAnchorSmoother", () => {
     s.update({ x: 100, y: 100, r: 10 }, 0);
     s.reset();
     expect(s.update(null, 10)).toBeNull();
-  });
-});
-
-describe("handArcs", () => {
-  const anchor = { x: 300, y: 200, r: 40 };
-
-  it("gives 6 arcs of 7 points from the centre, 1.5 r to 3 r long", () => {
-    const arcs = handArcs(anchor, 42);
-    expect(arcs).toHaveLength(6);
-    for (const arc of arcs) {
-      expect(arc).toHaveLength(7);
-      expect(arc[0]).toEqual({ x: 300, y: 200 });
-      const end = arc[6];
-      const len = Math.hypot(end.x - 300, end.y - 200);
-      expect(len).toBeGreaterThanOrEqual(60 - 1e-9);
-      expect(len).toBeLessThanOrEqual(120 + 1e-9);
-    }
-  });
-
-  it("is the same for the same seed and differs for another", () => {
-    expect(handArcs(anchor, 7)).toEqual(handArcs(anchor, 7));
-    expect(handArcs(anchor, 7)).not.toEqual(handArcs(anchor, 8));
   });
 });
 
@@ -195,5 +173,45 @@ describe("createBladeAnchor", () => {
     b.update([hand(0.5, 0.8), hand(0.9, 0.3)], W, H, 10, false);
     b.reset();
     expect(b.update([hand(0.5, 0.5), hand(0.55, 0.5)], W, H, 20, false)!.x).toBeCloseTo(525);
+  });
+});
+
+describe("sparkTail", () => {
+  const spark = { x0: 0, y0: 0, vx: 1, vy: 0 };
+  it("streaks from where the spark was 30 ms ago to where it is", () => {
+    const s = sparkTail(spark, 100, 30)!;
+    expect(s.x0).toBeCloseTo(70);
+    expect(s.y0).toBeCloseTo(2.94);
+    expect(s.x1).toBeCloseTo(100);
+    expect(s.y1).toBeCloseTo(6);
+    expect(s.alpha).toBeCloseTo(1 - 100 / 600);
+  });
+  it("starts no earlier than the spark's birth", () => {
+    const s = sparkTail(spark, 10, 30)!;
+    expect(s.x0).toBe(0);
+    expect(s.y0).toBe(0);
+  });
+  it("is gone at the end of its life", () => {
+    expect(sparkTail(spark, 600, 30)).toBeNull();
+  });
+});
+
+describe("createAnchorSmoother hold", () => {
+  it("keeps the last anchor while held, however long the hands are lost", () => {
+    const s = createAnchorSmoother();
+    s.update({ x: 100, y: 100, r: 10 }, 0);
+    expect(s.update(null, 1000, true)).toEqual({ x: 100, y: 100, r: 10 });
+    expect(s.update(null, 1001)).toBeNull();
+  });
+});
+
+describe("createBladeAnchor clasped", () => {
+  const palm = (x: number) => Array.from({ length: 21 }, (_, i) => ({ x: x + (i === 9 ? 0.01 : 0), y: 0.5 - (i === 9 ? 0.05 : 0) }));
+  it("reads clasped for two close hands, parted once they move apart", () => {
+    const a = createBladeAnchor();
+    a.update([palm(0.5), palm(0.51)], 1000, 1000, 0, false);
+    expect(a.clasped).toBe(true);
+    a.update([palm(0.2), palm(0.8)], 1000, 1000, 33, false);
+    expect(a.clasped).toBe(false);
   });
 });
