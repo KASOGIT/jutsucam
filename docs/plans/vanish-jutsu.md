@@ -143,6 +143,7 @@ Unverified condition: frames must cross from the page to the extension iframe, w
   - Each crow: start point, unit direction away from the mask centroid plus an upward bias, speed 0.6 to 1.4 screen widths per flight, delay 0 to 0.4 of `s`, flight span 0.6 of `s`, size 18 to 42 px at 720p, flap phase.
   - `crowFrame(crow, s)`: hidden before its delay and after its span; position = start + direction * speed * local, rising by 0.25 * local^2; alpha ramps in over the first 15% of the local flight and out over the last 30%; size grows from 0.6x to 1.2x; flap frame cycles 4 frames, 6 flaps per flight; heading follows the direction.
   - Renderer: WebGL2 on its own OffscreenCanvas in the worker, one instanced quad per crow, a 4-frame black crow atlas drawn procedurally with Canvas2D, composited onto the 2D canvas after the plate reveal and before the overlay text. If WebGL2 is not available, crows are skipped and the vanish still runs.
+- Superseded 2026-12-11 by `docs/plans/crow-realism.md`: 600 crows in three size tiers, 8-frame procedural atlas at 256 px cells, curved banked flight.
 - M2 result (2026-12-08, real Meet call): passed. 2000 crows burst out and fly back at 30 fps; the eyes stay red through VANISH (face model now runs in CHARGING and VANISH).
 - M3 (1-2 days): polish. Done: debug overlay off by default (popup toggle, `chrome.storage.local`), crow motion trail, crows spawn only in the first 10% of a phase.
 - M3 sound (decided 2026-12-08: mixed into the outgoing mic so the call hears it). Spec:

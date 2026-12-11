@@ -1,7 +1,7 @@
 import type { CrowFrame } from "./crows";
 
 export type PuffParticle = { x0: number; y0: number; vx: number; vy: number; size: number; spin: number; heading: number };
-export const SMOKE_FRAME = 6;
+export const SMOKE_FRAME = 14;
 export const PUFF_MS = 700;
 const COUNT = 24;
 const FADE_IN = 0.08;
@@ -32,5 +32,5 @@ export function puffFrame(p: PuffParticle, ageMs: number): CrowFrame | null {
   // Eases out: fast burst, slow drift.
   const move = 1 - (1 - k) * (1 - k);
   const alpha = Math.min(1, k / FADE_IN) * (1 - k) ** 2;
-  return { x: p.x0 + p.vx * move, y: p.y0 + p.vy * move, size: p.size * (0.6 + 0.9 * move), heading: p.heading + p.spin * k, alpha, frame: SMOKE_FRAME };
+  return { x: p.x0 + p.vx * move, y: p.y0 + p.vy * move, size: p.size * (0.6 + 0.9 * move), heading: p.heading + p.spin * k, alpha, frame: SMOKE_FRAME, roll: 0 };
 }

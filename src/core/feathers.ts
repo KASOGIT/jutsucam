@@ -15,8 +15,8 @@ const SWAY_RATE = 4;
 const MAX_SPIN = 4;
 const MIN_SIZE_720 = 10;
 const SIZE_RANGE_720 = 8;
-// Atlas cells after the 4 crow frames.
-const FIRST_CELL = 4;
+// Atlas cells after the 12 crow frames (8 top view, 4 front view).
+const FIRST_CELL = 12;
 
 // Feathers are born with the first crows' delays, as ms since VANISH began.
 export function featherBirths(delays: number[]): number[] {
@@ -52,5 +52,6 @@ export function featherFrame(f: Feather, sinceVanishMs: number): CrowFrame | nul
     heading: f.angle0 + f.spin * a,
     alpha: Math.min(1, (1 - age / LIFE_MS) / FADE_OUT),
     frame: FIRST_CELL + f.variant,
+    roll: 0,
   };
 }

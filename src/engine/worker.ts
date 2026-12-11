@@ -223,6 +223,9 @@ let firePuffs: PuffParticle[][] | null = null;
 let fireBlob: OffscreenCanvas | null = null;
 let fireMs: number[] = [];
 let fireLite = false;
+// Over CROW_LITE_MS of drawing a frame: half the swarm, no trail on the mid tier.
+let crowLite = false;
+const CROW_LITE_MS = 8;
 // Hologram: the jagged edge at mask size (band, pixels, canvas), its green and rainbow copies, the body
 // colors at mask size, the full-size layer the projection is built on, and a lighter mode when it costs too much.
 const hologram = createHologramController();
@@ -319,6 +322,7 @@ function resetSession() {
   resetJutsus();
   // A slow machine stays on gradients for the whole camera session, not just the fireball that tripped it.
   fireLite = false;
+  crowLite = false;
   holoLite = false;
   dustLite = false;
   vortexLite = false;
@@ -738,6 +742,7 @@ function drawSprites(effect: Effect, reverse: boolean) {
     crowData[o + 3] = f.heading;
     crowData[o + 4] = f.alpha;
     crowData[o + 5] = f.frame;
+    crowData[o + 6] = f.roll;
   };
   if (feathers && effect.sinceVanishMs !== null) {
     for (const feather of feathers) {
@@ -745,7 +750,10 @@ function drawSprites(effect: Effect, reverse: boolean) {
       if (f) put(f);
     }
   }
-  for (const crow of crows ?? []) for (const f of crowTrail(crow, effect.vanish, reverse)) put(f);
+  (crows ?? []).forEach((crow, i) => {
+    if (crowLite && crow.tier === "swarm" && i % 2) return;
+    for (const f of crowTrail(crow, effect.vanish, reverse, crow.tier === "swarm" || (crow.tier === "mid" && !crowLite))) put(f);
+  });
   if (count) {
     try {
       ctx.drawImage(crowRenderer.render(crowData, count, canvas.width, canvas.height), 0, 0);
@@ -2651,7 +2659,7 @@ function renderPuffs(groups: PuffParticle[][], puffMs: number) {
       const f = puffFrame(p, puffMs);
       if (!f) continue;
       const o = count++ * CROW_FLOATS;
-      crowData.set([f.x, f.y, f.size, f.heading, f.alpha, f.frame], o);
+      crowData.set([f.x, f.y, f.size, f.heading, f.alpha, f.frame, f.roll], o);
     }
   }
   if (!count) return;
@@ -3438,6 +3446,10 @@ function report(t: number) {
     if (!reaperLite && reaperMs.length && Number(avg(reaperMs)) > REAPER_LITE_MS) {
       reaperLite = true;
       log(`reaper over ${REAPER_LITE_MS} ms a frame: fewer hands, strands and flames, a lighter soul`);
+    }
+    if (!crowLite && crowMs.length && Number(avg(crowMs)) > CROW_LITE_MS) {
+      crowLite = true;
+      log(`crows over ${CROW_LITE_MS} ms a frame: half the swarm, no mid trail`);
     }
     if (!holoLite && holoMs.length && Number(avg(holoMs)) > HOLO_LITE_MS) {
       holoLite = true;
