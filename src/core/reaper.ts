@@ -1,0 +1,163 @@
+import type { Point } from "./blade";
+import type { Box } from "./clones";
+import type { VanishState } from "./vanishStateMachine";
+
+// veil: how far the demon's veil is spread; hands: how far its hands reach; body: how much of the live person
+// shows; soul: its place from the chest (0) to the demon's head (1); glow: how much of the soul shows.
+export type ReaperStep = { mood: number; ghost: number; veil: number; flames: number; beads: number; hands: number; soul: number; glow: number; drain: number; body: number };
+// The chin (landmark 152) and the face height, in the same units as the person box.
+export type ReaperFace = { chinX: number; chinY: number; height: number };
+// side: +1 when the spectre stands on the right of the person, -1 on the left.
+// veil: where the hands bring the soul, inside the veil below the head.
+export type ReaperAnchors = { chest: Point; hood: Point; veil: Point; height: number; side: number };
+
+const GONE: ReaperStep = { mood: 0, ghost: 0, veil: 0, flames: 0, beads: 0, hands: 0, soul: 0, glow: 0, drain: 0, body: 0 };
+const OFF: ReaperStep = { ...GONE, body: 1 };
+// CHARGING: the room goes cold, the ghost flames gather. VANISH: a giant demon rises behind the person with
+// its veil open, its hands reach into the chest, pull the soul up in a stream as the person greys and fades,
+// and it takes it; then the demon goes, leaving the empty room until the recast. REAPPEAR: the demon returns
+// with its veil closed, opens it, the soul descends into the person's place and the person forms from it as
+// the veil closes.
+const CHARGE_MS = 1000;
+const HALF_FLAMES = 0.5;
+const GHOST_MS = 600;
+const FLAMES_MS = 300;
+const BEADS_AT = 200;
+const BEADS_MS = 400;
+const HANDS_AT = 500;
+const HANDS_MS = 500;
+const PULL_AT = 1000;
+const PULL_MS = 900;
+const GLOW_MS = 200;
+const TAKEN_AT = 1900;
+const TAKEN_MS = 300;
+const DRAIN_MS = 600;
+const FADE_AT = 1700;
+const FADE_MS = 500;
+const LET_GO_MS = 300;
+const LEAVE_AT = 2200;
+const LEAVE_MS = 300;
+// REAPPEAR.
+const BACK_MS = 400;
+const MOOD_BACK_MS = 300;
+const VEIL_AT = 400;
+const VEIL_MS = 400;
+const VEIL_SHUT_AT = 1400;
+const VEIL_SHUT_MS = 500;
+const GLOW_BACK_AT = 400;
+const FALL_AT = 600;
+const FALL_MS = 600;
+const FORM_AT = 1200;
+const FORM_MS = 400;
+const SOUL_OUT_MS = 400;
+const COLOUR_AT = 1400;
+const COLOUR_MS = 500;
+const GHOST_OUT_AT = 1500;
+const GHOST_OUT_MS = 500;
+const END_AT = 1600;
+const END_MS = 400;
+// Anchors: the chest below the chin (or down the person box); the spectre beside the head, on the roomier
+// side of the frame, its hood at eye height (or near the box top) and kept inside the frame.
+const CHEST_BELOW_CHIN = 1.2;
+const CHEST_DOWN_BOX = 0.35;
+const SPECTRE_HEIGHT = 1.4;
+export const HOOD_WIDTH = 0.17;
+const HOOD_ASIDE = 0.45;
+const HOOD_ABOVE_CHIN = 1.0;
+const HOOD_DOWN_BOX = 0.04;
+const HOOD_MARGIN_X = 1.4;
+const HOOD_MARGIN_TOP = 1.0;
+const VEIL_BELOW_HEAD = 2.8;
+const VEIL_MARGIN_BOTTOM = 1.0;
+// The soul's path bows sideways by a quarter of its length.
+const BOW = 0.25;
+
+const ramp = (elapsed: number, duration: number) => Math.min(1, Math.max(0, elapsed / duration));
+
+export function createReaperController() {
+  let state: VanishState = "IDLE";
+  let enteredMs = 0;
+  return {
+    update(next: VanishState, tMs: number): ReaperStep {
+      if (next !== state) {
+        state = next;
+        enteredMs = tMs;
+      }
+      const e = tMs - enteredMs;
+      switch (state) {
+        case "IDLE":
+          return OFF;
+        case "CHARGING":
+          return { ...OFF, mood: ramp(e, CHARGE_MS), flames: HALF_FLAMES * ramp(e, CHARGE_MS) };
+        case "VANISH": {
+          const fade = 1 - ramp(e - LEAVE_AT, LEAVE_MS);
+          const ghost = Math.min(ramp(e, GHOST_MS), fade);
+          return {
+            mood: fade,
+            ghost,
+            // The veil closes around the soul as it is taken.
+            veil: Math.min(ghost, 1 - ramp(e - TAKEN_AT, TAKEN_MS)),
+            flames: Math.min(HALF_FLAMES + (1 - HALF_FLAMES) * ramp(e, FLAMES_MS), fade),
+            beads: Math.min(ramp(e - BEADS_AT, BEADS_MS), fade),
+            hands: e < PULL_AT ? ramp(e - HANDS_AT, HANDS_MS) : 1 - ramp(e - FADE_AT, LET_GO_MS),
+            soul: ramp(e - PULL_AT, PULL_MS),
+            glow: Math.min(ramp(e - PULL_AT, GLOW_MS), 1 - ramp(e - TAKEN_AT, TAKEN_MS)),
+            drain: ramp(e - PULL_AT, DRAIN_MS),
+            body: 1 - ramp(e - FADE_AT, FADE_MS),
+          };
+        }
+        case "VANISHED":
+          return GONE;
+        case "REAPPEAR": {
+          const back = 1 - ramp(e - END_AT, END_MS);
+          const ghost = Math.min(ramp(e, BACK_MS), 1 - ramp(e - GHOST_OUT_AT, GHOST_OUT_MS));
+          return {
+            mood: Math.min(ramp(e, MOOD_BACK_MS), back),
+            ghost,
+            veil: Math.min(ramp(e - VEIL_AT, VEIL_MS), 1 - ramp(e - VEIL_SHUT_AT, VEIL_SHUT_MS)),
+            flames: Math.min(ramp(e, MOOD_BACK_MS), back),
+            beads: ghost,
+            hands: 0,
+            soul: 1 - ramp(e - FALL_AT, FALL_MS),
+            glow: Math.min(ramp(e - GLOW_BACK_AT, GLOW_MS), 1 - ramp(e - FORM_AT, SOUL_OUT_MS)),
+            drain: 1 - ramp(e - COLOUR_AT, COLOUR_MS),
+            body: ramp(e - FORM_AT, FORM_MS),
+          };
+        }
+      }
+    },
+  };
+}
+
+// Where the hands reach and the soul leaves (chest), where the soul goes (hood) and how tall the spectre is.
+// In pixels. A hood above the head would leave the frame in a normal webcam shot, so it stands beside it.
+export function reaperAnchors(face: ReaperFace | null, box: Box | null, frameW: number, frameH: number): ReaperAnchors | null {
+  if (!box) return null;
+  const boxW = box.x1 - box.x0;
+  const boxH = box.y1 - box.y0;
+  const cx = (box.x0 + box.x1) / 2;
+  const chest = face ? { x: face.chinX, y: face.chinY + CHEST_BELOW_CHIN * face.height } : { x: cx, y: box.y0 + CHEST_DOWN_BOX * boxH };
+  const height = SPECTRE_HEIGHT * boxH;
+  const hw = HOOD_WIDTH * height;
+  const side = cx < frameW / 2 ? 1 : -1;
+  const headX = face ? face.chinX : cx;
+  const x = Math.min(frameW - HOOD_MARGIN_X * hw, Math.max(HOOD_MARGIN_X * hw, headX + side * (HOOD_ASIDE * boxW + hw)));
+  const y = Math.max(HOOD_MARGIN_TOP * hw, face ? face.chinY - HOOD_ABOVE_CHIN * face.height : box.y0 + HOOD_DOWN_BOX * boxH);
+  const veil = { x, y: Math.min(frameH - VEIL_MARGIN_BOTTOM * hw, y + VEIL_BELOW_HEAD * hw) };
+  return { chest, hood: { x, y }, veil, height, side };
+}
+
+// The soul on a curve from the chest (0) to the hood (1), bowed to the right of the way up.
+export function soulPoint(chest: Point, hood: Point, soul: number): Point {
+  const t = Math.min(1, Math.max(0, soul));
+  if (t === 0) return chest;
+  if (t === 1) return hood;
+  const dx = hood.x - chest.x;
+  const dy = hood.y - chest.y;
+  const kx = chest.x + dx / 2 - dy * BOW;
+  const ky = chest.y + dy / 2 + dx * BOW;
+  const a = (1 - t) ** 2;
+  const b = 2 * t * (1 - t);
+  const c = t * t;
+  return { x: a * chest.x + b * kx + c * hood.x, y: a * chest.y + b * ky + c * hood.y };
+}

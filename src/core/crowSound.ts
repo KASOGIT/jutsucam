@@ -1,8 +1,8 @@
-export type SoundCue = "vanish" | "reappear" | "clones" | "clonesPop" | "blade" | "bladeEnd" | "substitution" | "substitutionEnd" | "fireballCharge" | "fireball" | "fireballEnd" | "hologram" | "hologramEnd" | "dustCubeCharge" | "dustCube" | "dustCubeEnd" | "vortexCharge" | "vortex" | "vortexEnd";
+export type SoundCue = "vanish" | "reappear" | "clones" | "clonesPop" | "blade" | "bladeEnd" | "substitution" | "substitutionEnd" | "fireballCharge" | "fireball" | "fireballEnd" | "hologram" | "hologramEnd" | "dustCubeCharge" | "dustCube" | "dustCubeEnd" | "vortexCharge" | "vortex" | "vortexEnd" | "reaperCharge" | "reaper" | "reaperEnd";
 export type SoundEvent = { at: number; kind: "caw" | "flap" | "crackle" | "knock" | "rumble" | "charge" | "flash" | "glass"; duration: number; pitch: number; gain: number };
 
-export const SOUND_WINDOW_S: Record<SoundCue, number> = { vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5, fireballCharge: 1, fireball: 2.5, fireballEnd: 0.5, hologram: 0.8, hologramEnd: 0.3, dustCubeCharge: 1, dustCube: 2.5, dustCubeEnd: 1.6, vortexCharge: 1, vortex: 2.5, vortexEnd: 2 };
-const COUNTS: Record<SoundCue, { caws: number; flaps: number }> = { vanish: { caws: 4, flaps: 14 }, reappear: { caws: 2, flaps: 10 }, clones: { caws: 0, flaps: 0 }, clonesPop: { caws: 0, flaps: 0 }, blade: { caws: 0, flaps: 0 }, bladeEnd: { caws: 0, flaps: 0 }, substitution: { caws: 0, flaps: 0 }, substitutionEnd: { caws: 0, flaps: 0 }, fireballCharge: { caws: 0, flaps: 0 }, fireball: { caws: 0, flaps: 0 }, fireballEnd: { caws: 0, flaps: 0 }, hologram: { caws: 0, flaps: 0 }, hologramEnd: { caws: 0, flaps: 0 }, dustCubeCharge: { caws: 0, flaps: 0 }, dustCube: { caws: 0, flaps: 0 }, dustCubeEnd: { caws: 0, flaps: 0 }, vortexCharge: { caws: 0, flaps: 0 }, vortex: { caws: 0, flaps: 0 }, vortexEnd: { caws: 0, flaps: 0 } };
+export const SOUND_WINDOW_S: Record<SoundCue, number> = { vanish: 2.5, reappear: 2, clones: 0.5, clonesPop: 0.5, blade: 1.5, bladeEnd: 0.4, substitution: 0.8, substitutionEnd: 0.5, fireballCharge: 1, fireball: 2.5, fireballEnd: 0.5, hologram: 0.8, hologramEnd: 0.3, dustCubeCharge: 1, dustCube: 2.5, dustCubeEnd: 1.6, vortexCharge: 1, vortex: 2.5, vortexEnd: 2, reaperCharge: 1, reaper: 2.5, reaperEnd: 2 };
+const COUNTS: Record<SoundCue, { caws: number; flaps: number }> = { vanish: { caws: 4, flaps: 14 }, reappear: { caws: 2, flaps: 10 }, clones: { caws: 0, flaps: 0 }, clonesPop: { caws: 0, flaps: 0 }, blade: { caws: 0, flaps: 0 }, bladeEnd: { caws: 0, flaps: 0 }, substitution: { caws: 0, flaps: 0 }, substitutionEnd: { caws: 0, flaps: 0 }, fireballCharge: { caws: 0, flaps: 0 }, fireball: { caws: 0, flaps: 0 }, fireballEnd: { caws: 0, flaps: 0 }, hologram: { caws: 0, flaps: 0 }, hologramEnd: { caws: 0, flaps: 0 }, dustCubeCharge: { caws: 0, flaps: 0 }, dustCube: { caws: 0, flaps: 0 }, dustCubeEnd: { caws: 0, flaps: 0 }, vortexCharge: { caws: 0, flaps: 0 }, vortex: { caws: 0, flaps: 0 }, vortexEnd: { caws: 0, flaps: 0 }, reaperCharge: { caws: 0, flaps: 0 }, reaper: { caws: 0, flaps: 0 }, reaperEnd: { caws: 0, flaps: 0 } };
 const FLAP_S = 0.12;
 // The clones' smoke: one long low noise burst.
 const BLADE_END: SoundEvent = { at: 0, kind: "crackle", duration: 0.4, pitch: 0, gain: 0.5 };
@@ -50,6 +50,16 @@ const VORTEX_CLOSE: SoundEvent = { at: 1.2, kind: "flap", duration: 0.3, pitch: 
 const VORTEX_OPEN: SoundEvent = { at: 0, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 };
 const VORTEX_OUT: SoundEvent = { at: 0.3, kind: "charge", duration: 1, pitch: 160, gain: 0.4 };
 
+// The reaper seal: a low rumble through the charge and as the ghost comes, a swell as the soul is pulled
+// from 1 s and a whoosh as it is taken at 1.9 s; on the way back a swell as the ghost returns and a whoosh
+// as the person forms at 1.2 s.
+const REAPER_CHARGE: SoundEvent = { at: 0, kind: "rumble", duration: 1, pitch: 0, gain: 0.3 };
+const REAPER_RISE: SoundEvent = { at: 0, kind: "rumble", duration: 0.6, pitch: 0, gain: 0.4 };
+const REAPER_PULL: SoundEvent = { at: 1, kind: "charge", duration: 0.9, pitch: 120, gain: 0.4 };
+const REAPER_TAKEN: SoundEvent = { at: 1.9, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 };
+const REAPER_BACK: SoundEvent = { at: 0, kind: "charge", duration: 0.6, pitch: 90, gain: 0.3 };
+const REAPER_FORM: SoundEvent = { at: 1.2, kind: "flap", duration: 0.3, pitch: 0, gain: 0.5 };
+
 // Times in seconds from the cue; every sound ends inside the cue's window.
 export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
   if (cue === "clones" || cue === "clonesPop" || cue === "substitutionEnd" || cue === "fireballEnd") return [POOF];
@@ -60,6 +70,9 @@ export function crowSoundPlan(cue: SoundCue, rand: () => number): SoundEvent[] {
   if (cue === "vortexCharge") return [VORTEX_CHARGE];
   if (cue === "vortex") return [VORTEX_IN, VORTEX_CLOSE];
   if (cue === "vortexEnd") return [VORTEX_OPEN, VORTEX_OUT];
+  if (cue === "reaperCharge") return [REAPER_CHARGE];
+  if (cue === "reaper") return [REAPER_RISE, REAPER_PULL, REAPER_TAKEN];
+  if (cue === "reaperEnd") return [REAPER_BACK, REAPER_FORM];
   if (cue === "dustCube") return [CUBE_RISE, CUBE_FLASH, CUBE_DUST];
   if (cue === "dustCubeEnd") {
     const events: SoundEvent[] = [CUBE_REFORM, SHATTER_PUFF, SHATTER_DUST];

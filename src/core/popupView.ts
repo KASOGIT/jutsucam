@@ -22,13 +22,13 @@ export function jutsuStatus(jutsu: RecordedJutsu, recorded: Partial<Record<Recor
   if (!recorded) return "";
   const info = recorded[jutsu];
   const trigger = info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}` : jutsu === "crowVanish" ? "Tiger seal" : "not recorded";
-  const needsPlate = jutsu === "crowVanish" || jutsu === "substitution" || jutsu === "dustCube" || jutsu === "vortexVanish";
+  const needsPlate = jutsu === "crowVanish" || jutsu === "substitution" || jutsu === "dustCube" || jutsu === "vortexVanish" || jutsu === "reaperSeal";
   return needsPlate && !hasPlate ? `${trigger}, needs room photo` : trigger;
 }
 
 export type EngineStatus = { gestures: Partial<Record<RecordedJutsu, { hands: number }>> | null; plate: boolean | null };
 
-const JUTSUS: RecordedJutsu[] = ["crowVanish", "shadowClones", "lightningBlade", "substitution", "fireball", "hologram", "dustCube", "vortexVanish"];
+const JUTSUS: RecordedJutsu[] = ["crowVanish", "shadowClones", "lightningBlade", "substitution", "fireball", "hologram", "dustCube", "vortexVanish", "reaperSeal"];
 
 // What the engine last stored in chrome.storage.local, so the popup shows it with no Meet tab open.
 // Each part is null when nothing usable is stored for it.

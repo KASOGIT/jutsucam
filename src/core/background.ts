@@ -47,9 +47,9 @@ export function dataUrlBytes(dataUrl: string): Uint8Array {
 
 export function backdropPlan(state: VanishState, jutsu: JutsuId, models: { segmenter: boolean; settled: boolean }): BackdropPlan {
   // Gone until the recast, minutes perhaps: the segmenter can rest. The vortex's room covers the frame;
-  // the dust cube's fades in over 800 ms, so the picture goes under it.
+  // the dust cube's fades in over 800 ms and the reaper's ghost leaves the bare room, so the picture goes under them.
   if (state === "VANISHED" && jutsu === "vortexVanish") return "none";
-  if (state === "VANISHED" && jutsu === "dustCube") return "picture";
+  if (state === "VANISHED" && (jutsu === "dustCube" || jutsu === "reaperSeal")) return "picture";
   if (models.segmenter) return "person";
   return models.settled ? "raw" : "picture";
 }
