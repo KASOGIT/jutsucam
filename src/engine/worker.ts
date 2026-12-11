@@ -98,6 +98,13 @@ let glFrameMs = 0;
 // Temporary stage 1 check: once a session, a GL frame with no sprites is compared with the 2D canvas.
 let identityChecked = false;
 let lastSprites = 0;
+// This frame's backdrop plan, and whether the compositor took this frame's matte inputs.
+let frameBackdrop: BackdropPlan = "none";
+let matteFrame = false;
+let matteUploadMs = 0;
+let lastBase: "scene" | "person" = "scene";
+// Nothing draws after the backdrop in IDLE except the debug text: the GL matte may draw the person alone.
+const overlayOn = () => lastState !== "IDLE" || settings.debugOverlay;
 let crowMs: number[] = [];
 let atmosphereMs: number[] = [];
 // The lightning keeps the origins where the seal fired; each re-strike draws a new set of bolts.
@@ -434,6 +441,13 @@ function drawBackdrop(frame: VideoFrame, t: number, plan: BackdropPlan) {
     try {
       // The raw mask: the smoothed one lags a moving person's trailing edge, which would show the real room.
       segmentMask(frame, t, (_, mask, raw) => {
+        // Before the picture goes on: the 2D canvas still holds the raw camera.
+        if (!overlayOn() && compositor?.matteReady) {
+          const start = performance.now();
+          matteFrame = compositor.matteInputs(canvas, raw, mask.width, mask.height, segInput, currentBackdrop()!);
+          // Part of the frame's GL cost: present adds it to gl avg.
+          matteUploadMs = performance.now() - start;
+        }
         sizeTo(backdropMask, mask.width, mask.height);
         backdropAlpha = cutoutAlpha(raw, backdropAlpha);
         // Softens the mask's pixel steps, which would show as a staircase once scaled up.
@@ -667,7 +681,7 @@ function ensureCompositor() {
       log("compositor: WebGL context lost, 2D output");
       compositor = null;
     });
-    log(compositor ? "compositor ready" : "compositor: no WebGL2, 2D output, sprites off");
+    log(compositor ? `compositor ready, ${compositor.matteStatus}` : "compositor: no WebGL2, 2D output, sprites off");
   } catch (err) {
     logError(`compositor failed, 2D output: ${err}`);
     compositor = null;
@@ -3329,7 +3343,8 @@ function draw(frame: VideoFrame, t: number) {
     }
   }
   lastState = state;
-  if (pictureOn()) drawBackdrop(frame, t, backdropPlan(state, latched, { segmenter: segmenter !== null, settled: modelsSettled }));
+  frameBackdrop = pictureOn() ? backdropPlan(state, latched, { segmenter: segmenter !== null, settled: modelsSettled }) : "none";
+  if (frameBackdrop !== "none") drawBackdrop(frame, t, frameBackdrop);
   if (latched === "shadowClones") {
     drawClones(frame, t, step);
     drawPuffs(step);
@@ -3359,7 +3374,12 @@ function draw(frame: VideoFrame, t: number) {
 function present() {
   const queued = compositor?.queued ?? 0;
   lastSprites = queued;
-  const plan = compositePlan({ gl: compositor != null, sprites: queued, transport: mode });
+  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode });
+  const uploadMs = matteUploadMs;
+  matteFrame = false;
+  matteUploadMs = 0;
+  frameBackdrop = "none";
+  lastBase = plan.base;
   output = "2d";
   if (plan.output !== "gl" || !compositor) return;
   const start = performance.now();
@@ -3374,7 +3394,7 @@ function present() {
     logError(`compositor failed, 2D output: ${err}`);
     compositor = null;
   }
-  glFrameMs = performance.now() - start;
+  glFrameMs = performance.now() - start + uploadMs;
 }
 
 function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect: Effect) {
@@ -3498,7 +3518,7 @@ async function reply(t: number, timestamp: number) {
   const data = gl ? gl.read() : ctx.getImageData(0, 0, canvas.width, canvas.height).data;
   // gl avg is the whole GL cost of a frame: upload, draw and readback.
   if (gl) glMs.push(glFrameMs + performance.now() - start);
-  if (gl && !identityChecked && lastSprites === 0 && settings.consoleLogs) {
+  if (gl && !identityChecked && lastSprites === 0 && lastBase === "scene" && settings.consoleLogs) {
     identityChecked = true;
     const want = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     let delta = 0;

@@ -1,5 +1,7 @@
 import { atlasCell, ATLAS_COLUMNS, crowFrontOutline, crowOutline, wingPose, type Point } from "../core/crowShape";
 import type { CompositePlan } from "../core/compositePlan";
+import { guidedCoefficients, guidedUpsample } from "../core/guidedMask";
+import { WRAP_STRENGTH, wrapWidth } from "../core/matte";
 import { SMOKE_FRAME } from "../core/smoke";
 
 // The GL compositor owns the final frame: the 2D canvas, which holds the whole scene, is uploaded as
@@ -63,6 +65,83 @@ void main() {
   ivec2 size = textureSize(base, 0);
   ivec2 p = ivec2(gl_FragCoord.xy);
   color = vec4(texelFetch(base, ivec2(p.x, flip > 0.0 ? size.y - 1 - p.y : p.y), 0).rgb, 1.0);
+}`;
+
+// The guided matte (He et al.), on the GPU: the person mask fitted window by window as a linear
+// function of the image's luma, applied at full res. P1 and P2 run at mask size into half-float
+// targets, P3 composites the camera over the picture. All textures hold row 0 at the top.
+// P1: per mask pixel, a and b over the 5 x 5 window (cut at the borders) of the coarse guide's luma
+// and the cut-out alpha, plus the 3 x 3 min and max of that alpha (floor and ceiling).
+const MATTE_P1 = `#version 300 es
+precision highp float;
+uniform sampler2D mask;
+uniform sampler2D guide;
+out vec4 color;
+float cut(ivec2 q) { return clamp((texelFetch(mask, q, 0).r - 0.3) / 0.4, 0.0, 1.0); }
+float luma(ivec2 q) { return dot(texelFetch(guide, q, 0).rgb, vec3(0.299, 0.587, 0.114)); }
+void main() {
+  ivec2 size = textureSize(mask, 0);
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float n = 0.0, mI = 0.0, mP = 0.0, mIP = 0.0, mII = 0.0;
+  for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
+    ivec2 q = p + ivec2(dx, dy);
+    if (q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) continue;
+    float i = luma(q), c = cut(q);
+    n += 1.0; mI += i; mP += c; mIP += i * c; mII += i * i;
+  }
+  mI /= n; mP /= n; mIP /= n; mII /= n;
+  float a = (mIP - mI * mP) / (mII - mI * mI + 0.001);
+  float lo = 1.0, hi = 0.0;
+  for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+    float c = cut(clamp(p + ivec2(dx, dy), ivec2(0), size - 1));
+    lo = min(lo, c); hi = max(hi, c);
+  }
+  color = vec4(a, mP - a * mI, lo, hi);
+}`;
+
+// P2: a and b averaged over the same window; floor and ceiling carried.
+const MATTE_P2 = `#version 300 es
+precision highp float;
+uniform sampler2D coef;
+out vec4 color;
+void main() {
+  ivec2 size = textureSize(coef, 0);
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec2 ab = vec2(0.0);
+  float n = 0.0;
+  for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
+    ivec2 q = p + ivec2(dx, dy);
+    if (q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) continue;
+    ab += texelFetch(coef, q, 0).xy;
+    n += 1.0;
+  }
+  color = vec4(ab / n, texelFetch(coef, p, 0).zw);
+}`;
+
+// P3: alpha = A I + B held between floor and ceiling, the coefficients read bilinearly at the pixel
+// centre. The picture, blurred through its mips, spills onto the edge (light wrap). showAlpha writes
+// the matte itself, for the self-test.
+const MATTE_P3 = `#version 300 es
+precision highp float;
+uniform sampler2D camera;
+uniform sampler2D coef;
+uniform sampler2D picture;
+uniform float flip;
+uniform float wrapLod;
+uniform float wrapStrength;
+uniform float showAlpha;
+out vec4 color;
+void main() {
+  ivec2 size = textureSize(camera, 0);
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 q = ivec2(p.x, flip > 0.0 ? size.y - 1 - p.y : p.y);
+  vec2 uv = (vec2(q) + 0.5) / vec2(size);
+  vec3 cam = texelFetch(camera, q, 0).rgb;
+  vec4 k = texture(coef, uv);
+  float alpha = clamp(k.x * dot(cam, vec3(0.299, 0.587, 0.114)) + k.y, k.z, k.w);
+  vec3 pic = textureLod(picture, uv, 0.0).rgb;
+  vec3 person = mix(cam, textureLod(picture, uv, wrapLod).rgb, wrapStrength * alpha * (1.0 - k.z));
+  color = showAlpha > 0.0 ? vec4(vec3(alpha), 1.0) : vec4(mix(pic, person, alpha), 1.0);
 }`;
 
 function path(g: OffscreenCanvasRenderingContext2D, pts: Point[]) {
@@ -152,6 +231,42 @@ function link(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
 
 export type Compositor = NonNullable<ReturnType<typeof createCompositor>>;
 
+type Pixels = TexImageSource | { data: Uint8Array; width: number; height: number };
+const sizeOf = (src: Pixels) => ("data" in src ? src : { width: (src as OffscreenCanvas).width, height: (src as OffscreenCanvas).height });
+
+function texture(gl: WebGL2RenderingContext, filter: number) {
+  const t = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter === gl.LINEAR_MIPMAP_LINEAR ? gl.LINEAR : filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+
+function upload(gl: WebGL2RenderingContext, src: Pixels) {
+  if ("data" in src) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, src.width, src.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, src.data);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+}
+
+// Unpack state for camera-like uploads: straight colour, no flip, no conversion.
+function unpackPlain(gl: WebGL2RenderingContext) {
+  gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+  gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+  gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+}
+
+// The self-test case: the 16 x 4 soft ramp from the oracle's tests, with a luma step at column 8.
+const TEST_W = 16;
+const TEST_H = 4;
+const testRamp = (i: number) => Math.min(1, Math.max(0, 1 - ((i % TEST_W) - 3) / 7));
+const testStep = (i: number) => (i % TEST_W < 8 ? 255 : 0);
+
 export function createCompositor(onLost: () => void) {
   const canvas = new OffscreenCanvas(1, 1);
   // Opaque: the output is a camera frame, and readPixels then returns alpha 255.
@@ -209,9 +324,145 @@ export function createCompositor(onLost: () => void) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   let baseWidth = 0;
   let baseHeight = 0;
+
+  // The matte: off without half-float targets or after a failed self-test.
+  const floatTargets = gl.getExtension("EXT_color_buffer_float") ?? gl.getExtension("EXT_color_buffer_half_float");
+  const p1 = link(gl, BASE_VERTEX, MATTE_P1);
+  const p2 = link(gl, BASE_VERTEX, MATTE_P2);
+  const p3 = link(gl, BASE_VERTEX, MATTE_P3);
+  const at = (program: WebGLProgram, names: string[]) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(program, n)]));
+  const u1 = at(p1, ["mask", "guide"]);
+  const u2 = at(p2, ["coef"]);
+  const u3 = at(p3, ["camera", "coef", "picture", "flip", "wrapLod", "wrapStrength", "showAlpha"]);
+  const maskTex = texture(gl, gl.NEAREST);
+  const guideTex = texture(gl, gl.NEAREST);
+  const pictureTex = texture(gl, gl.LINEAR_MIPMAP_LINEAR);
+  const coefTex = [texture(gl, gl.NEAREST), texture(gl, gl.LINEAR)];
+  const coefFbo = [gl.createFramebuffer(), gl.createFramebuffer()];
+  let coefWidth = 0;
+  let coefHeight = 0;
+  let picture: Pixels | null = null;
+  let pictureWidth = 1;
+  let matteReady = false;
+
+  const sizeCoef = (width: number, height: number) => {
+    if (width === coefWidth && height === coefHeight) return true;
+    for (let i = 0; i < 2; i++) {
+      gl.bindTexture(gl.TEXTURE_2D, coefTex[i]);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, coefFbo[i]);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, coefTex[i], 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
+    }
+    coefWidth = width;
+    coefHeight = height;
+    return true;
+  };
+
+  // The camera into the base texture, and the mask and its guide into theirs.
+  const inputs = (camera: Pixels, raw: Float32Array, width: number, height: number, guide: Pixels, shown: Pixels) => {
+    unpackPlain(gl);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, base);
+    const cam = sizeOf(camera);
+    upload(gl, camera);
+    baseWidth = cam.width;
+    baseHeight = cam.height;
+    gl.bindTexture(gl.TEXTURE_2D, maskTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, width, height, 0, gl.RED, gl.FLOAT, raw);
+    gl.bindTexture(gl.TEXTURE_2D, guideTex);
+    upload(gl, guide);
+    if (shown !== picture) {
+      gl.bindTexture(gl.TEXTURE_2D, pictureTex);
+      upload(gl, shown);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      picture = shown;
+      pictureWidth = sizeOf(shown).width;
+    }
+    return sizeCoef(width, height);
+  };
+
+  // P1 and P2 into the coefficient targets, then P3 into the canvas.
+  const drawMatte = (flip: number, width: number, height: number, showAlpha: boolean) => {
+    gl.bindVertexArray(baseVao);
+    gl.viewport(0, 0, coefWidth, coefHeight);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, coefFbo[0]);
+    gl.useProgram(p1);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, maskTex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, guideTex);
+    gl.uniform1i(u1.mask, 0);
+    gl.uniform1i(u1.guide, 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, coefFbo[1]);
+    gl.useProgram(p2);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, coefTex[0]);
+    gl.uniform1i(u2.coef, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    gl.useProgram(p3);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, base);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, coefTex[1]);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, pictureTex);
+    gl.uniform1i(u3.camera, 0);
+    gl.uniform1i(u3.coef, 1);
+    gl.uniform1i(u3.picture, 2);
+    gl.uniform1f(u3.flip, flip);
+    // The wrap reach in picture pixels, as a mip level.
+    gl.uniform1f(u3.wrapLod, Math.log2(Math.max(1, (wrapWidth(height) * pictureWidth) / width)));
+    gl.uniform1f(u3.wrapStrength, showAlpha ? 0 : WRAP_STRENGTH);
+    gl.uniform1f(u3.showAlpha, showAlpha ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE0);
+  };
+
+  // Renders the oracle's cases with the matte written as colour and compares. The max delta in
+  // 1/255 steps, or Infinity when a target is refused.
+  const selfTest = () => {
+    const n = TEST_W * TEST_H;
+    const step = new Uint8Array(n * 4).map((_, i) => (i % 4 === 3 ? 255 : testStep(i >> 2)));
+    const luma = Float32Array.from({ length: n }, (_, i) => testStep(i) / 255);
+    const black = { data: new Uint8Array(n * 4), width: TEST_W, height: TEST_H };
+    const image = { data: step, width: TEST_W, height: TEST_H };
+    canvas.width = TEST_W;
+    canvas.height = TEST_H;
+    let delta = 0;
+    for (const mask of [new Float32Array(n), new Float32Array(n).fill(1), Float32Array.from({ length: n }, (_, i) => testRamp(i))]) {
+      // The shader cuts the raw confidence with (raw - 0.3) / 0.4: feed the value that cuts to the mask.
+      const raw = mask.map((m) => 0.3 + 0.4 * m);
+      if (!inputs(image, raw, TEST_W, TEST_H, image, black)) return Infinity;
+      drawMatte(1, TEST_W, TEST_H, true);
+      const got = new Uint8Array(n * 4);
+      gl.readPixels(0, 0, TEST_W, TEST_H, gl.RGBA, gl.UNSIGNED_BYTE, got);
+      const want = guidedUpsample(guidedCoefficients(mask, luma, TEST_W, TEST_H), TEST_W, TEST_H, luma, TEST_W, TEST_H);
+      for (let y = 0; y < TEST_H; y++) {
+        for (let x = 0; x < TEST_W; x++) {
+          // readPixels rows run bottom-up; unflipped, the bottom row is the image's last.
+          const g = got[((TEST_H - 1 - y) * TEST_W + x) * 4];
+          delta = Math.max(delta, Math.abs(g - want[(y * TEST_W + x) * 4 + 3]));
+        }
+      }
+    }
+    picture = null;
+    baseWidth = baseHeight = 0;
+    return gl.getError() === gl.NO_ERROR ? delta : Infinity;
+  };
+  let matteStatus = "no float targets, coarse mask";
+  if (floatTargets) {
+    const delta = selfTest();
+    matteReady = delta <= 3;
+    matteStatus = matteReady ? "matte ready" : `matte self-test failed: max delta ${delta}`;
+  }
   // WebGL errors do not throw: the first frame is checked once, so a refused upload falls back to 2D
   // instead of sending black frames.
   let checked = false;
+  let matteChecked = false;
 
   // Sprites queued during the frame; several effects may queue, `present` draws them all at once.
   let queue = new Float32Array(0);
@@ -221,6 +472,18 @@ export function createCompositor(onLost: () => void) {
     canvas,
     get queued() {
       return queued;
+    },
+    // Logged once by the worker at connect.
+    matteStatus,
+    get matteReady() {
+      return matteReady;
+    },
+    // This frame's matte inputs: the 2D canvas while it holds the raw camera, the raw mask, the
+    // segmenter's input as the coarse guide, and the picture (uploaded again only when it changes).
+    // False when the context is lost or a target is refused: the frame then stays on the scene base.
+    matteInputs(camera: OffscreenCanvas, raw: Float32Array, width: number, height: number, guide: OffscreenCanvas, shown: OffscreenCanvas): boolean {
+      if (!matteReady || gl.isContextLost()) return false;
+      return inputs(camera, raw, width, height, guide, shown);
     },
     sprites(data: Float32Array, count: number) {
       const need = (queued + count) * CROW_FLOATS;
@@ -254,25 +517,23 @@ export function createCompositor(onLost: () => void) {
       gl.disable(gl.STENCIL_TEST);
       gl.disable(gl.CULL_FACE);
       gl.colorMask(true, true, true, true);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, base);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
-      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
-      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
-      if (width !== baseWidth || height !== baseHeight) {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
-        baseWidth = width;
-        baseHeight = height;
-      } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, scene);
-      gl.useProgram(baseProgram);
-      gl.uniform1i(baseSampler, 0);
-      gl.uniform1f(baseFlip, flip);
-      gl.bindVertexArray(baseVao);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      // The person base reuses the camera matteInputs put in the base texture this frame.
+      if (plan.base === "person") drawMatte(flip, width, height, false);
+      else {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, base);
+        unpackPlain(gl);
+        if (width !== baseWidth || height !== baseHeight) {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
+          baseWidth = width;
+          baseHeight = height;
+        } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, scene);
+        gl.useProgram(baseProgram);
+        gl.uniform1i(baseSampler, 0);
+        gl.uniform1f(baseFlip, flip);
+        gl.bindVertexArray(baseVao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
       if (plan.layers.includes("sprites") && count) {
         gl.bindTexture(gl.TEXTURE_2D, atlas);
         gl.useProgram(spriteProgram);
@@ -288,8 +549,9 @@ export function createCompositor(onLost: () => void) {
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
       }
       gl.bindVertexArray(null);
-      if (!checked) {
+      if (!checked || (plan.base === "person" && !matteChecked)) {
         checked = true;
+        if (plan.base === "person") matteChecked = true;
         const error = gl.getError();
         if (error !== gl.NO_ERROR) throw new Error(`WebGL error ${error} on the first frame`);
       }
