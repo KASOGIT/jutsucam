@@ -110,7 +110,7 @@ void main() {
 // added as light. Each joint is split along its bisector, so every pixel belongs to one segment; the
 // polyline's ends get round caps. Additive light is not graded: a black lift would show its quad.
 // Palette (look.w): 0 the blade, light only (alpha 0, so it adds); 1 the genjutsu, a purple halo added
-// around a near-black core that covers what is under it.
+// around a near-black core that covers what is under it; 2 the dust cube glass, 3 the reaper soul wisps, both light only.
 const BOLT_VERTEX = `#version 300 es
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 ends;
@@ -162,6 +162,10 @@ void main() {
   float d = length(vec2(q.x - clamp(q.x, 0.0, len), q.y));
   float core = exp(-(d / width) * (d / width) * 4.0);
   float halo = 0.5 * exp(-d / (2.5 * width));
+  if (palette > 2.5) {
+    color = vec4((${vec3(REAPER.stream)} * core + ${vec3(REAPER.soul)} * halo) * alpha, 0.0);
+    return;
+  }
   if (palette > 1.5) {
     color = vec4((${vec3(GLASS.core)} * core + ${vec3(GLASS.halo)} * halo) * alpha, 0.0);
     return;

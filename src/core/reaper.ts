@@ -188,10 +188,38 @@ export function reaperLights(step: ReaperStep, anchors: ReaperAnchors, soul: Poi
   };
 }
 
-export function noise1(_x: number): number {
-  return 2;
+const hash1 = (i: number) => {
+  const v = Math.sin(i * 127.1) * 43758.5453;
+  return (v - Math.floor(v)) * 2 - 1;
+};
+
+// Smooth 1D value noise in -1 to 1: a hash at each integer, smoothstep between them.
+export function noise1(x: number): number {
+  const i = Math.floor(x);
+  const f = x - i;
+  const s = f * f * (3 - 2 * f);
+  return hash1(i) + (hash1(i + 1) - hash1(i)) * s;
 }
 
-export function wispStrands(_from: Point, _to: Point, _hw: number, _tMs: number, _n: number): Point[][] {
-  return [];
+const WISP_POINTS = 13;
+const WISP_SWING = 0.3;
+
+// The soul's stream: n strands from where it left to where it is, each swinging off the straight way by
+// moving noise, most in the middle, pinned at both ends.
+export function wispStrands(from: Point, to: Point, hw: number, tMs: number, n: number): Point[][] {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  const nx = len > 0 ? -dy / len : 0;
+  const ny = len > 0 ? dx / len : 0;
+  const last = WISP_POINTS - 1;
+  return Array.from({ length: n }, (_, s) =>
+    Array.from({ length: WISP_POINTS }, (_, k) => {
+      if (k === 0) return { ...from };
+      if (k === last) return { ...to };
+      const u = k / last;
+      const off = WISP_SWING * hw * Math.sin(Math.PI * u) * noise1(7.3 * s + 3 * u - 0.0015 * tMs);
+      return { x: from.x + dx * u + nx * off, y: from.y + dy * u + ny * off };
+    }),
+  );
 }

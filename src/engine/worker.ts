@@ -26,7 +26,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, dustBusy, type DustCubeStep, dustTimes, type Mote, MOTE_MS, moteColor, moteFrame, pathMask, SHARDS_PER_EDGE, SHATTER_MS, sparkleFrame, spawnMotes, throwAnchor, voidBytes } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
-import { createReaperController, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint } from "../core/reaper";
+import { createReaperController, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, wispStrands } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, edgeMorph, holoBytes, holoGlitch, type HologramStep, holoSweep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
@@ -381,6 +381,9 @@ let reaperAt: ReaperAnchors | null = null;
 const reaperFront = new OffscreenCanvas(1, 1);
 const reaperFrontCtx = reaperFront.getContext("2d")!;
 let reaperQueued: "off" | "night" | "oni" = "off";
+// The wisps' clock starts with each cast: a large time would push the noise past float precision.
+let reaperT0: number | null = null;
+const WISP_WIDTH = 0.05;
 let reaperMs: number[] = [];
 let reaperLite = false;
 
@@ -669,7 +672,7 @@ let boltCount = 0;
 const bladeShade = new OffscreenCanvas(1, 1);
 const bladeShadeCtx = bladeShade.getContext("2d")!;
 
-// Palette 0 the blade, 1 the genjutsu lightning, 2 the dust cube glass edges (see BOLT_FRAGMENT).
+// Palette 0 the blade, 1 the genjutsu lightning, 2 the dust cube glass edges, 3 the reaper soul wisps (see BOLT_FRAGMENT).
 function queueBolt(x0: number, y0: number, x1: number, y1: number, w: number, alpha: number, caps: number, cuts: readonly number[] = NO_CUTS, palette = 0) {
   if (boltCount === BOLT_MAX || alpha <= 0) return;
   boltBuf.set([x0, y0, x1, y1, w, alpha, caps, palette, ...cuts], boltCount * BOLT_FLOATS);
@@ -1592,6 +1595,7 @@ function resetReaper() {
   sizeTo(reaperPerson, 1, 1);
   sizeTo(reaperGhost, 1, 1);
   sizeTo(reaperFront, 1, 1);
+  reaperT0 = null;
 }
 
 function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: ReaperStep) {
@@ -1631,10 +1635,12 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   }
   if (!reaperAt) return;
   const start = performance.now();
+  reaperT0 ??= t;
   const { chest, hood, veil, height: tall } = reaperAt;
   const hw = tall * HOOD_WIDTH;
   // GL grades and lights the room and the person in the reaper pass; 2D grades them here.
   const gl = glReveal() && compositor;
+  boltCount = 0;
   if (step.mood > 0 && !gl) nightMood(ctx, width, height, step.mood);
   if (step.beads > 0) drawBeads(t, hood, hw, step.beads);
   if (step.ghost > 0) drawOni(t, hood, hw, step);
@@ -1673,11 +1679,12 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   }
   const soulAt = soulPoint(chest, veil, step.soul);
   if (step.hands > 0) drawSoulHands(front, t, chest, soulAt, hw, step.hands);
-  if (step.glow > 0) drawSoul(front, t, state, chest, veil, hw, step, masked || cutMask.width > 1);
+  if (step.glow > 0) drawSoul(front, !!gl, t, state, chest, veil, hw, step, masked || cutMask.width > 1);
   if (step.flames > 0) drawGhostFlames(front, t, width, height, step.flames);
   if (gl) {
     // The reaper draws the person itself once the oni shows or the body changes: the base must be the room.
     reaperQueued = step.ghost > 0 || step.body < 1 || step.drain > 0 ? "oni" : "night";
+    if (boltCount) gl.bolt(boltBuf, boltCount);
     gl.reaper({
       mood: step.mood,
       person: personShown ? reaperPerson : null,
@@ -2025,9 +2032,9 @@ function drawSoulHands(g: OffscreenCanvasRenderingContext2D, t: number, chest: P
 
 const lerpPoint = (a: Point, b: Point, k: number): Point => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
 
-// The soul: the person's cut-out in glowing blue, blurred, at 0.7 scale on its path, and a stream of two
-// intertwined blue bands spiralling from where it left (the chest, or the veil on the way back).
-function drawSoul(g: OffscreenCanvasRenderingContext2D, t: number, state: VanishState, chest: Point, veil: Point, hw: number, step: ReaperStep, masked: boolean) {
+// The soul: the person's cut-out in glowing blue, blurred, at 0.7 scale on its path, and a stream of wisps
+// swinging on moving noise from where it left (the chest, or the veil on the way back): bolts in GL, strokes in 2D.
+function drawSoul(g: OffscreenCanvasRenderingContext2D, gl: boolean, t: number, state: VanishState, chest: Point, veil: Point, hw: number, step: ReaperStep, masked: boolean) {
   const { width, height } = canvas;
   const p = soulPoint(chest, veil, step.soul);
   const from = state === "REAPPEAR" ? veil : chest;
@@ -2037,35 +2044,31 @@ function drawSoul(g: OffscreenCanvasRenderingContext2D, t: number, state: Vanish
   g.globalCompositeOperation = "lighter";
   g.lineCap = "round";
   if (span > hw * 0.2) {
-    const nx = -(p.y - from.y) / span;
-    const ny = (p.x - from.x) / span;
-    const turns = 2;
-    const n = 40;
-    for (const phase of [0, Math.PI]) {
-      const path = new Path2D();
-      for (let i = 0; i <= n; i++) {
-        const u = i / n;
-        const amp = hw * 0.35 * Math.sin(Math.PI * u) + hw * 0.08;
-        const off = amp * Math.sin(u * turns * Math.PI * 2 + phase - t * 0.008);
-        const x = from.x + (p.x - from.x) * u + nx * off;
-        const y = from.y + (p.y - from.y) * u + ny * off;
-        if (i) path.lineTo(x, y);
-        else path.moveTo(x, y);
+    const strands = wispStrands(from, p, hw, t - (reaperT0 ?? t), reaperLite ? 3 : 5);
+    const widths = new Array<number>(12).fill(WISP_WIDTH * hw);
+    strands.forEach((points, s) => {
+      if (gl) queuePolyline(points, widths, 12, alpha, 3);
+      else {
+        const path = new Path2D();
+        points.forEach((q, k) => (k ? path.lineTo(q.x, q.y) : path.moveTo(q.x, q.y)));
+        g.lineWidth = hw * 0.2;
+        g.strokeStyle = `rgba(${SOUL_BLUE}, ${0.2 * alpha})`;
+        g.stroke(path);
+        g.lineWidth = Math.max(1.5, WISP_WIDTH * hw);
+        g.strokeStyle = `rgba(${STREAM_CORE}, ${alpha})`;
+        g.stroke(path);
       }
-      g.lineWidth = hw * 0.25;
-      g.strokeStyle = `rgba(${SOUL_BLUE}, ${0.25 * alpha})`;
-      g.stroke(path);
-      g.lineWidth = Math.max(1.5, hw * 0.06);
-      g.strokeStyle = `rgba(${STREAM_CORE}, ${alpha})`;
-      g.stroke(path);
-      const e = glow();
+      // The core strand feeds the bloom.
+      const e = s === 0 ? glow() : null;
       if (e) {
         e.lineCap = "round";
-        e.lineWidth = g.lineWidth;
-        e.strokeStyle = g.strokeStyle;
-        e.stroke(path);
+        e.lineWidth = Math.max(1.5, WISP_WIDTH * hw);
+        e.strokeStyle = `rgba(${STREAM_CORE}, ${alpha})`;
+        e.beginPath();
+        points.forEach((q, k) => (k ? e.lineTo(q.x, q.y) : e.moveTo(q.x, q.y)));
+        e.stroke();
       }
-    }
+    });
   }
   const halo = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, hw * 2);
   halo.addColorStop(0, `rgba(${STREAM_CORE}, ${0.6 * alpha})`);
