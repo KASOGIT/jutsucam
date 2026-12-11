@@ -35,7 +35,23 @@ Developer, 2026-12-11, round 2, after a first look, with a frame of the anime as
 - Kept from round 1: the cold mood during the charge, the grey drain before vanishing, and the arm into the chest, made more realistic (a tapered translucent limb with a real hand, no bones).
 - Superseded: the person no longer stays drained in frame, and it no longer ends by itself.
 
-## Spec
+Developer, 2026-12-11, round 3, after a second look with another reference frame:
+- The demon appears higher and bigger: 1.4 box heights tall, its head a face height above the chin (4 % down the box without a face), at least one head half width from the top.
+- Look: our own folklore oni, not the anime's death god (public repo, store listings): long wild white hair, two short curved dark horns, dark slate skin on the face and hands, cold eyes and a grim fanged mouth (no blade), a long white veil held open wide by clawed dark hands.
+- Reappear reworked, "veil opens, soul descends": the demon returns with its veil closed, throws it open, the soul descends from it into the person's place, and the person forms from it as the veil closes and the demon fades. No burst.
+- Soul brighter, cloudier, more contrast: a white-hot core over a wide blue cloud, cloudy puffs drifting inside.
+- Ten hands instead of one arm: about ten pale clawed hands reach out of the veil behind the person at once, grab the soul and pull it up together.
+
+## Spec (round 3 replaces round 2 where they differ)
+- Anchors: demon height = 1.4 box heights; head y = chin y - 1.0 face height, else box top + 0.04 box height, at least 1.0 hw; the rest as below.
+- `ReaperStep = {mood, ghost, veil, flames, beads, hands, soul, glow, drain, body}`; `veil` is how far the veil is spread (1 wide open), `hands` how far the hands reach.
+  - VANISH: veil = ghost; hands = e < 1000 ? ramp(e - 500, 500) : 1 - ramp(e - 1700, 300); the rest as round 2.
+  - VANISHED: all 0.
+  - REAPPEAR (2000): back = 1 - ramp(e - 1600, 400); mood = flames = min(ramp(e, 300), back); ghost = beads = min(ramp(e, 400), 1 - ramp(e - 1500, 500)); veil = min(ramp(e - 400, 400), 1 - ramp(e - 1400, 500)); soul = 1 - ramp(e - 600, 600); glow = min(ramp(e - 400, 200), 1 - ramp(e - 1200, 400)); body = ramp(e - 1200, 400); drain = 1 - ramp(e - 1400, 500); hands 0. At 2000 it is IDLE's step.
+- Hands: 10 (6 in lite) pale translucent forearms with dark clawed hands, from points on the veil around and behind the person, each reaching to a point on a small ring around the soul, so they drag it up as it rises.
+- Drawing order: room plate where body < 1; night mood; beads; demon (veil body, hair, face, horns, clawed hands at the veil corners); person; hands; soul; flames.
+
+## Spec (round 2)
 - `reaperSeal`, label "Reaper seal", recorded gesture. `canStart` needs the segmenter and the plate. `autoEndMs` null. The popup says "needs room photo" without a plate. While VANISHED the hands run at the idle rate (`waiting`), and `backdropPlan("VANISHED", "reaperSeal")` is "picture", as for the dust cube: the segmenter rests.
 - Anchors `reaperAnchors(face, box, frameW, frameH)`, all in pixels: chest = the point 1.2 face heights below the chin (landmark 152), else 35 % down the person box from its top, on the box centre. Figure height = 1.2 box heights, head half width hw = 0.17 x that. Side = +1 (figure on the right) when the box centre is left of the frame centre, else -1. Head x = the chin x, else the box centre. Ghost head x = head x + side (0.45 box width + hw), clamped to [1.4 hw, frameW - 1.4 hw]. Ghost head y = the chin y - 0.6 face height, else box top + 0.12 box height, at least 1.3 hw. Refreshed while CHARGING, frozen from VANISH 0 until IDLE.
 - `ReaperStep = {mood, ghost, flames, beads, arm, soul, glow, drain, body, open, burst}`, `ramp(e, d)` = clamp(e / d, 0, 1). `body` is how much of the live person shows (1 present, 0 gone); `soul` is the soul's place on its path (0 chest, 1 ghost head); `glow` how much of the soul shows.
