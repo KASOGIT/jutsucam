@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compositePlan } from "../src/core/compositePlan";
 
 // A frame where the GPU matte could draw the person: everything set for it.
-const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame" } as const;
+const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame", emissive: false } as const;
 
 describe("compositePlan", () => {
   it("leaves from the 2D canvas without GL, sprites or not", () => {
@@ -33,5 +33,16 @@ describe("compositePlan", () => {
     expect(compositePlan({ ...ready, overlay: true }).base).toBe("scene");
     expect(compositePlan({ ...ready, matte: false }).base).toBe("scene");
     for (const backdrop of ["picture", "raw", "none"] as const) expect(compositePlan({ ...ready, backdrop }).base).toBe("scene");
+  });
+
+  it("adds the bloom between the base and the sprites on frames that drew glow", () => {
+    expect(compositePlan({ ...ready, emissive: true }).layers).toEqual(["base", "bloom"]);
+    expect(compositePlan({ ...ready, emissive: true, sprites: 3 }).layers).toEqual(["base", "bloom", "sprites"]);
+    expect(compositePlan({ ...ready, emissive: true, overlay: true, backdrop: "none" }).layers).toEqual(["base", "bloom"]);
+  });
+
+  it("draws no bloom without GL or without glow", () => {
+    expect(compositePlan({ ...ready, gl: false, emissive: true }).layers).toEqual(["base"]);
+    expect(compositePlan({ ...ready, sprites: 3 }).layers).toEqual(["base", "sprites"]);
   });
 });
