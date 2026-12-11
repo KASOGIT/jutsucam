@@ -139,7 +139,7 @@ describe("logLight", () => {
     const light = logLight(plate((x) => (x >= 2 && x < 4) || (x >= 6 && x < 8) ? [128, 128, 128] : [255, 0, 0]), 10, 4, rect);
     near(light.tint, [1, 1, 1]);
     expect(light.key).toBeCloseTo(0, 6);
-    expect(light.level).toBeCloseTo(Math.min(1.2, Math.max(0.5, (2 * 128) / 255)), 4);
+    expect(light.level).toBeCloseTo(1.0039, 4);
   });
 
   it("caps a saturated room's tint and keeps the level in 0.5 to 1.2", () => {
@@ -157,6 +157,36 @@ describe("logLight", () => {
     const edge = logLight(plate((x) => (x >= 2 ? [255, 255, 255] : [0, 0, 0])), 10, 4, { x: 0, y: 0, w: 0.2, h: 1 });
     expect(edge.key).toBeCloseTo(0, 6);
     expect(edge.level).toBeCloseTo(1.2, 6);
+  });
+});
+
+describe("logLight, more", () => {
+  const plate = (w: number, h: number, paint: (x: number, y: number) => [number, number, number]) => {
+    const px = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px.set([...paint(x, y), 255], (y * w + x) * 4);
+    return px;
+  };
+  const rect = { x: 0.4, y: 0, w: 0.2, h: 1 };
+
+  it("normalises the key by both sides' luminance", () => {
+    const grey = (v: number): [number, number, number] => [v, v, v];
+    const light = logLight(plate(10, 4, (x) => grey(x < 5 ? 64 : 191)), 10, 4, rect);
+    expect(light.key).toBeCloseTo((191 - 64) / (191 + 64), 4);
+  });
+
+  it("reads only the rows the log covers", () => {
+    const light = logLight(plate(10, 4, (x, y) => (y < 2 ? [0, 0, 0] : [255, 255, 255])), 10, 4, { x: 0.4, y: 0.5, w: 0.2, h: 0.5 });
+    expect(light.level).toBeCloseTo(1.2, 6);
+  });
+
+  it("pools the pixels of both bands, so a band clipped by the frame weighs less", () => {
+    // Log at x 0.1 to 0.3: left band x -0.1 to 0.1 (cell 0), right 0.3 to 0.5 (cells 3, 4).
+    const light = logLight(plate(10, 4, (x) => (x === 0 ? [255, 255, 255] : [0, 0, 0])), 10, 4, { x: 0.1, y: 0, w: 0.2, h: 1 });
+    expect(light.level).toBeCloseTo(2 / 3, 4);
+  });
+
+  it("is neutral when both bands are off the frame", () => {
+    expect(logLight(plate(10, 4, () => [255, 0, 0]), 10, 4, { x: 0, y: 0, w: 1, h: 1 })).toEqual({ tint: [1, 1, 1], level: 1, key: 0 });
   });
 });
 

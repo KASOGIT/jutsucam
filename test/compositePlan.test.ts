@@ -73,10 +73,11 @@ describe("compositePlan", () => {
     expect(compositePlan({ ...ready, gl: false, bolt: 3 }).layers).toEqual(["base"]);
   });
 
-  it("puts the substitution log right on the scene base, after the dust cube and before the vortex", () => {
+  it("blends the substitution log over either base, after the dust cube and before the vortex", () => {
     const plan = compositePlan({ ...ready, log: true, sprites: 12 });
     expect(plan.layers).toEqual(["base", "log", "sprites"]);
-    expect(plan.base).toBe("scene");
+    expect(plan.base).toBe("person");
+    expect(compositePlan({ ...ready, backdrop: "none", log: true }).base).toBe("scene");
     expect(compositePlan({ ...ready, log: true, dust: true, vortex: true }).layers).toEqual(["base", "dust", "log", "vortex"]);
     expect(compositePlan({ ...ready, gl: false, log: true }).layers).toEqual(["base"]);
   });
