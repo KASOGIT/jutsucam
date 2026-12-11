@@ -95,14 +95,10 @@ let compositor: Compositor | null | undefined;
 let output: "gl" | "2d" = "2d";
 let glMs: number[] = [];
 let glFrameMs = 0;
-// Temporary stage 1 check: once a session, a GL frame with no sprites is compared with the 2D canvas.
-let identityChecked = false;
-let lastSprites = 0;
 // This frame's backdrop plan, and whether the compositor took this frame's matte inputs.
 let frameBackdrop: BackdropPlan = "none";
 let matteFrame = false;
 let matteUploadMs = 0;
-let lastBase: "scene" | "person" = "scene";
 // Frames the GPU matte drew since the last report.
 let matteFrames = 0;
 // Nothing draws after the backdrop in IDLE except the debug text: the GL matte may draw the person alone.
@@ -359,7 +355,6 @@ function resetSession() {
   vortexMs = [];
   reaperMs = [];
   glMs = [];
-  identityChecked = false;
   if (plateCanvas) resetPlateMatch();
   // A compositor lost to a GPU reset gets another try with the next camera session.
   if (compositor === null) compositor = undefined;
@@ -3375,13 +3370,11 @@ function draw(frame: VideoFrame, t: number) {
 // leaves the frame on the 2D canvas.
 function present() {
   const queued = compositor?.queued ?? 0;
-  lastSprites = queued;
   const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode });
   const uploadMs = matteUploadMs;
   matteFrame = false;
   matteUploadMs = 0;
   frameBackdrop = "none";
-  lastBase = plan.base;
   if (plan.base === "person") matteFrames++;
   output = "2d";
   if (plan.output !== "gl" || !compositor) return;
@@ -3525,13 +3518,6 @@ async function reply(t: number, timestamp: number) {
   const data = gl ? gl.read() : ctx.getImageData(0, 0, canvas.width, canvas.height).data;
   // gl avg is the whole GL cost of a frame: upload, draw and readback.
   if (gl) glMs.push(glFrameMs + performance.now() - start);
-  if (gl && !identityChecked && lastSprites === 0 && lastBase === "scene" && settings.consoleLogs) {
-    identityChecked = true;
-    const want = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    let delta = 0;
-    for (let i = 0; i < want.length; i++) delta = Math.max(delta, Math.abs(want[i] - data[i]));
-    log(`compositor identity: max delta ${delta} over ${canvas.width}x${canvas.height}`);
-  }
   const init: VideoFrameBufferInit = { format: "RGBA", codedWidth: canvas.width, codedHeight: canvas.height, timestamp };
   send({ type: "frame", t, buffer: data.buffer, init }, [data.buffer]);
 }
