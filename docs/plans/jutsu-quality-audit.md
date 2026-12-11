@@ -160,6 +160,18 @@ Decision, developer 2026-12-11: straight to the GPU fireball ("GPU shader fireba
 - Without GL (no WebGL2 or a lost context): the old gradient body and core only, no flames; the 150 blobs, the stream blobs and fire lite are deleted.
 - Bug: `fireActive(step)` (charge > 0, or jet > 0 and burst < 1, or smoke > 0, or a puff running) decides which frames count in `fireMs`.
 
+### Spec (literals, vortex slice)
+Same pattern as the fireball (developer 2026-12-11: GPU port per jutsu, checked in Meet after each).
+
+- Vortex layer: one full-screen GL pass after the base, before the fire, bloom and sprites (layers `[..., "base", "vortex", ...]`, only with GL and a vortex frame that has a warp or an overlay). It replaces the 384 x 216 JS warp grid, the lite grid and its lite switch.
+- Inputs: the room (the matched plate, uploaded when its canvas or match changes; black without a plate), the person (a full-size canvas: the camera, the cut-out mask drawn over it with `destination-in`, the spiral mask drawn at full size on top, uploaded each warp frame), and the overlay (a full-size transparent canvas with the ink lines, wind ribbons and the Sharingan dot, premultiplied, graded and grained). All sampled bilinear at full resolution.
+- Maths, mirrored in the shader from `src/core/vortex.ts`: the person through `twirl(p, pivot, personR, personTurn, pinch)` and `ribbonAlpha`, the room through `roomSwirl(p, c, R, turn, waveTurn, waveK, phase)` = rotate about c by (turn + waveTurn sin(r waveK - phase)) (1 - r / R)^2 for r < R, else p; the room's pale bands as today. A sample outside the frame is transparent.
+- `vortexParams(step, tMs, width, height)` with diag = hypot(width, height): roomR 0.75 diag, roomTurn 4.5 swirl, roomAlpha min(1, 4 swirl), waveK 2 pi / (0.08 diag), wavePhase 0.006 tMs, waveTurn 0.25 swirl, waveLight 0.28 swirl, personR 1.5 diag, personTurn 4 pi twist, pinch 0.97 twist, shade 1 - 0.85 dark, ribbons, core = dot.
+- Output: overlay over (person over room) times plate, blended ONE, ONE_MINUS_SRC_ALPHA on the base (which already holds the plate at `plate`, as today).
+- Core: while `core` > 0, pale red streaks (1, 0.8, 0.75) run inward to the eye between 0.3 and 4 dot radii (dot radius = 0.85 x 1.7 x pivot radius), added light, plus a glow tap of 0.5 dot radius.
+- Wind ribbons: shaded, not flat: a radial gradient from the pivot (darker inside, lighter at the rim) and a faint light stroke on each ribbon's outer edge.
+- Without GL: the plate only; the person goes under it as it fades in, and the overlay draws on the 2D canvas.
+
 ### Bugs found in passing (confirm each with a failing test before fixing)
 - Hologram stops drawing on a frame with no mask (worker.ts:1112); reaper reuses the last mask. Confirmed by reading.
 - Substitution with no plate plays the puffs over the live person and never swaps (worker.ts:2697).

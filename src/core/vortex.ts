@@ -23,9 +23,10 @@ const LIVE_AT = 1300;
 const OUT_AT = 1600;
 const OUT_MS = 400;
 // The ribbons: 5 spiral arms, wound by 1.2 radians per e-fold of radius, with a soft edge.
-const ARMS = 5;
-const WIND = 1.2;
-const SOFT = 0.15;
+export const RIBBON = { arms: 5, wind: 1.2, soft: 0.15 };
+const ARMS = RIBBON.arms;
+const WIND = RIBBON.wind;
+const SOFT = RIBBON.soft;
 // The face oval landmarks, clockwise from the forehead; the chin and its two neighbours sharpen the mask.
 const FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
 const CHIN = 152;
@@ -136,4 +137,51 @@ export function maskOutline(landmarks: Point[]): Point[] {
     const down = i === CHIN ? drop : CHIN_SIDES.includes(i) ? drop / 2 : 0;
     return down ? { x: p.x, y: p.y + down } : p;
   });
+}
+
+export type VortexParams = { roomR: number; roomTurn: number; roomAlpha: number; waveK: number; wavePhase: number; waveTurn: number; waveLight: number; personR: number; personTurn: number; pinch: number; shade: number; ribbons: number; core: number };
+
+// The warp's shape: the room swirls inside 0.75 of the diagonal with a rippling wave and pale bands; the
+// person twirls inside 1.5 diagonals, pinched toward the eye and darkened.
+const ROOM_SWIRL_R = 0.75;
+const ROOM_SWIRL_TURN = 4.5;
+const WAVE_LENGTH = 0.08;
+const WAVE_TURN = 0.25;
+const WAVE_LIGHT = 0.28;
+const WAVE_SPEED = 0.006;
+const PERSON_SWIRL_R = 1.5;
+const PERSON_PINCH = 0.97;
+const PERSON_DARK = 0.85;
+
+export function vortexParams(step: VortexStep, tMs: number, width: number, height: number): VortexParams {
+  const diag = Math.hypot(width, height);
+  return {
+    roomR: ROOM_SWIRL_R * diag,
+    roomTurn: ROOM_SWIRL_TURN * step.swirl,
+    // The swirled copy fades in with the swirl, so it does not pop off over the sharp plate when the swirl ends.
+    roomAlpha: Math.min(1, 4 * step.swirl),
+    waveK: (2 * Math.PI) / (WAVE_LENGTH * diag),
+    wavePhase: WAVE_SPEED * tMs,
+    waveTurn: WAVE_TURN * step.swirl,
+    waveLight: WAVE_LIGHT * step.swirl,
+    personR: PERSON_SWIRL_R * diag,
+    personTurn: 4 * Math.PI * step.twist,
+    pinch: PERSON_PINCH * step.twist,
+    shade: 1 - PERSON_DARK * step.dark,
+    ribbons: step.ribbons,
+    core: step.dot,
+  };
+}
+
+// The point a room pixel samples: turned about the centre, more near it, rippling in rings with the wave.
+export function roomSwirl(p: Point, c: Point, radius: number, turn: number, waveTurn: number, waveK: number, phase: number): Point {
+  const dx = p.x - c.x;
+  const dy = p.y - c.y;
+  const r = Math.hypot(dx, dy);
+  if (r === 0 || r >= radius) return p;
+  const near = 1 - r / radius;
+  const a = (turn + waveTurn * Math.sin(r * waveK - phase)) * near * near;
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  return { x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos };
 }

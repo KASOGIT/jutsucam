@@ -25,7 +25,7 @@ import { createVanishStateMachine, type VanishState } from "../core/vanishStateM
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, type DustCubeStep, dustTimes, type Mote, moteFrame, pathMask, sparkleFrame, spawnMotes, throwAnchor } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
 import { createReaperController, HOOD_WIDTH, reaperAnchors, type ReaperAnchors, type ReaperStep, soulPoint } from "../core/reaper";
-import { createVortexController, maskOutline, pickPivot, type Pivot, ribbonAlpha, spiralPoints, type VortexStep } from "../core/vortex";
+import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, type HologramStep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
 import { BACKGROUND, SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
@@ -294,7 +294,7 @@ let cubeShards: Shard[] | null = null;
 let cubeShatterMs: number | null = null;
 let dustMs: number[] = [];
 let dustLite = false;
-// Vortex vanish: the eye it turns about and the face, frozen while no face model runs; the warp grid's layers.
+// Vortex vanish: the eye it turns about and the face, frozen while no face model runs; the warp's layers.
 const vortex = createVortexController();
 let vortexPivot: Pivot | null = null;
 let vortexOutline: Point[] | null = null;
@@ -305,20 +305,21 @@ let vortexSpin = 0;
 // Whether cutMask holds a mask from this cast, and when the last one was taken.
 let vortexMasked = false;
 let vortexSampleMs = -Infinity;
-// The plate at grid size, with the canvas and colour rebuild it came from.
-let vortexRoomPixels: Uint8ClampedArray | null = null;
-let vortexRoomSource: OffscreenCanvas | null = null;
-let vortexRoomAtMs = -Infinity;
 let lacquerGrain: OffscreenCanvas | undefined;
-const vortexRoom = new OffscreenCanvas(1, 1);
-const vortexRoomCtx = vortexRoom.getContext("2d", { willReadFrequently: true })!;
+// Full-size layers for the GL warp: the masked person with the spiral mask on, and the ink, wind and eye over it.
 const vortexPerson = new OffscreenCanvas(1, 1);
-const vortexPersonCtx = vortexPerson.getContext("2d", { willReadFrequently: true })!;
-const vortexOut = new OffscreenCanvas(1, 1);
-const vortexOutCtx = vortexOut.getContext("2d")!;
-let vortexPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
+const vortexPersonCtx = vortexPerson.getContext("2d")!;
+const vortexOver = new OffscreenCanvas(1, 1);
+const vortexOverCtx = vortexOver.getContext("2d")!;
+let vortexFrame = false;
+// Black stands in for the room when no plate was captured, so the pale wave bands still show on the void.
+const vortexBlack = new OffscreenCanvas(1, 1);
+const vortexBlackCtx = vortexBlack.getContext("2d")!;
+vortexBlackCtx.fillStyle = "#000";
+vortexBlackCtx.fillRect(0, 0, 1, 1);
+// When this cast's vortex began: the streak noise runs on it, kept small for float precision.
+let vortexT0: number | null = null;
 let vortexMs: number[] = [];
-let vortexLite = false;
 // Reaper seal: the person at full size, the ghost's body at half size, the blue soul cut-out at mask size,
 // the anchors.
 const reaper = createReaperController();
@@ -350,7 +351,6 @@ function resetSession() {
   crowLite = false;
   holoLite = false;
   dustLite = false;
-  vortexLite = false;
   reaperLite = false;
   fps = createFpsCounter();
   signMs = [];
@@ -1908,15 +1908,6 @@ const CUBE_FACES = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 
 // The boom's cloud: puffs around the middle, as [x, y, radius] shares of the ball's radius.
 const BOOM_PUFFS = [[0, 0, 1], [-0.35, -0.2, 0.7], [0.4, -0.25, 0.65], [0.3, 0.35, 0.7], [-0.3, 0.35, 0.6], [0, -0.45, 0.55], [0.5, 0.1, 0.5]];
 
-const VORTEX_LITE_MS = 8;
-// The warp grid: this many cells across, rows to the frame's aspect.
-const VORTEX_GRID = 384;
-const VORTEX_GRID_LITE = 256;
-const ROOM_SWIRL_R = 0.75;
-const ROOM_SWIRL_TURN = 4.5;
-const PERSON_SWIRL_R = 1.5;
-const PERSON_PINCH = 0.97;
-const PERSON_DARK = 0.85;
 const INK_ARMS = 3;
 const INK_TURNS = 1.25;
 const INK_REACH = 0.8;
@@ -1926,18 +1917,15 @@ const INK_SPIN = 0.004;
 const WIND_RIBBONS = 4;
 const WIND_SPIN = 0.005;
 const WIND_STEPS = 56;
-const WIND_FILL = "38, 38, 42";
+const WIND_DEEP = "16, 16, 20";
+const WIND_PALE = "72, 72, 80";
+const WIND_RIM = "205, 205, 215";
 const WIND_FIBRE = "22, 22, 26";
 const HATCH_TICKS = 54;
 // The ink arms start this many eye radii out.
 const INK_FROM = 1.5;
 // The eye seen through the mask, as a share of the hole.
 const EYE_IN_HOLE = 0.85;
-// The room's translucent wave: a ripple in the twist and pale bands, a wavelength of this share of the diagonal.
-const WAVE_LENGTH = 0.08;
-const WAVE_TURN = 0.25;
-const WAVE_LIGHT = 0.28;
-const WAVE_SPEED = 0.006;
 // The spiral mask: pale red lacquer with black carved grooves, lit from the top left. Never orange.
 const LACQUER_LIGHT = "#F2A196";
 const LACQUER_MID = "#D25A52";
@@ -1963,8 +1951,7 @@ function resetVortex() {
   vortexEye = null;
   vortexMasked = false;
   vortexSampleMs = -Infinity;
-  vortexRoomPixels = null;
-  vortexRoomSource = null;
+  vortexT0 = null;
 }
 
 // The face oval, the eye and the right cheek in canvas pixels, kept for the frames that run no face model.
@@ -2101,125 +2088,12 @@ function drawSpiralMask(g: OffscreenCanvasRenderingContext2D, scale: number, alp
   g.restore();
 }
 
-// Twirls the room and the person on a small grid: the room winds about the eye, the person twists into ribbons
-// that are pulled into it and darken. Same maths as twirl() and ribbonAlpha(), inlined for the per-pixel loop.
-function vortexGrid(frame: VideoFrame, t: number, step: VortexStep, pivot: Pivot, withPerson: boolean) {
-  const { width, height } = canvas;
-  const gw = vortexLite ? VORTEX_GRID_LITE : VORTEX_GRID;
-  const gh = Math.round((gw * height) / width);
-  const scale = gw / width;
-  const cx = pivot.x * scale;
-  const cy = pivot.y * scale;
-  const diag = Math.hypot(gw, gh);
-  sizeTo(vortexPerson, gw, gh);
-  sizeTo(vortexOut, gw, gh);
-  let room: Uint8ClampedArray | null = null;
-  if (step.swirl > 0) {
-    // The plate is still: rebuild its small copy only when its colour or the grid changes.
-    const source = hasPlate() ? matchedPlate() : null;
-    if (!vortexRoomPixels || vortexRoom.width !== gw || vortexRoom.height !== gh || vortexRoomSource !== source || vortexRoomAtMs !== matchedAtMs) {
-      sizeTo(vortexRoom, gw, gh);
-      if (source) vortexRoomCtx.drawImage(source, 0, 0, gw, gh);
-      else vortexRoomCtx.fillRect(0, 0, gw, gh);
-      vortexRoomPixels = vortexRoomCtx.getImageData(0, 0, gw, gh).data;
-      vortexRoomSource = source;
-      vortexRoomAtMs = matchedAtMs;
-    }
-    room = vortexRoomPixels;
-  }
-  let person: Uint8ClampedArray | null = null;
-  if (withPerson) {
-    vortexPersonCtx.globalCompositeOperation = "copy";
-    vortexPersonCtx.drawImage(frame, 0, 0, gw, gh);
-    vortexPersonCtx.globalCompositeOperation = "destination-in";
-    vortexPersonCtx.drawImage(cutMask, 0, 0, gw, gh);
-    vortexPersonCtx.globalCompositeOperation = "source-over";
-    drawSpiralMask(vortexPersonCtx, scale, step.mask);
-    person = vortexPersonCtx.getImageData(0, 0, gw, gh).data;
-  }
-  if (vortexPixels?.length !== gw * gh * 4) vortexPixels = new Uint8ClampedArray(gw * gh * 4);
-  const out = vortexPixels;
-  const roomR = ROOM_SWIRL_R * diag;
-  const roomTurn = ROOM_SWIRL_TURN * step.swirl;
-  // Fading the swirled copy in with the swirl, so it does not pop off over the sharp plate when the swirl ends.
-  const roomAlpha = Math.min(1, 4 * step.swirl);
-  const waveK = (2 * Math.PI) / (WAVE_LENGTH * diag);
-  const wavePhase = t * WAVE_SPEED;
-  const waveTurn = WAVE_TURN * step.swirl;
-  const waveLight = WAVE_LIGHT * step.swirl;
-  const personR = PERSON_SWIRL_R * diag;
-  const personTurn = 4 * Math.PI * step.twist;
-  const pinch = PERSON_PINCH * step.twist;
-  const ribbons = step.ribbons;
-  const shade = 1 - PERSON_DARK * step.dark;
-  for (let y = 0; y < gh; y++) {
-    for (let x = 0; x < gw; x++) {
-      const o = (y * gw + x) * 4;
-      const dx = x - cx;
-      const dy = y - cy;
-      const r = Math.sqrt(dx * dx + dy * dy);
-      let red = 0, green = 0, blue = 0, a = 0;
-      if (room && r < roomR) {
-        let sx = x, sy = y;
-        const near = 1 - r / roomR;
-        // The wave: the twist ripples with the radius, so the room bends in rings that wind with it.
-        const ripple = Math.sin(r * waveK - wavePhase);
-        if (r > 0) {
-          const turn = (roomTurn + waveTurn * ripple) * near * near;
-          const cos = Math.cos(turn), sin = Math.sin(turn);
-          sx = Math.round(cx + dx * cos - dy * sin);
-          sy = Math.round(cy + dx * sin + dy * cos);
-        }
-        if (sx >= 0 && sy >= 0 && sx < gw && sy < gh) {
-          const i = (sy * gw + sx) * 4;
-          // Pale translucent bands on the spiral, so the wave shows even on a plain wall.
-          const band = Math.sin(r * waveK * 0.5 + 2 * Math.atan2(dy, dx) - wavePhase);
-          const light = band > 0 ? waveLight * near * band * band : 0;
-          red = room[i] + (255 - room[i]) * light;
-          green = room[i + 1] + (255 - room[i + 1]) * light;
-          blue = room[i + 2] + (255 - room[i + 2]) * light;
-          a = near * roomAlpha;
-        }
-      }
-      if (person) {
-        let sx = x, sy = y;
-        if (personTurn > 0 && r > 0 && r < personR) {
-          const f = (1 - r / personR) ** 2;
-          const k = 1 + (pinch * f) / (1 - pinch);
-          const cos = Math.cos(personTurn * f), sin = Math.sin(personTurn * f);
-          sx = Math.round(cx + (dx * cos - dy * sin) * k);
-          sy = Math.round(cy + (dx * sin + dy * cos) * k);
-        }
-        if (sx >= 0 && sy >= 0 && sx < gw && sy < gh) {
-          const i = (sy * gw + sx) * 4;
-          let pa = person[i + 3] / 255;
-          if (pa > 0 && ribbons > 0) pa *= ribbonAlpha(dx, dy, ribbons);
-          if (pa > 0) {
-            // Person over room, both straight alpha.
-            const total = pa + a * (1 - pa);
-            red = (person[i] * shade * pa + red * a * (1 - pa)) / total;
-            green = (person[i + 1] * shade * pa + green * a * (1 - pa)) / total;
-            blue = (person[i + 2] * shade * pa + blue * a * (1 - pa)) / total;
-            a = total;
-          }
-        }
-      }
-      out[o] = red;
-      out[o + 1] = green;
-      out[o + 2] = blue;
-      out[o + 3] = a * 255;
-    }
-  }
-  vortexOutCtx.putImageData(new ImageData(out, gw, gh), 0, 0);
-  return vortexOut;
-}
-
 // Ragged smoky ribbons and fine hatch lines whirling round the eye.
-function drawWind(c: Pivot, t: number, level: number, diag: number) {
+function drawWind(g: OffscreenCanvasRenderingContext2D, c: Pivot, t: number, level: number, diag: number) {
   const spin = t * WIND_SPIN;
   const at = (r: number, a: number) => ({ x: c.x + r * Math.cos(a), y: c.y + r * Math.sin(a) });
-  ctx.save();
-  ctx.lineCap = "round";
+  g.save();
+  g.lineCap = "round";
   for (let k = 0; k < WIND_RIBBONS; k++) {
     const phase = (k * 2 * Math.PI) / WIND_RIBBONS + spin * (1 + 0.15 * (k % 2));
     const r0 = (0.04 + 0.03 * (k % 2)) * diag;
@@ -2239,43 +2113,52 @@ function drawWind(c: Pivot, t: number, level: number, diag: number) {
       outer.push(at(r + w * (0.5 + 0.5 * jagOut), a));
       inner.push(at(r - w * (0.5 + 0.4 * jagIn), a));
     }
-    ctx.globalAlpha = level;
-    ctx.fillStyle = `rgba(${WIND_FILL}, 0.62)`;
-    ctx.beginPath();
-    outer.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-    for (let i = inner.length - 1; i >= 0; i--) ctx.lineTo(inner[i].x, inner[i].y);
-    ctx.closePath();
-    ctx.fill();
+    g.globalAlpha = level;
+    // Shaded like smoke lit from outside: dark near the eye, paler toward the rim, a faint light outer edge.
+    const shade = g.createRadialGradient(c.x, c.y, r0, c.x, c.y, r1 + thick);
+    shade.addColorStop(0, `rgba(${WIND_DEEP}, 0.78)`);
+    shade.addColorStop(1, `rgba(${WIND_PALE}, 0.5)`);
+    g.fillStyle = shade;
+    const ribbon = new Path2D();
+    outer.forEach((p, i) => (i ? ribbon.lineTo(p.x, p.y) : ribbon.moveTo(p.x, p.y)));
+    for (let i = inner.length - 1; i >= 0; i--) ribbon.lineTo(inner[i].x, inner[i].y);
+    ribbon.closePath();
+    g.fill(ribbon);
+    const rim = new Path2D();
+    outer.forEach((p, i) => (i ? rim.lineTo(p.x, p.y) : rim.moveTo(p.x, p.y)));
+    g.strokeStyle = `rgba(${WIND_RIM}, 0.18)`;
+    g.lineWidth = Math.max(1, 0.0015 * diag);
+    g.stroke(rim);
     // Fibres trailing past the ribbon's tail, like streaks of blown dust.
-    ctx.strokeStyle = `rgba(${WIND_FIBRE}, 0.55)`;
+    g.strokeStyle = `rgba(${WIND_FIBRE}, 0.55)`;
     for (const f of [-0.5, 0.6]) {
-      ctx.lineWidth = Math.max(1, 0.0015 * diag);
-      ctx.beginPath();
+      g.lineWidth = Math.max(1, 0.0015 * diag);
+      g.beginPath();
       for (let i = 0; i <= WIND_STEPS; i++) {
         const u = 0.15 + (i / WIND_STEPS) * (1.0 + 0.1 * f);
         const r = r0 + (r1 - r0) * u + f * thick * 0.5;
         const p = at(r, phase + span * u);
-        if (i) ctx.lineTo(p.x, p.y);
-        else ctx.moveTo(p.x, p.y);
+        if (i) g.lineTo(p.x, p.y);
+        else g.moveTo(p.x, p.y);
       }
-      ctx.stroke();
+      g.stroke();
     }
   }
   // Fine hatch ticks on a ring, drawn over a little more than half of it.
-  ctx.strokeStyle = `rgba(${WIND_FIBRE}, 0.35)`;
-  ctx.lineWidth = Math.max(1, 0.001 * diag);
+  g.strokeStyle = `rgba(${WIND_FIBRE}, 0.35)`;
+  g.lineWidth = Math.max(1, 0.001 * diag);
   const ring = 0.36 * diag;
-  ctx.beginPath();
+  g.beginPath();
   for (let i = 0; i < HATCH_TICKS; i++) {
     const a = -spin * 0.6 + (i / HATCH_TICKS) * 1.2 * Math.PI;
     const len = (0.02 + 0.015 * Math.abs(Math.sin(i * 2.3))) * diag;
     const p = at(ring, a);
     const q = at(ring + len, a + 0.04);
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(q.x, q.y);
+    g.moveTo(p.x, p.y);
+    g.lineTo(q.x, q.y);
   }
-  ctx.stroke();
-  ctx.restore();
+  g.stroke();
+  g.restore();
 }
 
 // The person is masked, then twisted into a vortex about the left eye and sucked into a dark dot as ink lines
@@ -2316,45 +2199,74 @@ function drawVortex(frame: VideoFrame, t: number, step: VortexStep) {
   const pivot = vortexPivot ?? { x: width / 2, y: PIVOT_HEAD * height, radius: PIVOT_FALLBACK * height };
   // The mask sits on the live face while the live frame shows; under the room it rides the twisted person.
   if (step.plate < 1) drawSpiralMask(ctx, 1, step.mask);
-  let warped = false;
   if (step.plate > 0) {
     ctx.save();
     ctx.globalAlpha = step.plate;
     ctx.fillStyle = "#000";
     if (hasPlate()) ctx.drawImage(matchedPlate(), 0, 0, width, height);
     else ctx.fillRect(0, 0, width, height);
-    // A frame the segmenter returned no mask for reuses the last one, so the person does not flicker out.
-    const person = withPerson && vortexMasked;
-    if (step.swirl > 0 || person) {
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(vortexGrid(frame, t, step, pivot, person), 0, 0, width, height);
-      warped = true;
-    }
     ctx.restore();
+  }
+  // GL: the warp, then the ink, wind and eye on their own layer over it. 2D: the plate alone, the overlay on ctx.
+  // A frame the segmenter returned no mask for reuses the last one, so the person does not flicker out.
+  const person = compositor !== null && step.plate > 0 && withPerson && vortexMasked;
+  const warp = compositor !== null && step.plate > 0 && step.swirl > 0;
+  const overlay = step.lines > 0 || step.blades > 0 || step.dot > 0;
+  let g = ctx;
+  if (compositor && overlay) {
+    sizeTo(vortexOver, width, height);
+    vortexOverCtx.clearRect(0, 0, width, height);
+    g = vortexOverCtx;
   }
   const diag = Math.hypot(width, height);
   const dotR = INK_FROM * pivot.radius;
-  ctx.save();
+  g.save();
   if (step.lines > 0) {
-    ctx.globalAlpha = step.lines;
-    ctx.strokeStyle = "rgba(20, 20, 24, 0.5)";
-    ctx.lineCap = "round";
-    ctx.lineWidth = Math.max(1, 0.0025 * height);
+    g.globalAlpha = step.lines;
+    g.strokeStyle = "rgba(20, 20, 24, 0.5)";
+    g.lineCap = "round";
+    g.lineWidth = Math.max(1, 0.0025 * height);
     for (let k = 0; k < INK_ARMS; k++) {
-      ctx.beginPath();
-      spiralPoints(pivot, dotR, INK_REACH * diag, INK_TURNS, 60, (k * 2 * Math.PI) / INK_ARMS + t * INK_SPIN).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-      ctx.stroke();
+      g.beginPath();
+      spiralPoints(pivot, dotR, INK_REACH * diag, INK_TURNS, 60, (k * 2 * Math.PI) / INK_ARMS + t * INK_SPIN).forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+      g.stroke();
     }
   }
-  if (step.blades > 0) drawWind(pivot, t, step.blades, diag);
+  if (step.blades > 0) drawWind(g, pivot, t, step.blades, diag);
+  const eyeR = EYE_IN_HOLE * MASK_HOLE * pivot.radius;
   if (step.dot > 0) {
     // The eye stays at the heart of the vortex, over the twisted person, until they are gone.
-    const r = EYE_IN_HOLE * MASK_HOLE * pivot.radius;
-    drawSharingan({ x: pivot.x, y: pivot.y, radius: r, alpha: step.dot, contour: ovalContour(pivot, 0.95 * MASK_HOLE * pivot.radius, 0.76 * MASK_HOLE * pivot.radius) }, vortexSpin, 1);
+    drawSharingan({ x: pivot.x, y: pivot.y, radius: eyeR, alpha: step.dot, contour: ovalContour(pivot, 0.95 * MASK_HOLE * pivot.radius, 0.76 * MASK_HOLE * pivot.radius) }, vortexSpin, 1, g);
+    glowDisc(pivot.x, pivot.y, 0.5 * eyeR, "255, 200, 190", 0.6 * step.dot);
   }
-  ctx.restore();
-  // Only the warp frames count toward the lite switch: the mask-only and room-only frames cost next to nothing.
-  if (warped) vortexMs.push(performance.now() - start);
+  g.restore();
+  if (compositor && (person || warp || overlay)) {
+    if (person) {
+      sizeTo(vortexPerson, width, height);
+      vortexPersonCtx.globalCompositeOperation = "copy";
+      vortexPersonCtx.drawImage(frame, 0, 0, width, height);
+      vortexPersonCtx.globalCompositeOperation = "destination-in";
+      vortexPersonCtx.imageSmoothingEnabled = true;
+      vortexPersonCtx.drawImage(cutMask, 0, 0, width, height);
+      vortexPersonCtx.globalCompositeOperation = "source-over";
+      drawSpiralMask(vortexPersonCtx, 1, step.mask);
+    }
+    const room = warp ? (hasPlate() ? matchedPlate() : vortexBlack) : null;
+    vortexT0 ??= t;
+    compositor.vortex({
+      room,
+      roomKey: matchedAtMs,
+      person: person ? vortexPerson : null,
+      over: overlay ? vortexOver : null,
+      params: vortexParams(step, t, width, height),
+      pivot,
+      dotRadius: eyeR,
+      plate: step.plate,
+      tMs: t - vortexT0,
+    });
+    vortexFrame = true;
+  }
+  if (person || warp) vortexMs.push(performance.now() - start);
 }
 
 function resetDustCube() {
@@ -3494,7 +3406,9 @@ function present() {
   const queued = compositor?.queued ?? 0;
   const emissive = glowFrame;
   glowFrame = false;
-  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0 });
+  const warp = vortexFrame;
+  vortexFrame = false;
+  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp });
   const uploadMs = matteUploadMs;
   matteFrame = false;
   matteUploadMs = 0;
@@ -3592,10 +3506,6 @@ function report(t: number) {
     if (!dustLite && dustMs.length && Number(avg(dustMs)) > DUST_LITE_MS) {
       dustLite = true;
       log(`dust cube over ${DUST_LITE_MS} ms a frame: fewer motes, no edge glow`);
-    }
-    if (!vortexLite && vortexMs.length && Number(avg(vortexMs)) > VORTEX_LITE_MS) {
-      vortexLite = true;
-      log(`vortex over ${VORTEX_LITE_MS} ms a frame: coarser warp grid`);
     }
     if (!reaperLite && reaperMs.length && Number(avg(reaperMs)) > REAPER_LITE_MS) {
       reaperLite = true;
