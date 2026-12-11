@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { guidedCoefficients, guidedUpsample, lumaOf } from "../src/core/guidedMask";
+
+const alphaAt = (rgba: Uint8ClampedArray, width: number, x: number, y: number) => rgba[(y * width + x) * 4 + 3] / 255;
+const filled = (n: number, v: number) => new Float32Array(n).fill(v);
+
+describe("lumaOf", () => {
+  it("weighs red, green and blue as Rec. 601", () => {
+    const luma = lumaOf(new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 255, 0, 255, 0, 255]));
+    expect(luma[0]).toBeCloseTo(1, 5);
+    expect(luma[1]).toBe(0);
+    expect(luma[2]).toBeCloseTo(0.587, 5);
+  });
+});
+
+describe("guidedCoefficients", () => {
+  it("gives A 0 and B the mask on a flat image", () => {
+    const coef = guidedCoefficients(filled(64, 0.3), filled(64, 0.5), 8, 8);
+    for (let i = 0; i < 64; i++) {
+      expect(coef[i * 2]).toBeCloseTo(0, 5);
+      expect(coef[i * 2 + 1]).toBeCloseTo(0.3, 5);
+    }
+  });
+});
+
+describe("guidedUpsample", () => {
+  const luma = Float32Array.from({ length: 64 }, (_, i) => (i % 8) / 7);
+
+  it("keeps an empty mask empty and a full mask full", () => {
+    const empty = guidedUpsample(guidedCoefficients(filled(64, 0), luma, 8, 8), 8, 8, luma, 8, 8);
+    const full = guidedUpsample(guidedCoefficients(filled(64, 1), luma, 8, 8), 8, 8, luma, 8, 8);
+    for (let i = 0; i < 64; i++) {
+      expect(empty[i * 4 + 3]).toBe(0);
+      expect(full[i * 4 + 3]).toBe(255);
+      expect(full[i * 4]).toBe(255);
+    }
+  });
+
+  it("moves a soft mask edge onto the luma edge", () => {
+    const width = 16;
+    const height = 4;
+    // Ramp from 1 at column 3 to 0 at column 10: plain upscaling crosses 0.5 at column 6.5.
+    const mask = Float32Array.from({ length: width * height }, (_, i) => Math.min(1, Math.max(0, 1 - ((i % width) - 3) / 7)));
+    const step = Float32Array.from({ length: width * height }, (_, i) => (i % width < 8 ? 1 : 0));
+    const out = guidedUpsample(guidedCoefficients(mask, step, width, height), width, height, step, width, height);
+    const a7 = alphaAt(out, width, 7, 1);
+    const a8 = alphaAt(out, width, 8, 1);
+    expect(a7).toBeGreaterThan(0.5);
+    expect(a8).toBeLessThan(0.5);
+    expect(a7 - a8).toBeGreaterThan(0.3);
+  });
+
+  it("keeps a flat field flat when scaling 2 x 2 coefficients to 4 x 4", () => {
+    const coef = guidedCoefficients(filled(4, 0.6), filled(4, 0.4), 2, 2);
+    const out = guidedUpsample(coef, 2, 2, filled(16, 0.4), 4, 4);
+    expect(out.length).toBe(64);
+    for (let i = 0; i < 16; i++) expect(out[i * 4 + 3]).toBe(Math.round(0.6 * 255));
+  });
+
+  it("works on a 1 x 1 mask", () => {
+    const out = guidedUpsample(guidedCoefficients(filled(1, 0.7), filled(1, 0.2), 1, 1), 1, 1, filled(1, 0.2), 1, 1);
+    expect(out[3]).toBe(Math.round(0.7 * 255));
+  });
+});
