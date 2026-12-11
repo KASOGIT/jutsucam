@@ -33,6 +33,7 @@ import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
 import { CROW_FLOATS, createCompositor, type Compositor } from "./compositor";
 import { compositePlan } from "../core/compositePlan";
+import { emissiveSize, IDENTITY_LEVELS, levels, smoothLevels, type Levels } from "../core/post";
 
 const canvas = new OffscreenCanvas(1, 1);
 // Buffer transport reads the pixels back every frame.
@@ -138,6 +139,18 @@ let maskPixels: Uint8ClampedArray<ArrayBuffer> | undefined;
 const SEG_WIDTH = 256;
 const segInput = new OffscreenCanvas(SEG_WIDTH, 144);
 const segInputCtx = segInput.getContext("2d")!;
+// The camera's black and white levels, read from a 64 x 36 copy of the segmenter input every 250 ms;
+// the synthetic layers take them (G3 stage 3 grade).
+const levelsInput = new OffscreenCanvas(64, 36);
+const levelsInputCtx = levelsInput.getContext("2d", { willReadFrequently: true })!;
+const LEVELS_EVERY_MS = 250;
+let levelsReadMs = -Infinity;
+let levelsTarget: Levels = IDENTITY_LEVELS;
+let cameraLevels: Levels = IDENTITY_LEVELS;
+// Glow sources for the bloom: the emitters draw their bright cores here too, at half size.
+let glowCanvas: OffscreenCanvas | null = null;
+let glowCtx: OffscreenCanvasRenderingContext2D | null = null;
+let glowFrame = false;
 // A CPU copy of the segmenter input, read back at most every 250 ms to match the plate to the live camera.
 const gainInput = new OffscreenCanvas(1, 1);
 const gainInputCtx = gainInput.getContext("2d", { willReadFrequently: true })!;
@@ -628,12 +641,18 @@ function drawBlade(t: number, step: BladeStep, hands: NormalizedLandmark[][], ge
     ctx.arc(anchor.x, anchor.y, radius, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+    glowDisc(anchor.x, anchor.y, radius * 0.5, "200, 230, 255", flicker);
   }
   if (cfg.sparks) drawSparks(anchor, t, step.power);
 }
 
 function drawArcs(anchor: Anchor, t: number, power: number) {
   const arcs = handArcs({ ...anchor, r: anchor.r * (0.5 + 0.5 * power) }, Math.floor(t / ARC_RESEED_MS));
+  const path = new Path2D();
+  for (const arc of arcs) {
+    path.moveTo(arc[0].x, arc[0].y);
+    for (let i = 1; i < arc.length; i++) path.lineTo(arc[i].x, arc[i].y);
+  }
   ctx.lineJoin = "round";
   for (const [width, color] of [
     [anchor.r * 0.22, "rgba(70, 150, 255, 0.35)"],
@@ -641,12 +660,15 @@ function drawArcs(anchor: Anchor, t: number, power: number) {
   ] as const) {
     ctx.lineWidth = Math.max(1, width);
     ctx.strokeStyle = color;
-    ctx.beginPath();
-    for (const arc of arcs) {
-      ctx.moveTo(arc[0].x, arc[0].y);
-      for (let i = 1; i < arc.length; i++) ctx.lineTo(arc[i].x, arc[i].y);
-    }
-    ctx.stroke();
+    ctx.stroke(path);
+  }
+  // The white core glows, not its blue halo.
+  const g = glow();
+  if (g) {
+    g.lineJoin = "round";
+    g.lineWidth = Math.max(1, anchor.r * 0.06);
+    g.strokeStyle = "rgba(235, 245, 255, 0.95)";
+    g.stroke(path);
   }
 }
 
@@ -659,12 +681,17 @@ function drawSparks(anchor: Anchor | null, t: number, power: number) {
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
   const alive: typeof sparks = [];
+  const g = glow();
   for (const s of sparks) {
     const f = sparkFrame(s.spark, t - s.born);
     if (!f) continue;
     alive.push(s);
     ctx.fillStyle = `rgba(190, 225, 255, ${f.alpha})`;
     ctx.fillRect(f.x - 2, f.y - 2, 4, 4);
+    if (g) {
+      g.fillStyle = ctx.fillStyle;
+      g.fillRect(f.x - 2, f.y - 2, 4, 4);
+    }
   }
   sparks = alive;
   ctx.restore();
@@ -731,6 +758,8 @@ function drawLightning(p: number, w: number, h: number) {
     // A fork shows once the bolt has passed the point it leaves from.
     for (const branch of bolt.branches) if (branch.from < shown - 1) paths.push(branch.points);
   }
+  const path = new Path2D();
+  for (const line of paths) line.forEach((pt, i) => (i ? path.lineTo(pt.x, pt.y) : path.moveTo(pt.x, pt.y)));
   ctx.save();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -742,11 +771,18 @@ function drawLightning(p: number, w: number, h: number) {
   ] as const) {
     ctx.lineWidth = width;
     ctx.strokeStyle = color;
-    ctx.beginPath();
-    for (const path of paths) path.forEach((pt, i) => (i ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y)));
-    ctx.stroke();
+    ctx.stroke(path);
   }
   ctx.restore();
+  // The inner purple glow is the source; the wide one is already a halo.
+  const g = glow();
+  if (g) {
+    g.lineJoin = "round";
+    g.lineCap = "round";
+    g.lineWidth = h * 0.007;
+    g.strokeStyle = `rgba(185, 110, 255, ${0.6 * alpha})`;
+    g.stroke(path);
+  }
 }
 
 // Feathers first, so the crows fly over them.
@@ -807,7 +843,10 @@ function eyeGlow(frame: VideoFrame, t: number, effect: Effect) {
   const angle = tomoeSpin.update(t, spinRate(glow, morph));
   drawIrisGlow(landmarks, glow, RED_EYE);
   const eyes = sharinganEyes(landmarks, canvas.width, canvas.height, glow);
-  for (const eye of eyes) drawSharingan(eye, angle, morph);
+  for (const eye of eyes) {
+    drawSharingan(eye, angle, morph);
+    glowDisc(eye.x, eye.y, eye.radius * 0.8, "255, 40, 30", 0.7 * eye.alpha);
+  }
   if (flare > 0) for (const eye of eyes) drawFlare(eye, flare);
 }
 
@@ -837,6 +876,19 @@ function drawFlare(eye: SharinganEye, flare: number) {
     ctx.moveTo(x - dx, y - dy);
     ctx.lineTo(x + dx, y + dy);
     ctx.stroke();
+    const g = glow();
+    if (g) {
+      const tap = g.createLinearGradient(x - dx, y - dy, x + dx, y + dy);
+      tap.addColorStop(0, "rgba(255, 60, 40, 0)");
+      tap.addColorStop(0.5, `rgba(255, 110, 90, ${a})`);
+      tap.addColorStop(1, "rgba(255, 60, 40, 0)");
+      g.lineWidth = Math.max(1, r * 0.12);
+      g.strokeStyle = tap;
+      g.beginPath();
+      g.moveTo(x - dx, y - dy);
+      g.lineTo(x + dx, y + dy);
+      g.stroke();
+    }
   }
   ctx.restore();
 }
@@ -925,6 +977,12 @@ function segmentMask(frame: VideoFrame, t: number, use: (confidence: Float32Arra
     return;
   }
   segInputCtx.drawImage(frame, 0, 0, SEG_WIDTH, height);
+  const now = performance.now();
+  if (compositor && now - levelsReadMs >= LEVELS_EVERY_MS) {
+    levelsReadMs = now;
+    levelsInputCtx.drawImage(segInput, 0, 0, levelsInput.width, levelsInput.height);
+    levelsTarget = levels(levelsInputCtx.getImageData(0, 0, levelsInput.width, levelsInput.height).data);
+  }
   segmenter!.segmentForVideo(segInput, t, (result) => {
     const mask = result.confidenceMasks?.[0];
     if (!mask) {
@@ -1634,23 +1692,29 @@ function drawSoul(t: number, state: VanishState, chest: Point, veil: Point, hw: 
     const turns = 2;
     const n = 40;
     for (const phase of [0, Math.PI]) {
-      const band = (width_: number, style: string) => {
-        ctx.lineWidth = width_;
-        ctx.strokeStyle = style;
-        ctx.beginPath();
-        for (let i = 0; i <= n; i++) {
-          const u = i / n;
-          const amp = hw * 0.35 * Math.sin(Math.PI * u) + hw * 0.08;
-          const off = amp * Math.sin(u * turns * Math.PI * 2 + phase - t * 0.008);
-          const x = from.x + (p.x - from.x) * u + nx * off;
-          const y = from.y + (p.y - from.y) * u + ny * off;
-          if (i) ctx.lineTo(x, y);
-          else ctx.moveTo(x, y);
-        }
-        ctx.stroke();
-      };
-      band(hw * 0.25, `rgba(${SOUL_BLUE}, ${0.25 * alpha})`);
-      band(Math.max(1.5, hw * 0.06), `rgba(${STREAM_CORE}, ${alpha})`);
+      const path = new Path2D();
+      for (let i = 0; i <= n; i++) {
+        const u = i / n;
+        const amp = hw * 0.35 * Math.sin(Math.PI * u) + hw * 0.08;
+        const off = amp * Math.sin(u * turns * Math.PI * 2 + phase - t * 0.008);
+        const x = from.x + (p.x - from.x) * u + nx * off;
+        const y = from.y + (p.y - from.y) * u + ny * off;
+        if (i) path.lineTo(x, y);
+        else path.moveTo(x, y);
+      }
+      ctx.lineWidth = hw * 0.25;
+      ctx.strokeStyle = `rgba(${SOUL_BLUE}, ${0.25 * alpha})`;
+      ctx.stroke(path);
+      ctx.lineWidth = Math.max(1.5, hw * 0.06);
+      ctx.strokeStyle = `rgba(${STREAM_CORE}, ${alpha})`;
+      ctx.stroke(path);
+      const g = glow();
+      if (g) {
+        g.lineCap = "round";
+        g.lineWidth = ctx.lineWidth;
+        g.strokeStyle = ctx.strokeStyle;
+        g.stroke(path);
+      }
     }
   }
   const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, hw * 2);
@@ -1659,6 +1723,7 @@ function drawSoul(t: number, state: VanishState, chest: Point, veil: Point, hw: 
   halo.addColorStop(1, `rgba(${SOUL_BLUE}, 0)`);
   ctx.fillStyle = halo;
   ctx.fillRect(p.x - hw * 2, p.y - hw * 2, hw * 4, hw * 4);
+  glowDisc(p.x, p.y, hw * 0.5, STREAM_CORE, 0.6 * alpha);
   if (masked) {
     // Scaled about its own chest, which rides the soul's path: a wide deep-blue cloud, then a white-hot core.
     const scale = 0.7;
@@ -2416,7 +2481,7 @@ function drawMotes(clockMs: number, level: number) {
 }
 
 // The glass: faint pale faces, thin bright pink-white edges, and a white core.
-function drawGlassCube(at: Anchor, alpha: number, core: number, glow: boolean) {
+function drawGlassCube(at: Anchor, alpha: number, core: number, pinkGlow: boolean) {
   const v = cubeVertices(at, cubeSpin);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
@@ -2431,17 +2496,24 @@ function drawGlassCube(at: Anchor, alpha: number, core: number, glow: boolean) {
   ctx.strokeStyle = `rgba(${GLASS_EDGE}, 0.95)`;
   ctx.lineWidth = Math.max(1.5, Math.min(4, at.r * 0.03));
   // The pink glow only in the hands: across the frame it costs too much on the CPU canvas.
-  if (!dustLite && glow) {
+  if (!dustLite && pinkGlow) {
     ctx.shadowColor = GLASS_GLOW;
     ctx.shadowBlur = Math.min(GLOW_MAX, at.r * 0.3);
   }
-  ctx.beginPath();
+  const edges = new Path2D();
   for (const [a, b] of CUBE_EDGES) {
-    ctx.moveTo(v[a].x, v[a].y);
-    ctx.lineTo(v[b].x, v[b].y);
+    edges.moveTo(v[a].x, v[a].y);
+    edges.lineTo(v[b].x, v[b].y);
   }
-  ctx.stroke();
+  ctx.stroke(edges);
   ctx.shadowBlur = 0;
+  const g = glow();
+  if (g) {
+    g.globalAlpha = alpha;
+    g.lineWidth = ctx.lineWidth;
+    g.strokeStyle = `rgba(${GLASS_EDGE}, 0.95)`;
+    g.stroke(edges);
+  }
   if (core > 0) {
     const r = Math.max(1, at.r * 0.75 * core);
     const glow = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, r);
@@ -2450,6 +2522,7 @@ function drawGlassCube(at: Anchor, alpha: number, core: number, glow: boolean) {
     glow.addColorStop(1, `rgba(${GLASS_FACE}, 0)`);
     ctx.fillStyle = glow;
     ctx.fillRect(at.x - r, at.y - r, r * 2, r * 2);
+    glowDisc(at.x, at.y, r * 0.5, "255, 255, 255", alpha);
   }
   ctx.restore();
 }
@@ -2874,6 +2947,7 @@ function drawFireCharge(origin: Anchor, t: number, charge: number) {
   ctx.beginPath();
   ctx.arc(origin.x, origin.y, radius, 0, Math.PI * 2);
   ctx.fill();
+  glowDisc(origin.x, origin.y, radius * 0.4, "255, 220, 150", 0.9 * charge * flicker);
   if (t - lastEmberMs < EMBER_EVERY_MS) return;
   lastEmberMs = t;
   const angle = Math.random() * Math.PI * 2;
@@ -2885,12 +2959,17 @@ function drawEmbers(t: number) {
   if (!embers.length) return;
   ctx.globalCompositeOperation = "lighter";
   const alive: typeof embers = [];
+  const g = glow();
   for (const e of embers) {
     const f = emberFrame(e.ember, t - e.born);
     if (!f) continue;
     alive.push(e);
     ctx.fillStyle = `rgba(255, 170, 60, ${f.alpha})`;
     ctx.fillRect(f.x - 2, f.y - 2, 4, 4);
+    if (g) {
+      g.fillStyle = ctx.fillStyle;
+      g.fillRect(f.x - 2, f.y - 2, 4, 4);
+    }
   }
   embers = alive;
 }
@@ -2924,6 +3003,7 @@ function drawFire(ball: Anchor, t: number, alpha: number) {
   ctx.beginPath();
   ctx.arc(ball.x, ball.y, ball.r * 0.45, 0, Math.PI * 2);
   ctx.fill();
+  glowDisc(ball.x, ball.y, ball.r * 0.45, "255, 240, 200", 0.8 * alpha * flicker);
 }
 
 function flameBlob(): OffscreenCanvas {
@@ -3366,11 +3446,49 @@ function draw(frame: VideoFrame, t: number) {
   if (settings.debugOverlay) drawDebug(state, sealed, effect);
 }
 
+// The emissive canvas for this frame, cleared on the first call, or null when there is no bloom. Each
+// call hands it back scaled to the frame's coordinates, drawing "lighter", with no shadow.
+function glow(): OffscreenCanvasRenderingContext2D | null {
+  if (!compositor?.bloomReady) return null;
+  const size = emissiveSize(canvas.width, canvas.height);
+  if (!glowCanvas || glowCanvas.width !== size.width || glowCanvas.height !== size.height) {
+    glowCanvas = new OffscreenCanvas(size.width, size.height);
+    glowCtx = glowCanvas.getContext("2d", { alpha: false })!;
+    glowFrame = false;
+  }
+  const g = glowCtx!;
+  g.globalAlpha = 1;
+  g.shadowBlur = 0;
+  if (!glowFrame) {
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = "source-over";
+    g.fillStyle = "#000";
+    g.fillRect(0, 0, size.width, size.height);
+    glowFrame = true;
+  }
+  g.setTransform(size.width / canvas.width, 0, 0, size.height / canvas.height, 0, 0);
+  g.globalCompositeOperation = "lighter";
+  return g;
+}
+
+// A soft bright spot on the emissive canvas: the core of a light the 2D canvas draws with its halo.
+function glowDisc(x: number, y: number, r: number, rgb: string, alpha: number) {
+  const g = glow();
+  if (!g || r < 1 || alpha <= 0) return;
+  const disc = g.createRadialGradient(x, y, 0, x, y, r);
+  disc.addColorStop(0, `rgba(${rgb}, ${alpha})`);
+  disc.addColorStop(1, `rgba(${rgb}, 0)`);
+  g.fillStyle = disc;
+  g.fillRect(x - r, y - r, r * 2, r * 2);
+}
+
 // Hands the 2D canvas to the compositor, which puts the sprites on top. A lost context or no WebGL2
 // leaves the frame on the 2D canvas.
 function present() {
   const queued = compositor?.queued ?? 0;
-  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode });
+  const emissive = glowFrame;
+  glowFrame = false;
+  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive });
   const uploadMs = matteUploadMs;
   matteFrame = false;
   matteUploadMs = 0;
@@ -3379,10 +3497,13 @@ function present() {
   output = "2d";
   if (plan.output !== "gl" || !compositor) return;
   const start = performance.now();
+  cameraLevels = smoothLevels(cameraLevels, levelsTarget);
+  compositor.setLevels(cameraLevels);
   try {
-    if (compositor.present(canvas, plan)) {
+    if (compositor.present(canvas, plan, emissive ? glowCanvas : null)) {
       output = "gl";
       if (plan.base === "person" && !compositor.matteReady) log(`compositor: ${compositor.matteStatus}`);
+      if (plan.layers.includes("bloom") && !compositor.bloomReady) log(`compositor: ${compositor.bloomStatus}`);
     }
     else {
       // The loss event may not reach a worker canvas: give up here too, so the next session retries.

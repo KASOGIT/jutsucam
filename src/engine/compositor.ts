@@ -2,6 +2,7 @@ import { atlasCell, ATLAS_COLUMNS, crowFrontOutline, crowOutline, wingPose, type
 import type { CompositePlan } from "../core/compositePlan";
 import { guidedCoefficients, guidedUpsample } from "../core/guidedMask";
 import { WRAP_STRENGTH, wrapWidth } from "../core/matte";
+import { BLOOM_STRENGTH, bloomLevels, GRAIN_SD, grainAmplitude, IDENTITY_LEVELS, type Levels } from "../core/post";
 import { SMOKE_FRAME } from "../core/smoke";
 
 // The GL compositor owns the final frame: the 2D canvas, which holds the whole scene, is uploaded as
@@ -39,14 +40,69 @@ void main() {
   alpha = alphaFrame.x;
 }`;
 
+// Stage 3 post terms for synthetic pixels, uniform post = (black, white, grain amplitude, seed):
+// the camera's black and white levels, and signed grain that changes every frame.
+const POST = `
+precision highp int;
+uniform vec4 post;
+float grain(vec2 p) {
+  uvec2 q = uvec2(p);
+  uint h = q.x * 1973u + q.y * 9277u + uint(post.w) * 26699u;
+  h = (h ^ (h >> 13u)) * 1274126177u;
+  h ^= h >> 16u;
+  return (float(h & 65535u) / 65535.0 * 2.0 - 1.0) * post.z;
+}
+vec3 grade(vec3 c) { return post.x + c * (post.y - post.x); }`;
+
 const FRAGMENT = `#version 300 es
 precision mediump float;
 uniform sampler2D atlas;
 in vec2 uv;
 in float alpha;
 out vec4 color;
+${POST}
 void main() {
-  color = texture(atlas, uv) * alpha;
+  // Premultiplied: the levels and the grain scale with the sprite's own alpha.
+  vec4 c = texture(atlas, uv) * alpha;
+  color = vec4(post.x * c.a + c.rgb * (post.y - post.x) + grain(gl_FragCoord.xy) * c.a, c.a);
+}`;
+
+// Bloom: dual Kawase over the emissive canvas (row 0 at the top in every target). Down and up
+// passes sample in texels of their source; the last up pass adds the glow to the frame.
+const KAWASE_DOWN = `#version 300 es
+precision mediump float;
+uniform sampler2D src;
+uniform vec2 target;
+out vec4 color;
+void main() {
+  vec2 uv = gl_FragCoord.xy / target;
+  vec2 d = 1.0 / vec2(textureSize(src, 0));
+  color = (4.0 * texture(src, uv) + texture(src, uv - d) + texture(src, uv + d)
+    + texture(src, uv + vec2(d.x, -d.y)) + texture(src, uv - vec2(d.x, -d.y))) / 8.0;
+}`;
+
+const KAWASE_UP = `#version 300 es
+precision mediump float;
+uniform sampler2D src;
+uniform vec2 target;
+uniform float flip;
+uniform float strength;
+uniform float last;
+out vec4 color;
+${POST}
+void main() {
+  vec2 p = gl_FragCoord.xy;
+  // Into the frame, rows follow the base: flipped unless the buffer exit reads them bottom-up.
+  if (last > 0.0 && flip > 0.0) p.y = target.y - p.y;
+  vec2 uv = p / target;
+  vec2 d = 1.0 / vec2(textureSize(src, 0));
+  vec3 c = (texture(src, uv + vec2(-2.0 * d.x, 0.0)).rgb + texture(src, uv + vec2(2.0 * d.x, 0.0)).rgb
+    + texture(src, uv + vec2(0.0, -2.0 * d.y)).rgb + texture(src, uv + vec2(0.0, 2.0 * d.y)).rgb
+    + 2.0 * (texture(src, uv + d).rgb + texture(src, uv - d).rgb
+    + texture(src, uv + vec2(d.x, -d.y)).rgb + texture(src, uv - vec2(d.x, -d.y)).rgb)) / 12.0;
+  // Added light: the levels only scale it (a black offset would lift the whole frame).
+  if (last > 0.0) c = strength * (c * (post.y - post.x) + grain(gl_FragCoord.xy) * dot(c, vec3(0.299, 0.587, 0.114)));
+  color = vec4(c, 1.0);
 }`;
 
 // The base is a full-frame triangle copying the 2D canvas, row 0 at the top unless flipped.
@@ -129,6 +185,7 @@ uniform float wrapLod;
 uniform float wrapStrength;
 uniform float showAlpha;
 out vec4 color;
+${POST}
 void main() {
   ivec2 size = textureSize(camera, 0);
   ivec2 p = ivec2(gl_FragCoord.xy);
@@ -137,8 +194,8 @@ void main() {
   vec3 cam = texelFetch(camera, q, 0).rgb;
   vec4 k = texture(coef, uv);
   float alpha = clamp(k.x * dot(cam, vec3(0.299, 0.587, 0.114)) + k.y, k.z, k.w);
-  vec3 pic = textureLod(picture, uv, 0.0).rgb;
-  vec3 person = mix(cam, textureLod(picture, uv, wrapLod).rgb, wrapStrength * alpha * (1.0 - k.z));
+  vec3 pic = grade(textureLod(picture, uv, 0.0).rgb) + grain(gl_FragCoord.xy);
+  vec3 person = mix(cam, grade(textureLod(picture, uv, wrapLod).rgb), wrapStrength * alpha * (1.0 - k.z));
   color = showAlpha > 0.0 ? vec4(vec3(alpha), 1.0) : vec4(mix(pic, person, alpha), 1.0);
 }`;
 
@@ -282,6 +339,7 @@ export function createCompositor(onLost: () => void) {
   const baseProgram = link(gl, BASE_VERTEX, BASE_FRAGMENT);
   const baseFlip = gl.getUniformLocation(baseProgram, "flip");
   const baseSampler = gl.getUniformLocation(baseProgram, "base");
+  const spritePost = gl.getUniformLocation(spriteProgram, "post");
 
   const spriteVao = gl.createVertexArray();
   gl.bindVertexArray(spriteVao);
@@ -334,7 +392,7 @@ export function createCompositor(onLost: () => void) {
   const at = (program: WebGLProgram, names: string[]) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(program, n)]));
   const u1 = at(p1, ["mask", "guide"]);
   const u2 = at(p2, ["coef"]);
-  const u3 = at(p3, ["camera", "coef", "picture", "flip", "wrapLod", "wrapStrength", "showAlpha"]);
+  const u3 = at(p3, ["camera", "coef", "picture", "flip", "wrapLod", "wrapStrength", "showAlpha", "post"]);
   const maskTex = texture(gl, gl.NEAREST);
   const guideTex = texture(gl, gl.NEAREST);
   const pictureTex = texture(gl, gl.LINEAR_MIPMAP_LINEAR);
@@ -384,6 +442,12 @@ export function createCompositor(onLost: () => void) {
     return sizeCoef(width, height);
   };
 
+  // Declared before the self-test, which draws P3.
+  // Grade and grain for synthetic pixels: the camera's levels, a new grain seed each frame.
+  let levels: Levels = IDENTITY_LEVELS;
+  let seed = 0;
+  const amplitude = grainAmplitude(GRAIN_SD);
+  const setPost = (location: WebGLUniformLocation | null) => gl.uniform4f(location, levels.black, levels.white, amplitude, seed);
   // P1 and P2 into the coefficient targets, then P3 into the canvas.
   const drawMatte = (flip: number, width: number, height: number, showAlpha: boolean) => {
     gl.bindVertexArray(baseVao);
@@ -420,6 +484,7 @@ export function createCompositor(onLost: () => void) {
     gl.uniform1f(u3.wrapLod, Math.log2(Math.max(1, (wrapWidth(height) * pictureWidth) / width)));
     gl.uniform1f(u3.wrapStrength, showAlpha ? 0 : WRAP_STRENGTH);
     gl.uniform1f(u3.showAlpha, showAlpha ? 1 : 0);
+    setPost(u3.post);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.activeTexture(gl.TEXTURE0);
   };
@@ -464,6 +529,84 @@ export function createCompositor(onLost: () => void) {
     matteReady = delta <= 3;
     matteStatus = matteReady ? "matte ready" : `matte self-test failed: max delta ${delta}`;
   }
+  // Bloom: the emissive canvas and the four dual Kawase targets under it, RGBA8 (renderable everywhere).
+  const down = link(gl, BASE_VERTEX, KAWASE_DOWN);
+  const up = link(gl, BASE_VERTEX, KAWASE_UP);
+  const ud = at(down, ["src", "target"]);
+  const uu = at(up, ["src", "target", "flip", "strength", "last", "post"]);
+  const glowTex = texture(gl, gl.LINEAR);
+  const levelTex = [0, 1, 2, 3].map(() => texture(gl, gl.LINEAR));
+  const levelFbo = levelTex.map((t) => {
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    return fbo;
+  });
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  let levelSizes: { width: number; height: number }[] = [];
+  let glowWidth = 0;
+  let glowHeight = 0;
+  let bloomReady = true;
+  let bloomChecked = false;
+  let bloomStatus = "";
+  const sizeLevels = (width: number, height: number) => {
+    if (width === glowWidth && height === glowHeight) return true;
+    levelSizes = bloomLevels(width, height);
+    for (let i = 0; i < 4; i++) {
+      gl.bindTexture(gl.TEXTURE_2D, levelTex[i]);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, levelSizes[i].width, levelSizes[i].height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, levelFbo[i]);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    glowWidth = width;
+    glowHeight = height;
+    return true;
+  };
+  // 4 down from the emissive canvas, 3 up through the same targets, the last up into the frame.
+  const drawBloom = (glow: OffscreenCanvas, flip: number, width: number, height: number) => {
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, glowTex);
+    unpackPlain(gl);
+    upload(gl, glow);
+    if (!sizeLevels(glow.width, glow.height)) {
+      bloomReady = false;
+      bloomStatus = "bloom targets refused, glow off";
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return;
+    }
+    gl.bindVertexArray(baseVao);
+    gl.useProgram(down);
+    gl.uniform1i(ud.src, 0);
+    for (let i = 0; i < 4; i++) {
+      gl.bindTexture(gl.TEXTURE_2D, i ? levelTex[i - 1] : glowTex);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, levelFbo[i]);
+      gl.viewport(0, 0, levelSizes[i].width, levelSizes[i].height);
+      gl.uniform2f(ud.target, levelSizes[i].width, levelSizes[i].height);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    gl.useProgram(up);
+    gl.uniform1i(uu.src, 0);
+    gl.uniform1f(uu.flip, flip);
+    gl.uniform1f(uu.strength, BLOOM_STRENGTH);
+    setPost(uu.post);
+    for (let i = 3; i >= 0; i--) {
+      const last = i === 0;
+      gl.bindTexture(gl.TEXTURE_2D, levelTex[i]);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, last ? null : levelFbo[i - 1]);
+      const size = last ? { width, height } : levelSizes[i - 1];
+      gl.viewport(0, 0, size.width, size.height);
+      gl.uniform2f(uu.target, size.width, size.height);
+      gl.uniform1f(uu.last, last ? 1 : 0);
+      if (last) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    gl.disable(gl.BLEND);
+  };
+
   // WebGL errors do not throw: the first frame is checked once, so a refused upload falls back to 2D
   // instead of sending black frames.
   let checked = false;
@@ -485,6 +628,17 @@ export function createCompositor(onLost: () => void) {
     get matteReady() {
       return matteReady;
     },
+    get bloomReady() {
+      return bloomReady;
+    },
+    // Logged by the worker when the bloom turns off.
+    get bloomStatus() {
+      return bloomStatus;
+    },
+    // The camera's black and white levels, for the grade of synthetic layers.
+    setLevels(next: Levels) {
+      levels = next;
+    },
     // This frame's matte inputs: the 2D canvas while it holds the raw camera, the raw mask, the
     // segmenter's input as the coarse guide, and the picture (uploaded again only when it changes).
     // False when the context is lost or a target is refused: the frame then stays on the scene base.
@@ -505,10 +659,11 @@ export function createCompositor(onLost: () => void) {
     },
     // Draws the frame into `canvas` per the plan. False when the context is lost: the caller then
     // sends the 2D canvas, which always holds a full frame. The queue is emptied either way.
-    present(scene: OffscreenCanvas, plan: CompositePlan): boolean {
+    present(scene: OffscreenCanvas, plan: CompositePlan, glow: OffscreenCanvas | null): boolean {
       const count = queued;
       queued = 0;
       if (gl.isContextLost()) return false;
+      seed = (seed + 1) % 65536;
       const { width, height } = scene;
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
@@ -555,12 +710,28 @@ export function createCompositor(onLost: () => void) {
           }
         }
       } else drawScene();
+      // The glow adds light only: an error turns the bloom off, the frame keeps its base and sprites.
+      if (plan.layers.includes("bloom") && glow && bloomReady) {
+        if (!bloomChecked) gl.getError();
+        drawBloom(glow, flip, width, height);
+        if (!bloomChecked) {
+          bloomChecked = true;
+          if (gl.getError() !== gl.NO_ERROR) {
+            bloomReady = false;
+            bloomStatus = "bloom failed on the first frame, glow off";
+          }
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, width, height);
+        gl.activeTexture(gl.TEXTURE0);
+      }
       if (plan.layers.includes("sprites") && count) {
         gl.bindTexture(gl.TEXTURE_2D, atlas);
         gl.useProgram(spriteProgram);
         gl.uniform1i(spriteAtlas, 0);
         gl.uniform2f(spriteViewport, width, height);
         gl.uniform1f(spriteFlip, flip);
+        setPost(spritePost);
         gl.bindVertexArray(spriteVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, instances);
         gl.bufferData(gl.ARRAY_BUFFER, queue.subarray(0, count * CROW_FLOATS), gl.DYNAMIC_DRAW);
