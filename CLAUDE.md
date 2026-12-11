@@ -18,7 +18,7 @@ Chrome and Firefox extension (MV3, loaded unpacked, public on GitHub as KASOGIT/
 - Browser glue is checked by hand in a real call; console lines start with `[jutsucam]` and print only with the Console logs setting on (errors always print). Page code logs through `src/page/log.ts`, the worker through its `log()`; never call `console` directly.
 - `sounds/` is gitignored and optional: `vanish.mp3`, `reappear.mp3`, `clones.mp3`, `clonesPop.mp3`, `blade.mp3`, `bladeEnd.mp3`, `substitution.mp3`, `substitutionEnd.mp3`, `fireballCharge.mp3`, `fireball.mp3`, `fireballEnd.mp3`, `hologram.mp3`, `hologramEnd.mp3`, `dustCubeCharge.mp3`, `dustCube.mp3`, `dustCubeEnd.mp3`, `vortexCharge.mp3`, `vortex.mp3`, `vortexEnd.mp3`, `reaperCharge.mp3`, `reaper.mp3` and `reaperEnd.mp3` there replace the generated sound for that cue (the user supplies them; never commit or download copyrighted audio).
 - `models/` and `fonts/` are gitignored: add a model or font by appending its URL and sha256 (and `dir` for a font) to `scripts/fetch-models.mjs`.
-- UI (`src/popup/`, `src/styles/`) follows the design lock in `.claude/rules/design.md`.
+- UI (`src/popup/`, `src/styles/`) follows the design lock in `.claude/rules/design.md`. Firefox closes the toolbar popup when a file dialog opens, so the picture picker opens the popup page in a tab there (`popup.html?tab`).
 - Logo: `src/icons/icon.svg` (token colors only) is the source; the committed PNGs are rendered from it with `rsvg-convert -w N -h N src/icons/icon.svg -o src/icons/iconN.png` for N in 16, 32, 48, 128.
 
 ## Git

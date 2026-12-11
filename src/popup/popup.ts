@@ -137,7 +137,14 @@ async function choosePicture(file: File) {
   if (!settings.usePicture) save({ ...settings, usePicture: true });
 }
 
-picturePick.addEventListener("click", () => pictureFile.click());
+// Firefox closes a toolbar popup when the file dialog takes focus, and the chosen file never
+// arrives: there the popup page opens in a tab, where the dialog works.
+const pickInTab = navigator.userAgent.includes("Firefox") && !new URLSearchParams(location.search).has("tab");
+picturePick.addEventListener("click", () => {
+  if (!pickInTab) return pictureFile.click();
+  chrome.tabs.create({ url: chrome.runtime.getURL("popup.html?tab") });
+  window.close();
+});
 pictureFile.addEventListener("change", () => {
   const file = pictureFile.files?.[0];
   pictureFile.value = "";
