@@ -14,7 +14,7 @@ Chrome and Firefox extension that turns hand gestures into effects on your camer
 | Hologram | Recorded gesture | You turn into a quiet, hollow projection: a dark silhouette with a jagged outline split into green and rainbow, deep rainbow colors rising from below, white cloud emblems on the body, violet ringed eyes, the room dimmed. Stays until any gesture ends it. |
 | Dust cube | Recorded gesture (empty room captured) | A glass cube with a white core forms between your hands, circled by glowing arcs and sparkles. It flies at the screen and lands around you, its core bursts in a white flash, and you crumble to dust, leaving the empty room. Recast the gesture: the cube reforms and shatters into glass pieces, and you are back. |
 | Vortex vanish | Recorded gesture (empty room captured) | A red lacquer spiral mask forms on your face, then you twist into a vortex around your left eye and are pulled into it, leaving the empty room. Recast the gesture to come back. |
-| Reaper seal | Recorded gesture (empty room captured) | The room turns to a teal night with ghost flames and gold bead strands. A giant see-through ghost rises behind you, reaches into your chest and pulls your soul up in a blue spiral as you turn grey and vanish. Recast and the ghost lets the soul fall back; you form from it in a burst of flames. |
+| Reaper seal | Recorded gesture (empty room captured) | The room turns to a teal night with ghost flames and gold bead strands. A giant horned oni rises behind you holding its white veil open; ten hands reach out of the veil, grab your soul and pull it up in a blue spiral as you turn grey and vanish. Recast and the oni opens its veil again, your soul descends and you form from it. |
 
 | Crow vanish | Shadow clones |
 |---|---|
