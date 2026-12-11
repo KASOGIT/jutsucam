@@ -22,7 +22,7 @@ export function jutsuStatus(jutsu: RecordedJutsu, recorded: Partial<Record<Recor
   if (!recorded) return "";
   const info = recorded[jutsu];
   const trigger = info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}` : jutsu === "crowVanish" ? "Tiger seal" : "not recorded";
-  const needsPlate = jutsu === "crowVanish" || jutsu === "substitution" || jutsu === "dustCube" || jutsu === "vortexVanish";
+  const needsPlate = jutsu === "crowVanish" || jutsu === "substitution" || jutsu === "dustCube" || jutsu === "vortexVanish" || jutsu === "reaperSeal";
   return needsPlate && !hasPlate ? `${trigger}, needs room photo` : trigger;
 }
 

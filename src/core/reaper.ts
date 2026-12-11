@@ -2,39 +2,57 @@ import type { Point } from "./blade";
 import type { Box } from "./clones";
 import type { VanishState } from "./vanishStateMachine";
 
-export type ReaperStep = { mood: number; spectre: number; eyes: number; arm: number; soul: number; swallow: number; drain: number; outline: number };
+// body: how much of the live person shows; soul: its place from the chest (0) to the ghost's head (1);
+// glow: how much of the soul shows; open: the ghost's hood lighting up to let it go; burst: flames thrown out.
+export type ReaperStep = { mood: number; ghost: number; flames: number; beads: number; arm: number; soul: number; glow: number; drain: number; body: number; open: number; burst: number };
 // The chin (landmark 152) and the face height, in the same units as the person box.
 export type ReaperFace = { chinX: number; chinY: number; height: number };
 // side: +1 when the spectre stands on the right of the person, -1 on the left.
 export type ReaperAnchors = { chest: Point; hood: Point; height: number; side: number };
 
-const OFF: ReaperStep = { mood: 0, spectre: 0, eyes: 0, arm: 0, soul: 0, swallow: 0, drain: 0, outline: 0 };
-const SEALED: ReaperStep = { mood: 1, spectre: 1, eyes: 1, arm: 0, soul: 1, swallow: 1, drain: 1, outline: 1 };
-// CHARGING: the room goes cold. VANISH: the spectre rises behind the person and opens its eyes, its arm
-// reaches into the chest, pulls the soul up into the hood as the person drains, and swallows it.
-// VANISHED holds the drained person (autoEndMs). REAPPEAR runs it back.
+const GONE: ReaperStep = { mood: 0, ghost: 0, flames: 0, beads: 0, arm: 0, soul: 0, glow: 0, drain: 0, body: 0, open: 0, burst: 0 };
+const OFF: ReaperStep = { ...GONE, body: 1 };
+// CHARGING: the room goes cold, the ghost flames gather. VANISH: a giant ghost rises behind the person, its
+// arm reaches into the chest, pulls the soul up in a stream as the person greys and fades, and takes it;
+// then the ghost goes, leaving the empty room until the recast. REAPPEAR: the ghost returns, opens and lets
+// the soul fall back, and the person forms from it in a burst of flames.
 const CHARGE_MS = 1000;
-const RISE_MS = 800;
-const EYES_AT = 500;
-const EYES_MS = 300;
-const ARM_MS = 600;
-const PULL_AT = 1400;
-const PULL_MS = 800;
-const SWALLOW_AT = 2200;
-const SWALLOW_MS = 300;
-const OUTLINE_AT = 2000;
-const OUTLINE_MS = 500;
+const HALF_FLAMES = 0.5;
+const GHOST_MS = 600;
+const FLAMES_MS = 300;
+const BEADS_AT = 200;
+const BEADS_MS = 400;
+const ARM_AT = 500;
+const ARM_MS = 500;
+const PULL_AT = 1000;
+const PULL_MS = 900;
+const GLOW_MS = 200;
+const TAKEN_AT = 1900;
+const TAKEN_MS = 300;
+const DRAIN_MS = 600;
+const FADE_AT = 1700;
+const FADE_MS = 500;
+const ARM_BACK_MS = 300;
+const LEAVE_AT = 2200;
+const LEAVE_MS = 300;
 // REAPPEAR.
-const EYES_OUT_MS = 400;
-const SOUL_BACK_MS = 1200;
-const SWALLOW_OUT_MS = 200;
-const SPECTRE_OUT_AT = 600;
-const SPECTRE_OUT_MS = 1000;
-const COLOUR_AT = 800;
-const COLOUR_MS = 1200;
-const OUTLINE_OUT_MS = 600;
-const MOOD_OUT_AT = 1200;
-const MOOD_OUT_MS = 800;
+const BACK_MS = 400;
+const MOOD_BACK_MS = 300;
+const OPEN_AT = 400;
+const OPEN_MS = 400;
+const GLOW_BACK_AT = 400;
+const FALL_AT = 600;
+const FALL_MS = 600;
+const FORM_AT = 1200;
+const FORM_MS = 400;
+const BURST_MS = 500;
+const SOUL_OUT_MS = 200;
+const COLOUR_AT = 1400;
+const COLOUR_MS = 500;
+const GHOST_OUT_AT = 1500;
+const GHOST_OUT_MS = 500;
+const END_AT = 1600;
+const END_MS = 400;
 // Anchors: the chest below the chin (or down the person box); the spectre beside the head, on the roomier
 // side of the frame, its hood at eye height (or near the box top) and kept inside the frame.
 const CHEST_BELOW_CHIN = 1.2;
@@ -65,31 +83,42 @@ export function createReaperController() {
         case "IDLE":
           return OFF;
         case "CHARGING":
-          return { ...OFF, mood: ramp(e, CHARGE_MS) };
-        case "VANISH":
+          return { ...OFF, mood: ramp(e, CHARGE_MS), flames: HALF_FLAMES * ramp(e, CHARGE_MS) };
+        case "VANISH": {
+          const fade = 1 - ramp(e - LEAVE_AT, LEAVE_MS);
           return {
-            mood: 1,
-            spectre: ramp(e, RISE_MS),
-            eyes: ramp(e - EYES_AT, EYES_MS),
-            arm: e < PULL_AT ? ramp(e - RISE_MS, ARM_MS) : 1 - ramp(e - SWALLOW_AT, SWALLOW_MS),
+            mood: fade,
+            ghost: Math.min(ramp(e, GHOST_MS), fade),
+            flames: Math.min(HALF_FLAMES + (1 - HALF_FLAMES) * ramp(e, FLAMES_MS), fade),
+            beads: Math.min(ramp(e - BEADS_AT, BEADS_MS), fade),
+            arm: e < PULL_AT ? ramp(e - ARM_AT, ARM_MS) : 1 - ramp(e - FADE_AT, ARM_BACK_MS),
             soul: ramp(e - PULL_AT, PULL_MS),
-            swallow: ramp(e - SWALLOW_AT, SWALLOW_MS),
-            drain: ramp(e - PULL_AT, PULL_MS),
-            outline: ramp(e - OUTLINE_AT, OUTLINE_MS),
+            glow: Math.min(ramp(e - PULL_AT, GLOW_MS), 1 - ramp(e - TAKEN_AT, TAKEN_MS)),
+            drain: ramp(e - PULL_AT, DRAIN_MS),
+            body: 1 - ramp(e - FADE_AT, FADE_MS),
+            open: 0,
+            burst: 0,
           };
+        }
         case "VANISHED":
-          return SEALED;
-        case "REAPPEAR":
+          return GONE;
+        case "REAPPEAR": {
+          const back = 1 - ramp(e - END_AT, END_MS);
+          const ghost = Math.min(ramp(e, BACK_MS), 1 - ramp(e - GHOST_OUT_AT, GHOST_OUT_MS));
           return {
-            mood: 1 - ramp(e - MOOD_OUT_AT, MOOD_OUT_MS),
-            spectre: 1 - ramp(e - SPECTRE_OUT_AT, SPECTRE_OUT_MS),
-            eyes: 1 - ramp(e, EYES_OUT_MS),
+            mood: Math.min(ramp(e, MOOD_BACK_MS), back),
+            ghost,
+            flames: Math.min(ramp(e, MOOD_BACK_MS), back),
+            beads: ghost,
             arm: 0,
-            soul: 1 - ramp(e, SOUL_BACK_MS),
-            swallow: 1 - ramp(e, SWALLOW_OUT_MS),
+            soul: 1 - ramp(e - FALL_AT, FALL_MS),
+            glow: Math.min(ramp(e - GLOW_BACK_AT, GLOW_MS), 1 - ramp(e - FORM_AT, SOUL_OUT_MS)),
             drain: 1 - ramp(e - COLOUR_AT, COLOUR_MS),
-            outline: 1 - ramp(e - COLOUR_AT, OUTLINE_OUT_MS),
+            body: ramp(e - FORM_AT, FORM_MS),
+            open: ramp(e - OPEN_AT, OPEN_MS),
+            burst: ramp(e - FORM_AT, BURST_MS),
           };
+        }
       }
     },
   };

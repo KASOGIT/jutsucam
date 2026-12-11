@@ -60,7 +60,7 @@ export function createFireballController() {
 
 // Self-ending jutsus: the fireball's burst goes straight on to the smoke.
 // The reaper seal holds the drained person 3 s.
-export const autoEndMs = (jutsu: JutsuId): number | null => (jutsu === "fireball" ? 0 : jutsu === "reaperSeal" ? 3000 : null);
+export const autoEndMs = (jutsu: JutsuId): number | null => (jutsu === "fireball" ? 0 : null);
 
 export function mouthAnchor(landmarks: Point[] | null, width: number, height: number): Anchor | null {
   if (!landmarks || landmarks.length < MESH_POINTS) return null;
