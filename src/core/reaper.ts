@@ -223,3 +223,11 @@ export function wispStrands(from: Point, to: Point, hw: number, tMs: number, n: 
     }),
   );
 }
+
+export function armJoints(_shoulder: Point, _target: Point, _upper: number, _fore: number, _bend: number): { elbow: Point; wrist: Point } {
+  return { elbow: { x: 0, y: 0 }, wrist: { x: 0, y: 0 } };
+}
+
+export function handGrip(_reach: number, _soul: number): number {
+  return -1;
+}

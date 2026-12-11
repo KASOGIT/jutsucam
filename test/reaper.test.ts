@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canStart } from "../src/core/clones";
 import { autoEndMs } from "../src/core/fireball";
-import { createReaperController, HOOD_WIDTH, noise1, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
+import { armJoints, createReaperController, handGrip, HOOD_WIDTH, noise1, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
 
 // Timeline from the plan (round 3): charge 1000 (mood in, flames to half); VANISH demon in with its veil
 // open 0-600, beads 200-600, the hands reach 500-1000 and let go 1700-2000, soul pulled 1000-1900 and taken
@@ -304,5 +304,72 @@ describe("wispStrands", () => {
   it("collapses to the point when both ends meet", () => {
     const strands = wispStrands(from, from, hw, 0, 2);
     for (const p of strands[0]) expect(p).toEqual(from);
+  });
+});
+
+describe("armJoints", () => {
+  const shoulder = { x: 0, y: 0 };
+  const cross = (a: { x: number; y: number }, b: { x: number; y: number }) => a.x * b.y - a.y * b.x;
+
+  it("bends the elbow to the bend side and puts the wrist on a reachable target", () => {
+    const up = armJoints(shoulder, { x: 10, y: 0 }, 10, 10, 1);
+    expect(up.wrist.x).toBeCloseTo(10, 9);
+    expect(up.wrist.y).toBeCloseTo(0, 9);
+    expect(up.elbow.x).toBeCloseTo(5, 9);
+    expect(up.elbow.y).toBeCloseTo(Math.sqrt(75), 9);
+    const down = armJoints(shoulder, { x: 10, y: 0 }, 10, 10, -1);
+    expect(down.elbow.y).toBeCloseTo(-Math.sqrt(75), 9);
+  });
+
+  it("keeps both bone lengths with unequal bones, at any angle", () => {
+    const target = { x: -6, y: 9 };
+    for (const bend of [1, -1]) {
+      const { elbow, wrist } = armJoints(shoulder, target, 8, 5, bend);
+      expect(Math.hypot(elbow.x, elbow.y)).toBeCloseTo(8, 9);
+      expect(Math.hypot(wrist.x - elbow.x, wrist.y - elbow.y)).toBeCloseTo(5, 9);
+      expect(wrist.x).toBeCloseTo(-6, 9);
+      expect(wrist.y).toBeCloseTo(9, 9);
+      expect(Math.sign(cross(target, elbow))).toBe(bend);
+    }
+  });
+
+  it("goes straight toward a target out of reach, the wrist at upper + fore", () => {
+    const { elbow, wrist } = armJoints(shoulder, { x: 0, y: 30 }, 10, 10, 1);
+    expect(elbow.x).toBeCloseTo(0, 9);
+    expect(elbow.y).toBeCloseTo(10, 9);
+    expect(wrist.x).toBeCloseTo(0, 9);
+    expect(wrist.y).toBeCloseTo(20, 9);
+  });
+
+  it("is straight at exactly full reach", () => {
+    const { elbow, wrist } = armJoints(shoulder, { x: 20, y: 0 }, 10, 10, 1);
+    expect(elbow.x).toBeCloseTo(10, 6);
+    expect(elbow.y).toBeCloseTo(0, 6);
+    expect(wrist.x).toBeCloseTo(20, 6);
+  });
+
+  it("folds straight back when the target is closer than upper - fore, the wrist at that distance", () => {
+    const { elbow, wrist } = armJoints(shoulder, { x: 3, y: 0 }, 10, 4, 1);
+    expect(elbow.x).toBeCloseTo(10, 9);
+    expect(elbow.y).toBeCloseTo(0, 9);
+    expect(wrist.x).toBeCloseTo(6, 9);
+    expect(wrist.y).toBeCloseTo(0, 9);
+  });
+
+  it("stays finite when the target is the shoulder", () => {
+    const { elbow, wrist } = armJoints(shoulder, shoulder, 10, 10, 1);
+    for (const v of [elbow.x, elbow.y, wrist.x, wrist.y]) expect(Number.isFinite(v)).toBe(true);
+    expect(Math.hypot(elbow.x, elbow.y)).toBeCloseTo(10, 9);
+  });
+});
+
+describe("handGrip", () => {
+  it("closes over the last fifth of the reach, and stays closed once the soul is out", () => {
+    expect(handGrip(0, 0)).toBe(0);
+    expect(handGrip(0.8, 0)).toBe(0);
+    expect(handGrip(0.9, 0)).toBeCloseTo(0.5, 9);
+    expect(handGrip(1, 0)).toBe(1);
+    expect(handGrip(0.2, 0.01)).toBe(1);
+    expect(handGrip(0, 1)).toBe(1);
   });
 });
