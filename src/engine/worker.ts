@@ -26,14 +26,14 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, dustBusy, type DustCubeStep, dustTimes, type Mote, MOTE_MS, moteColor, moteFrame, pathMask, SHARDS_PER_EDGE, SHATTER_MS, sparkleFrame, spawnMotes, throwAnchor, voidBytes } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
-import { armJoints, createReaperController, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, wispStrands } from "../core/reaper";
+import { armJoints, createReaperController, hairStrand, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, veilCorners, wispStrands } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, edgeMorph, holoBytes, holoGlitch, type HologramStep, holoSweep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
 import { BACKGROUND, SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
-import { CROW_FLOATS, createCompositor, type Compositor, type DustFrame } from "./compositor";
+import { CROW_FLOATS, createCompositor, type Compositor, type DustFrame, type OniPose } from "./compositor";
 import { compositePlan } from "../core/compositePlan";
 import { FIRE_FLOATS, FIRE_KIND, fireActive, type FireLight, fireLight, shockRing, streamBalls } from "../core/fireShape";
 import { emissiveSize, IDENTITY_LEVELS, levels, smoothLevels, type Levels } from "../core/post";
@@ -380,6 +380,8 @@ let reaperAt: ReaperAnchors | null = null;
 // GL: the soul, hands and flames drawn over the person and the night, and this frame's plan mode.
 const reaperFront = new OffscreenCanvas(1, 1);
 const reaperFrontCtx = reaperFront.getContext("2d")!;
+const reaperProps = new OffscreenCanvas(1, 1);
+const reaperPropsCtx = reaperProps.getContext("2d")!;
 let reaperQueued: "off" | "night" | "oni" = "off";
 // The wisps' clock starts with each cast: a large time would push the noise past float precision.
 let reaperT0: number | null = null;
@@ -1598,6 +1600,7 @@ function resetReaper() {
   sizeTo(reaperPerson, 1, 1);
   sizeTo(reaperGhost, 1, 1);
   sizeTo(reaperFront, 1, 1);
+  sizeTo(reaperProps, 1, 1);
   reaperT0 = null;
 }
 
@@ -1646,7 +1649,7 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   boltCount = 0;
   if (step.mood > 0 && !gl) nightMood(ctx, width, height, step.mood);
   if (step.beads > 0) drawBeads(t, hood, hw, step.beads);
-  if (step.ghost > 0) drawOni(t, hood, hw, step);
+  const oni = step.ghost > 0 ? drawOni(t, hood, hw, step, gl || null) : null;
   // The person back in front of the ghost, in the night's light, greying, fading out.
   // A frame the segmenter returned no mask for reuses the last one, so the fading person does not blink out.
   const personShown = person && (masked || cutMask.width > 1);
@@ -1694,6 +1697,8 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
       body: step.body,
       front: reaperFront,
       lights: reaperLights(step, reaperAt, soulAt, width),
+      oni,
+      props: oni ? reaperProps : null,
     });
   }
   reaperMs.push(performance.now() - start);
@@ -1728,23 +1733,31 @@ function traceVeil(g: OffscreenCanvasRenderingContext2D, x: number, y: number, h
 }
 
 // The veil corners, from held together at the chest (0) to thrown wide (1).
-function veilCorners(x: number, y: number, hw: number, veil: number, sway: number): [Point, Point] {
-  const out = hw * (1.6 + 4.0 * veil);
-  const up = y + hw * (3.2 - 2.2 * veil);
-  return [{ x: x - out, y: up + sway * hw * 0.15 }, { x: x + out, y: up - sway * hw * 0.15 }];
-}
 
 // A giant oni of our own: a white veil held open by clawed dark hands, a mane of long wild white hair, a long
 // dark slate face with cold slit eyes and a grim fanged mouth, two short curved dark horns. The veil's body is
 // filled at half size (soft), its edge and folds drawn at full size.
-function drawOni(t: number, head: Point, hw: number, step: ReaperStep) {
+// The oni rising behind the person. In GL it is a pose for the oni shader, and its held props (the sash
+// blade, the claws at the veil corners) go to their own overlay; in 2D it is drawn here.
+function drawOni(t: number, head: Point, hw: number, step: ReaperStep, gl: Compositor | null): OniPose | null {
   const { width, height } = canvas;
   const rise = 1 - (1 - step.ghost) ** 2;
   const x = head.x;
   const y = head.y + (1 - rise) * hw * 2;
   const bottom = Math.max(height + hw, y + hw * 8);
   const sway = Math.sin(t * 0.0012);
-  const [left, right] = veilCorners(x, y, hw, step.veil, sway);
+  const [left, right] = veilCorners(step.veil, sway).map((c) => ({ x: x + c.x * hw, y: y + c.y * hw }));
+  if (gl) {
+    sizeTo(reaperProps, width, height);
+    const g = reaperPropsCtx;
+    g.clearRect(0, 0, width, height);
+    g.save();
+    g.globalAlpha = step.ghost;
+    drawSashBlade(g, x, y, hw);
+    for (const [corner, s] of [[left, -1], [right, 1]] as [Point, number][]) drawClaw(g, corner, hw * 0.3, s > 0 ? Math.PI * 0.6 : Math.PI * 0.4, s);
+    g.restore();
+    return { x, y, hw, ghost: step.ghost, veil: step.veil, sway, bottom, t: t - (reaperT0 ?? t), glow: step.glow, lite: reaperLite };
+  }
   const half = reaperGhostCtx;
   sizeTo(reaperGhost, Math.ceil(width / 2), Math.ceil(height / 2));
   half.setTransform(1, 0, 0, 1, 0, 0);
@@ -1781,10 +1794,11 @@ function drawOni(t: number, head: Point, hw: number, step: ReaperStep) {
   }
   ctx.stroke();
   drawOniHair(t, x, y, hw);
-  drawSashBlade(x, y, hw);
+  drawSashBlade(ctx, x, y, hw);
   drawOniFace(x, y, hw);
   for (const [corner, s] of [[left, -1], [right, 1]] as [Point, number][]) drawClaw(ctx, corner, hw * 0.3, s > 0 ? Math.PI * 0.6 : Math.PI * 0.4, s);
   ctx.restore();
+  return null;
 }
 
 // Long wild white hair: tapered strands from the crown, spiking up on top and falling past the shoulders on
@@ -1795,18 +1809,11 @@ function drawOniHair(t: number, x: number, y: number, hw: number) {
   ctx.strokeStyle = `rgba(${GHOST_LINE}, 0.45)`;
   ctx.lineWidth = Math.max(1, hw * 0.012);
   for (let i = 0; i < strands; i++) {
-    const a = Math.PI * (0.02 + (0.96 * i) / (strands - 1));
-    const ox = -Math.cos(a);
-    const oy = -Math.sin(a);
-    const root = { x: x + ox * hw * 0.55, y: y - hw * 0.35 + oy * hw * 0.75 };
-    const length = hw * (2.2 + 2.6 * wrap01(i * 0.618));
-    // Top strands fly out and up; side strands fall.
-    const lift = Math.sin(a) ** 3;
-    const tip = {
-      x: root.x + ox * length * (0.35 + 0.4 * lift) + Math.sin(t * 0.0015 + i) * hw * 0.25,
-      y: root.y + oy * length * 0.5 * lift + length * (1 - lift) * 0.95,
-    };
-    const bend = { x: root.x + ox * length * 0.45, y: root.y + oy * length * 0.3 * lift + length * (1 - lift) * 0.3 };
+    const strand = hairStrand(i, strands, t);
+    const at = (p: Point) => ({ x: x + p.x * hw, y: y + p.y * hw });
+    const root = at(strand.root);
+    const bend = at(strand.bend);
+    const tip = at(strand.tip);
     const w = hw * 0.13;
     const d = Math.hypot(tip.x - root.x, tip.y - root.y) || 1;
     const nx = -(tip.y - root.y) / d;
@@ -1892,49 +1899,49 @@ function drawOniFace(x: number, y: number, hw: number) {
 
 // A dark cord across the veil below the face, a short blade tucked into it at a slant: wrapped grip, round
 // guard, a pale steel blade with a bright edge.
-function drawSashBlade(x: number, y: number, hw: number) {
-  ctx.save();
-  ctx.lineCap = "round";
-  ctx.strokeStyle = `rgb(${HORN})`;
-  ctx.lineWidth = Math.max(2, hw * 0.07);
-  ctx.beginPath();
-  ctx.moveTo(x - hw * 1.5, y + hw * 2.0);
-  ctx.quadraticCurveTo(x, y + hw * 2.35, x + hw * 1.5, y + hw * 2.1);
-  ctx.stroke();
-  ctx.translate(x + hw * 0.45, y + hw * 2.2);
-  ctx.rotate(-0.55);
-  ctx.lineWidth = Math.max(1, hw * 0.015);
-  ctx.strokeStyle = `rgba(${ONI_DARK}, 0.9)`;
+function drawSashBlade(g: OffscreenCanvasRenderingContext2D, x: number, y: number, hw: number) {
+  g.save();
+  g.lineCap = "round";
+  g.strokeStyle = `rgb(${HORN})`;
+  g.lineWidth = Math.max(2, hw * 0.07);
+  g.beginPath();
+  g.moveTo(x - hw * 1.5, y + hw * 2.0);
+  g.quadraticCurveTo(x, y + hw * 2.35, x + hw * 1.5, y + hw * 2.1);
+  g.stroke();
+  g.translate(x + hw * 0.45, y + hw * 2.2);
+  g.rotate(-0.55);
+  g.lineWidth = Math.max(1, hw * 0.015);
+  g.strokeStyle = `rgba(${ONI_DARK}, 0.9)`;
   // Grip, wrapped.
-  ctx.fillStyle = `rgb(${ONI_DARK})`;
-  ctx.fillRect(-hw * 0.5, -hw * 0.05, hw * 0.45, hw * 0.1);
-  ctx.strokeStyle = "rgba(200, 190, 170, 0.6)";
-  ctx.beginPath();
+  g.fillStyle = `rgb(${ONI_DARK})`;
+  g.fillRect(-hw * 0.5, -hw * 0.05, hw * 0.45, hw * 0.1);
+  g.strokeStyle = "rgba(200, 190, 170, 0.6)";
+  g.beginPath();
   for (let k = 1; k < 5; k++) {
-    ctx.moveTo(-hw * 0.5 + k * hw * 0.09, -hw * 0.05);
-    ctx.lineTo(-hw * 0.5 + k * hw * 0.09 + hw * 0.04, hw * 0.05);
+    g.moveTo(-hw * 0.5 + k * hw * 0.09, -hw * 0.05);
+    g.lineTo(-hw * 0.5 + k * hw * 0.09 + hw * 0.04, hw * 0.05);
   }
-  ctx.stroke();
+  g.stroke();
   // Guard.
-  ctx.fillStyle = `rgb(${HORN})`;
-  ctx.beginPath();
-  ctx.ellipse(-hw * 0.04, 0, hw * 0.035, hw * 0.1, 0, 0, Math.PI * 2);
-  ctx.fill();
+  g.fillStyle = `rgb(${HORN})`;
+  g.beginPath();
+  g.ellipse(-hw * 0.04, 0, hw * 0.035, hw * 0.1, 0, 0, Math.PI * 2);
+  g.fill();
   // Blade.
-  const steel = ctx.createLinearGradient(0, -hw * 0.05, 0, hw * 0.05);
+  const steel = g.createLinearGradient(0, -hw * 0.05, 0, hw * 0.05);
   steel.addColorStop(0, "rgb(235, 240, 245)");
   steel.addColorStop(1, "rgb(150, 158, 170)");
-  ctx.fillStyle = steel;
-  ctx.strokeStyle = `rgba(${ONI_DARK}, 0.8)`;
-  ctx.beginPath();
-  ctx.moveTo(0, -hw * 0.045);
-  ctx.lineTo(hw * 0.95, -hw * 0.035);
-  ctx.quadraticCurveTo(hw * 1.1, -hw * 0.02, hw * 1.15, hw * 0.04);
-  ctx.lineTo(0, hw * 0.045);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
+  g.fillStyle = steel;
+  g.strokeStyle = `rgba(${ONI_DARK}, 0.8)`;
+  g.beginPath();
+  g.moveTo(0, -hw * 0.045);
+  g.lineTo(hw * 0.95, -hw * 0.035);
+  g.quadraticCurveTo(hw * 1.1, -hw * 0.02, hw * 1.15, hw * 0.04);
+  g.lineTo(0, hw * 0.045);
+  g.closePath();
+  g.fill();
+  g.stroke();
+  g.restore();
 }
 
 // A dark clawed hand: a knuckled fist with four long curved black claws, turned to angle.

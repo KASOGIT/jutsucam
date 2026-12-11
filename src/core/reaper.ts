@@ -171,6 +171,13 @@ export const REAPER = {
   stream: rgb(200, 235, 255),
   flame: rgb(230, 160, 210),
   vignette: 0.45,
+  skin: rgb(59, 64, 77),
+  dark: rgb(34, 37, 46),
+  horn: rgb(74, 30, 30),
+  hair: rgb(236, 240, 226),
+  veil: rgb(240, 242, 246),
+  fold: rgb(140, 148, 162),
+  eye: rgb(191, 244, 255),
 };
 
 export type ReaperLights = { soul: { x: number; y: number; r: number; strength: number }; flames: { strength: number; reach: number } };
@@ -252,13 +259,60 @@ export function handGrip(reach: number, soul: number): number {
   return Math.min(1, Math.max(0, (reach - 0.8) / 0.2));
 }
 
-export const ONI_FACE: Point[] = [];
-export const ONI_HORN: Point[] = [];
+const quad = (a: Point, c: Point, b: Point, t: number): Point => ({
+  x: (1 - t) * (1 - t) * a.x + 2 * t * (1 - t) * c.x + t * t * b.x,
+  y: (1 - t) * (1 - t) * a.y + 2 * t * (1 - t) * c.y + t * t * b.y,
+});
+const cubic = (a: Point, c: Point, d: Point, b: Point, t: number): Point => {
+  const s = 1 - t;
+  return {
+    x: s * s * s * a.x + 3 * s * s * t * c.x + 3 * s * t * t * d.x + t * t * t * b.x,
+    y: s * s * s * a.y + 3 * s * s * t * c.y + 3 * s * t * t * d.y + t * t * t * b.y,
+  };
+};
 
-export function veilCorners(_veil: number, _sway: number): [Point, Point] {
-  return [{ x: 0, y: 0 }, { x: 0, y: 0 }];
+// The oni's face in head widths about the head, clockwise from the brow top: 8 points down the cheek, 4 to
+// the chin, then the left side mirrored. The shader bakes it.
+export const ONI_FACE: Point[] = (() => {
+  const right: Point[] = [];
+  for (let k = 0; k <= 8; k++) right.push(cubic({ x: 0, y: -0.85 }, { x: 0.6, y: -0.85 }, { x: 0.62, y: 0.3 }, { x: 0.35, y: 0.85 }, k / 8));
+  for (let k = 1; k <= 4; k++) right.push(quad({ x: 0.35, y: 0.85 }, { x: 0.15, y: 1.25 }, { x: 0, y: 1.3 }, k / 4));
+  const left = right.slice(1, 12).reverse().map((p) => ({ x: -p.x, y: p.y }));
+  return [...right, ...left];
+})();
+
+// The right horn: up from its base to the tip, back down the inner curve; the left one mirrors it.
+export const ONI_HORN: Point[] = (() => {
+  const points: Point[] = [];
+  for (let k = 0; k <= 6; k++) points.push(quad({ x: 0.22, y: -0.7 }, { x: 0.37, y: -1.0 }, { x: 0.74, y: -1.1 }, k / 6));
+  for (let k = 1; k <= 6; k++) points.push(quad({ x: 0.74, y: -1.1 }, { x: 0.47, y: -0.9 }, { x: 0.44, y: -0.68 }, k / 6));
+  return points;
+})();
+
+// The corners the oni holds its veil by, in head widths about the head: out and up as the veil spreads.
+export function veilCorners(veil: number, sway: number): [Point, Point] {
+  const out = 1.6 + 4.0 * veil;
+  const up = 3.2 - 2.2 * veil;
+  return [{ x: -out, y: up + sway * 0.15 }, { x: out, y: up - sway * 0.15 }];
 }
 
-export function hairStrand(_i: number, _n: number, _tMs: number): { root: Point; bend: Point; tip: Point } {
-  return { root: { x: 0, y: 0 }, bend: { x: 0, y: 0 }, tip: { x: 0, y: 0 } };
+const wrap01 = (v: number) => ((v % 1) + 1) % 1;
+
+// Hair strand i of n, in head widths about the head: rooted on the scalp, top strands fly out and up,
+// side strands fall; the tip sways with time.
+export function hairStrand(i: number, n: number, tMs: number): { root: Point; bend: Point; tip: Point } {
+  const a = Math.PI * (0.02 + (0.96 * i) / (n - 1));
+  const ox = -Math.cos(a);
+  const oy = -Math.sin(a);
+  const root = { x: ox * 0.55, y: -0.35 + oy * 0.75 };
+  const length = 2.2 + 2.6 * wrap01(i * 0.618);
+  const lift = Math.sin(a) ** 3;
+  return {
+    root,
+    bend: { x: root.x + ox * length * 0.45, y: root.y + oy * length * 0.3 * lift + length * (1 - lift) * 0.3 },
+    tip: {
+      x: root.x + ox * length * (0.35 + 0.4 * lift) + Math.sin(tMs * 0.0015 + i) * 0.25,
+      y: root.y + oy * length * 0.5 * lift + length * (1 - lift) * 0.95,
+    },
+  };
 }

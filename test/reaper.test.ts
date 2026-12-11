@@ -212,14 +212,24 @@ describe("soulPoint", () => {
 });
 
 describe("REAPER colours", () => {
+  const near = (got: readonly number[], want: number[]) => want.forEach((v, i) => expect(got[i]).toBeCloseTo(v / 255, 6));
   it("holds the night, lift, soul, stream, flame colours and the vignette", () => {
-    const near = (got: readonly number[], want: number[]) => want.forEach((v, i) => expect(got[i]).toBeCloseTo(v / 255, 6));
     near(REAPER.night, [150, 215, 215]);
     near(REAPER.lift, [5, 15, 35]);
     near(REAPER.soul, [40, 120, 255]);
     near(REAPER.stream, [200, 235, 255]);
     near(REAPER.flame, [230, 160, 210]);
     expect(REAPER.vignette).toBe(0.45);
+  });
+
+  it("keeps the oni colours of the 2D drawing for the shader", () => {
+    near(REAPER.skin, [59, 64, 77]);
+    near(REAPER.dark, [34, 37, 46]);
+    near(REAPER.horn, [74, 30, 30]);
+    near(REAPER.hair, [236, 240, 226]);
+    near(REAPER.veil, [240, 242, 246]);
+    near(REAPER.fold, [140, 148, 162]);
+    near(REAPER.eye, [191, 244, 255]);
   });
 });
 
