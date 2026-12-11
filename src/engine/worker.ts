@@ -835,7 +835,7 @@ function drawIrisGlow(landmarks: NormalizedLandmark[], glow: number, stops: Glow
 }
 
 function eyeGlow(frame: VideoFrame, t: number, effect: Effect) {
-  const { glow, morph, flare } = effect;
+  const { glow, morph, flare, vanish } = effect;
   const landmarks = faceLandmarks(frame, t);
   if (!landmarks) return;
   eyeFocus = sharinganEyes(landmarks, canvas.width, canvas.height, 1).map((eye) => ({ x: eye.x / canvas.width, y: eye.y / canvas.height }));
@@ -845,7 +845,8 @@ function eyeGlow(frame: VideoFrame, t: number, effect: Effect) {
   const eyes = sharinganEyes(landmarks, canvas.width, canvas.height, glow);
   for (const eye of eyes) {
     drawSharingan(eye, angle, morph);
-    glowDisc(eye.x, eye.y, eye.radius * 0.8, "255, 40, 30", 0.7 * eye.alpha);
+    // The bloom lies over the plate: it fades out in the first quarter of the vanish, before the face goes.
+    glowDisc(eye.x, eye.y, eye.radius * 0.8, "255, 40, 30", 0.7 * eye.alpha * Math.max(0, 1 - 4 * vanish));
   }
   if (flare > 0) for (const eye of eyes) drawFlare(eye, flare);
 }
@@ -876,19 +877,6 @@ function drawFlare(eye: SharinganEye, flare: number) {
     ctx.moveTo(x - dx, y - dy);
     ctx.lineTo(x + dx, y + dy);
     ctx.stroke();
-    const g = glow();
-    if (g) {
-      const tap = g.createLinearGradient(x - dx, y - dy, x + dx, y + dy);
-      tap.addColorStop(0, "rgba(255, 60, 40, 0)");
-      tap.addColorStop(0.5, `rgba(255, 110, 90, ${a})`);
-      tap.addColorStop(1, "rgba(255, 60, 40, 0)");
-      g.lineWidth = Math.max(1, r * 0.12);
-      g.strokeStyle = tap;
-      g.beginPath();
-      g.moveTo(x - dx, y - dy);
-      g.lineTo(x + dx, y + dy);
-      g.stroke();
-    }
   }
   ctx.restore();
 }
@@ -3459,6 +3447,8 @@ function glow(): OffscreenCanvasRenderingContext2D | null {
   const g = glowCtx!;
   g.globalAlpha = 1;
   g.shadowBlur = 0;
+  g.lineCap = "butt";
+  g.lineJoin = "miter";
   if (!glowFrame) {
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = "source-over";

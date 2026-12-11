@@ -44,8 +44,8 @@ void main() {
 // the camera's black and white levels, and signed grain that changes every frame.
 const POST = `
 precision highp int;
-uniform vec4 post;
-float grain(vec2 p) {
+uniform highp vec4 post;
+float grain(highp vec2 p) {
   uvec2 q = uvec2(p);
   uint h = q.x * 1973u + q.y * 9277u + uint(post.w) * 26699u;
   h = (h ^ (h >> 13u)) * 1274126177u;
@@ -712,6 +712,8 @@ export function createCompositor(onLost: () => void) {
       } else drawScene();
       // The glow adds light only: an error turns the bloom off, the frame keeps its base and sprites.
       if (plan.layers.includes("bloom") && glow && bloomReady) {
+        // A first-frame error from the base must still reach the check below, not be cleared here.
+        if (!checked && gl.getError() !== gl.NO_ERROR) throw new Error("WebGL error on the first frame");
         if (!bloomChecked) gl.getError();
         drawBloom(glow, flip, width, height);
         if (!bloomChecked) {
