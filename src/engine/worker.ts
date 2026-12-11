@@ -31,7 +31,8 @@ import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../cor
 import { BACKGROUND, SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
-import { CROW_FLOATS, createCrowRenderer } from "./crowRenderer";
+import { CROW_FLOATS, createCompositor, type Compositor } from "./compositor";
+import { compositePlan } from "../core/compositePlan";
 
 const canvas = new OffscreenCanvas(1, 1);
 // Buffer transport reads the pixels back every frame.
@@ -88,7 +89,15 @@ let sparks: { spark: Spark; born: number }[] = [];
 let lastSparkMs = -Infinity;
 let shownBlade: { step: BladeStep; hand: boolean } | null = null;
 let fps = createFpsCounter();
-let crowRenderer: ReturnType<typeof createCrowRenderer> | undefined;
+// Undefined until tried; null without WebGL2 or after a context loss (2D output, no sprites).
+let compositor: Compositor | null | undefined;
+// Where the last drawn frame lives: the 2D canvas, or the compositor's canvas.
+let output: "gl" | "2d" = "2d";
+let glMs: number[] = [];
+let glFrameMs = 0;
+// Temporary stage 1 check: once a session, a GL frame with no sprites is compared with the 2D canvas.
+let identityChecked = false;
+let lastSprites = 0;
 let crowMs: number[] = [];
 let atmosphereMs: number[] = [];
 // The lightning keeps the origins where the seal fired; each re-strike draws a new set of bolts.
@@ -340,9 +349,11 @@ function resetSession() {
   dustMs = [];
   vortexMs = [];
   reaperMs = [];
+  glMs = [];
+  identityChecked = false;
   if (plateCanvas) resetPlateMatch();
-  // A renderer lost to a GPU reset gets another try with the next camera session.
-  if (crowRenderer === null) crowRenderer = undefined;
+  // A compositor lost to a GPU reset gets another try with the next camera session.
+  if (compositor === null) compositor = undefined;
   lastReportMs = 0;
 }
 
@@ -648,18 +659,18 @@ function drawSparks(anchor: Anchor | null, t: number, power: number) {
   ctx.restore();
 }
 
-// Built during CHARGING so the shader compile and the atlas do not stall the first crow frame.
-function ensureCrowRenderer() {
-  if (crowRenderer !== undefined) return;
+// Built at connect, before the models load, so the shader compile and the atlas do not stall a frame.
+function ensureCompositor() {
+  if (compositor !== undefined) return;
   try {
-    crowRenderer = createCrowRenderer(() => {
-      log("crow renderer: WebGL context lost, crows off");
-      crowRenderer = null;
+    compositor = createCompositor(() => {
+      log("compositor: WebGL context lost, 2D output");
+      compositor = null;
     });
-    log(crowRenderer ? "crow renderer ready" : "crow renderer: no WebGL2, crows off");
+    log(compositor ? "compositor ready" : "compositor: no WebGL2, 2D output, sprites off");
   } catch (err) {
-    logError(`crow renderer failed: ${err}`);
-    crowRenderer = null;
+    logError(`compositor failed, 2D output: ${err}`);
+    compositor = null;
   }
 }
 
@@ -730,8 +741,7 @@ function drawLightning(p: number, w: number, h: number) {
 // Feathers first, so the crows fly over them.
 function drawSprites(effect: Effect, reverse: boolean) {
   if (!crows?.length && !feathers?.length) return;
-  ensureCrowRenderer();
-  if (!crowRenderer) return;
+  if (!compositor) return;
   const start = performance.now();
   let count = 0;
   const put = (f: CrowFrame) => {
@@ -754,14 +764,7 @@ function drawSprites(effect: Effect, reverse: boolean) {
     if (crowLite && crow.tier === "swarm" && i % 2) return;
     for (const f of crowTrail(crow, effect.vanish, reverse, crow.tier === "swarm" || (crow.tier === "mid" && !crowLite))) put(f);
   });
-  if (count) {
-    try {
-      ctx.drawImage(crowRenderer.render(crowData, count, canvas.width, canvas.height), 0, 0);
-    } catch (err) {
-      logError(`crow render failed, crows off: ${err}`);
-      crowRenderer = null;
-    }
-  }
+  compositor.sprites(crowData, count);
   crowMs.push(performance.now() - start);
 }
 
@@ -2533,8 +2536,6 @@ function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
     segmenter = null;
   }
   if (!cut) return;
-  // Builds the smoke renderer during the charge, not on the first puff frame.
-  if (step.chakra > 0) ensureCrowRenderer();
   const { width, height } = canvas;
   if (!layout && personAt) layout = cloneLayout(personAt, width, height);
   if (step.chakra > 0 && settings.jutsus.shadowClones.chakra) drawChakra(step.chakra, t);
@@ -2651,8 +2652,7 @@ function drawPuffs(step: CloneStep) {
 }
 
 function renderPuffs(groups: PuffParticle[][], puffMs: number) {
-  ensureCrowRenderer();
-  if (!crowRenderer) return;
+  if (!compositor) return;
   let count = 0;
   for (const puff of groups) {
     for (const p of puff) {
@@ -2662,13 +2662,7 @@ function renderPuffs(groups: PuffParticle[][], puffMs: number) {
       crowData.set([f.x, f.y, f.size, f.heading, f.alpha, f.frame, f.roll], o);
     }
   }
-  if (!count) return;
-  try {
-    ctx.drawImage(crowRenderer.render(crowData, count, canvas.width, canvas.height), 0, 0);
-  } catch (err) {
-    logError(`crow render failed, smoke off: ${err}`);
-    crowRenderer = null;
-  }
+  compositor.sprites(crowData, count);
 }
 
 const SUB_GAIN_MS = 100;
@@ -2678,7 +2672,6 @@ const SUB_PUFF_AT = [0.25, 0.5, 0.75];
 // covers the frame and the log drops in where the person stood, under the smoke.
 function drawSubstitution(frame: VideoFrame, t: number, state: VanishState, step: SubstitutionStep) {
   if (step.segmenter && segmenter) {
-    ensureCrowRenderer();
     try {
       segmentMask(frame, t, (confidence, mask) => {
         subBox = personBox(confidence, mask.width, mask.height) ?? subBox;
@@ -3362,14 +3355,29 @@ function draw(frame: VideoFrame, t: number) {
   report(t);
 }
 
+// Hands the 2D canvas to the compositor, which puts the sprites on top. A lost context or no WebGL2
+// leaves the frame on the 2D canvas.
+function present() {
+  const queued = compositor?.queued ?? 0;
+  lastSprites = queued;
+  const plan = compositePlan({ gl: compositor != null, sprites: queued, transport: mode });
+  output = "2d";
+  if (plan.output !== "gl" || !compositor) return;
+  const start = performance.now();
+  try {
+    if (compositor.present(canvas, plan)) output = "gl";
+  } catch (err) {
+    logError(`compositor failed, 2D output: ${err}`);
+    compositor = null;
+  }
+  glFrameMs = performance.now() - start;
+}
+
 function drawCrowVanish(frame: VideoFrame, t: number, state: VanishState, effect: Effect) {
   const crowsOn = settings.jutsus.crowVanish.crows;
   crowSpawnOpen = crowsOn && effect.segmenter && canSpawnCrows(effect.vanish, state === "REAPPEAR");
   // The eyes go under the reveal, so the plate covers the Sharingan as the face dissolves.
-  if (effect.face) {
-    eyeGlow(frame, t, effect);
-    if (crowsOn) ensureCrowRenderer();
-  }
+  if (effect.face) eyeGlow(frame, t, effect);
   reveal(frame, t, effect);
   drawAtmosphere(effect);
   if (!effect.segmenter) crows = null;
@@ -3430,7 +3438,7 @@ function drawDebugText(state: VanishState, sealed: boolean, effect: Effect) {
 function report(t: number) {
   if (t - lastReportMs > 5000) {
     const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : "-");
-    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, reaper avg ${avg(reaperMs)} ms over ${reaperMs.length} frames, ${shownFps} fps`);
+    log(`sign avg ${avg(signMs)} ms over ${signMs.length} runs, segment avg ${avg(segMs)} ms over ${segMs.length} frames, face avg ${avg(faceMs)} ms over ${faceMs.length} frames, hand avg ${avg(handMs)} ms over ${handMs.length} frames, crow avg ${avg(crowMs)} ms over ${crowMs.length} frames, atmosphere avg ${avg(atmosphereMs)} ms over ${atmosphereMs.length} frames, clone avg ${avg(cloneMs)} ms over ${cloneMs.length} frames, fire avg ${avg(fireMs)} ms over ${fireMs.length} frames, hologram avg ${avg(holoMs)} ms over ${holoMs.length} frames, dust cube avg ${avg(dustMs)} ms over ${dustMs.length} frames, vortex avg ${avg(vortexMs)} ms over ${vortexMs.length} frames, reaper avg ${avg(reaperMs)} ms over ${reaperMs.length} frames, gl avg ${avg(glMs)} ms over ${glMs.length} frames, ${shownFps} fps`);
     if (!fireLite && fireMs.length && Number(avg(fireMs)) > FIRE_LITE_MS) {
       fireLite = true;
       log(`fire over ${FIRE_LITE_MS} ms a frame: flames off, gradients only`);
@@ -3467,17 +3475,32 @@ function report(t: number) {
     dustMs = [];
     vortexMs = [];
     reaperMs = [];
+    glMs = [];
     lastReportMs = t;
   }
 }
 
 async function reply(t: number, timestamp: number) {
+  const gl = output === "gl" ? compositor : null;
   if (mode === "frame") {
-    const [msg, transfer] = await packFrame(new VideoFrame(canvas, { timestamp }), "frame", t);
+    const start = performance.now();
+    const out = new VideoFrame(gl ? gl.canvas : canvas, { timestamp });
+    if (gl) glMs.push(glFrameMs + performance.now() - start);
+    const [msg, transfer] = await packFrame(out, "frame", t);
     send(msg, transfer);
     return;
   }
-  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const start = performance.now();
+  const data = gl ? gl.read() : ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  // gl avg is the whole GL cost of a frame: upload, draw and readback.
+  if (gl) glMs.push(glFrameMs + performance.now() - start);
+  if (gl && !identityChecked && lastSprites === 0 && settings.consoleLogs) {
+    identityChecked = true;
+    const want = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let delta = 0;
+    for (let i = 0; i < want.length; i++) delta = Math.max(delta, Math.abs(want[i] - data[i]));
+    log(`compositor identity: max delta ${delta} over ${canvas.width}x${canvas.height}`);
+  }
   const init: VideoFrameBufferInit = { format: "RGBA", codedWidth: canvas.width, codedHeight: canvas.height, timestamp };
   send({ type: "frame", t, buffer: data.buffer, init }, [data.buffer]);
 }
@@ -3490,6 +3513,7 @@ async function onFrame(msg: Extract<EngineMessage, { type: "frame" }>) {
   } finally {
     frame.close();
   }
+  present();
   await reply(msg.t, frame.timestamp);
 }
 
@@ -3570,5 +3594,6 @@ self.onmessage = (event: MessageEvent) => {
   log("worker connected");
   sendSoundFiles(port);
   if (!signer) startSigner();
+  ensureCompositor();
   modelsLoading ??= loadModels();
 };
