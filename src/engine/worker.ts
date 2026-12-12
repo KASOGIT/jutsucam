@@ -1768,7 +1768,7 @@ function drawOni(t: number, head: Point, hw: number, step: ReaperStep, gl: Compo
     drawSashBlade(g, x, y, hw);
     for (const [corner, s] of [[left, -1], [right, 1]] as [Point, number][]) drawClaw(g, corner, hw * 0.3, s > 0 ? Math.PI * 0.6 : Math.PI * 0.4, s);
     g.restore();
-    return { x, y, hw, ghost: step.ghost, veil: step.veil, sway, bottom, t: t - (reaperT0 ?? t), glow: step.glow, lite: reaperLite };
+    return { x, y, hw, ghost: step.ghost, veil: step.veil, sway, bottom, t: t - (reaperT0 ?? t), glow: step.glow, held: step.held, lite: reaperLite };
   }
   const half = reaperGhostCtx;
   sizeTo(reaperGhost, Math.ceil(width / 2), Math.ceil(height / 2));

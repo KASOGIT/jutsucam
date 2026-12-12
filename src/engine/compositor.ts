@@ -1044,6 +1044,11 @@ void main() {
     float fold = vnoise(vec2(q.x * 2.5 * (1.0 - 0.3 * k), q.y * 0.35 - t * 0.0002));
     vec3 v = mix(${vec3(REAPER.veil)}, ${vec3(REAPER.fold)}, smoothstep(0.45, 0.85, fold) * 0.8);
     v = mix(${vec3(REAPER.dark)}, v, smoothstep(0.0, 0.05, inVeil));
+    // The soul held in the closed veil, lit through the cloth, which thickens around it.
+    float hd = length(q - sq) / 1.1;
+    float hl = soul.z * exp(-hd * hd) * (0.85 + 0.15 * sin(t * 0.006));
+    v = mix(v, ${vec3(REAPER.stream)}, 0.8 * hl) + ${vec3(REAPER.soul)} * 0.4 * hl;
+    a = max(a, 0.9 * hl);
     a *= smoothstep(-0.05, 0.0, inVeil);
     c = vec4(v * a, a);
   }
@@ -1129,7 +1134,7 @@ void main() {
   color = over(eyes, vec4(graded, c.a)) * pose.w;
 }`;
 
-export type OniPose = { x: number; y: number; hw: number; ghost: number; veil: number; sway: number; bottom: number; t: number; glow: number; lite: boolean };
+export type OniPose = { x: number; y: number; hw: number; ghost: number; veil: number; sway: number; bottom: number; t: number; glow: number; held: number; lite: boolean };
 export type ReaperFrame = {
   mood: number;
   person: OffscreenCanvas | null;
@@ -1922,7 +1927,7 @@ export function createCompositor(onLost: () => void) {
             gl.uniform1f(uo.flip, flip);
             gl.uniform4f(uo.pose, o.x, o.y, o.hw, o.ghost);
             gl.uniform4f(uo.veil, o.veil, o.sway, (o.bottom - o.y) / o.hw, o.t);
-            gl.uniform4f(uo.soul, soul.x, soul.y, 0, o.glow);
+            gl.uniform4f(uo.soul, soul.x, soul.y, o.held, o.glow);
             gl.uniform1f(uo.lite, o.lite ? 1 : 0);
             setPost(uo.post);
             gl.enable(gl.SCISSOR_TEST);

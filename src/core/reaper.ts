@@ -31,9 +31,12 @@ const PULL_MS = 900;
 const GLOW_MS = 200;
 const TAKEN_AT = 1900;
 const TAKEN_MS = 300;
+const SHUT_AT = 1700;
+const SHUT_MS = 400;
 const DRAIN_MS = 600;
-const FADE_AT = 1700;
-const FADE_MS = 500;
+const FADE_AT = 1200;
+const FADE_MS = 1000;
+const LET_GO_AT = 1700;
 const LET_GO_MS = 300;
 const LEAVE_AT = 2200;
 const LEAVE_MS = 300;
@@ -96,14 +99,14 @@ export function createReaperController() {
           return {
             mood: fade,
             ghost,
-            // The veil closes around the soul as it is taken.
-            veil: Math.min(ghost, 1 - ramp(e - TAKEN_AT, TAKEN_MS)),
+            // The veil closes around the soul as it arrives, then holds it, lit through the cloth.
+            veil: Math.min(ghost, 1 - ramp(e - SHUT_AT, SHUT_MS)),
             flames: Math.min(HALF_FLAMES + (1 - HALF_FLAMES) * ramp(e, FLAMES_MS), fade),
             beads: Math.min(ramp(e - BEADS_AT, BEADS_MS), fade),
-            hands: e < PULL_AT ? ramp(e - HANDS_AT, HANDS_MS) : 1 - ramp(e - FADE_AT, LET_GO_MS),
+            hands: e < PULL_AT ? ramp(e - HANDS_AT, HANDS_MS) : 1 - ramp(e - LET_GO_AT, LET_GO_MS),
             soul: ramp(e - PULL_AT, PULL_MS),
             glow: Math.min(ramp(e - PULL_AT, GLOW_MS), 1 - ramp(e - TAKEN_AT, TAKEN_MS)),
-            held: 0,
+            held: Math.min(ramp(e - TAKEN_AT, TAKEN_MS), fade),
             drain: ramp(e - PULL_AT, DRAIN_MS),
             body: 1 - ramp(e - FADE_AT, FADE_MS),
           };
@@ -122,7 +125,7 @@ export function createReaperController() {
             hands: 0,
             soul: 1 - ramp(e - FALL_AT, FALL_MS),
             glow: Math.min(ramp(e - GLOW_BACK_AT, GLOW_MS), 1 - ramp(e - FORM_AT, SOUL_OUT_MS)),
-            held: 0,
+            held: Math.min(ghost, 1 - ramp(e - VEIL_AT, VEIL_MS)),
             drain: 1 - ramp(e - COLOUR_AT, COLOUR_MS),
             body: ramp(e - FORM_AT, FORM_MS),
           };
