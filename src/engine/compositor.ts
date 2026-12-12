@@ -8,6 +8,7 @@ import { FIRE_FLOATS, FIRE_RAMP, type FireLight } from "../core/fireShape";
 import { atlasCell, ATLAS_COLUMNS, crowBackOutline, crowFrontOutline, crowOutline, wingPose, type Point } from "../core/crowShape";
 import type { CompositePlan } from "../core/compositePlan";
 import { guidedCoefficients, guidedUpsample } from "../core/guidedMask";
+import { CHARM_GRADE, CLOUD_COVER, type HeartFrame } from "../core/charm";
 import { CLONE_SHADOW, REVEAL as CLONE_REVEAL, type CloneTone } from "../core/clones";
 import { WRAP_STRENGTH, wrapWidth } from "../core/matte";
 import { BLOOM_STRENGTH, bloomLevels, GRAIN_SD, grainAmplitude, IDENTITY_LEVELS, type Levels } from "../core/post";
@@ -783,7 +784,8 @@ void main() {
 
 // A ring slot placed by its clone transform (p = scale s + shift): 0 its shadow, the alpha read through
 // the mips, offset and dark; 1 the clone, toned, tinted, revealed from its box centre out with a noisy
-// edge (REVEAL from core/clones); 2 the live person as cut; 3 an overlay canvas as is. Premultiplied, over.
+// edge (REVEAL from core/clones); 2 the live person as cut. In charm mode the clone takes the rose grade
+// (charmGrade in core/charm) and a pink light on its edge. Premultiplied, over.
 const CLONES_FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D tex;
@@ -794,7 +796,7 @@ uniform vec3 xf;
 uniform vec3 shadow;
 uniform vec3 gain;
 uniform float contrast;
-uniform vec4 tint;
+uniform float charm;
 uniform vec4 rect;
 uniform float reveal;
 out vec4 color;
@@ -809,10 +811,6 @@ float revealed(vec2 p) {
 }
 void main() {
   vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
-  if (mode == 3) {
-    color = texture(tex, p / viewport);
-    return;
-  }
   vec2 s = ((mode == 0 ? p - shadow.xy : p) - xf.yz) / xf.x;
   vec2 uv = s / viewport;
   if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
@@ -830,9 +828,172 @@ void main() {
   }
   vec3 rgb = c.rgb / max(c.a, 0.0001);
   rgb = clamp(((rgb - 0.5) * contrast + 0.5) * gain, 0.0, 1.0);
-  rgb = mix(rgb, tint.rgb, tint.a);
+  if (charm > 0.0) {
+    float luma = dot(rgb, vec3(0.299, 0.587, 0.114));
+    vec3 ramp = luma < 0.5 ? mix(${vec3(CHARM_GRADE.dark)}, ${vec3(CHARM_GRADE.mid)}, luma * 2.0) : mix(${vec3(CHARM_GRADE.mid)}, ${vec3(CHARM_GRADE.light)}, luma * 2.0 - 1.0);
+    rgb = mix(rgb, ramp, ${CHARM_GRADE.mix.toFixed(3)});
+    // Light from behind: strongest where the blurred silhouette falls away, up and to the sides.
+    float edge = 1.0 - textureLod(tex, uv - vec2(0.0, 0.006), 4.0).a;
+    rgb = 1.0 - (1.0 - rgb) * (1.0 - vec3(1.0, 0.55, 0.75) * 0.9 * smoothstep(0.15, 0.6, edge));
+  }
   float a = c.a * revealed(p);
   color = vec4(rgb * a, a);
+}`;
+
+// Charm mode's clouds over the clones: two banks of cumulus, the far one higher, rosier and slower. A bank
+// is round puffs scattered on a grid at two sizes, blended like metaballs; a puff is as big as the cover
+// (cloudCover in core/charm) at its own centre, so the top breaks into domes. Lit from above by the puffs'
+// blended normals, the edge frayed by noise.
+const CLOUDS_FRAGMENT = `#version 300 es
+precision highp float;
+uniform vec2 viewport;
+uniform float flip;
+uniform vec4 rects[2];
+uniform int count;
+uniform sampler2D person;
+uniform float reveal;
+uniform float t;
+out vec4 color;
+${POST}
+${NOISE}
+float cover(vec2 p, float lift) {
+  float c = 0.0;
+  for (int i = 0; i < count; i++) {
+    vec4 r = rects[i];
+    float u = abs(p.x - r.x) / r.z;
+    // The bank rises from the bottom of the clone with the reveal.
+    float v = (p.y - r.y) / r.w + 0.5 + lift - 0.5 * (1.0 - reveal);
+    c = max(c, smoothstep(${CLOUD_COVER.top.toFixed(3)}, ${CLOUD_COVER.full.toFixed(3)}, v) * (1.0 - smoothstep(${CLOUD_COVER.side.toFixed(3)}, ${CLOUD_COVER.end.toFixed(3)}, u)));
+  }
+  return c;
+}
+// The puffs of one grid at p: their blended outward normal (xy) and height above the cloud's skin (z),
+// in cells.
+vec3 puffs(vec2 p, float lift, float cell, vec2 drift) {
+  vec2 q = p / cell + drift, i = floor(q);
+  float sum = 0.0001;
+  vec2 n = vec2(0.0);
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 k = i + vec2(float(x), float(y));
+      vec2 o = k + 0.2 + 0.6 * vec2(hash(k), hash(k + 31.7));
+      float r = (0.6 + 0.35 * hash(k + 71.3)) * cover((o - drift) * cell, lift);
+      if (r < 0.05) continue;
+      vec2 d = q - o;
+      float w = exp(9.0 * (r - length(d)));
+      sum += w;
+      n += w * d / r;
+    }
+  }
+  return vec3(n / sum, log(sum) / 9.0);
+}
+// Premultiplied colour of one bank.
+vec4 bank(vec2 p, float lift, float cell, vec2 drift, vec3 shade, vec3 lit) {
+  if (cover(p + vec2(0.0, cell), lift) <= 0.0) return vec4(0.0);
+  vec2 f = p / cell + drift;
+  float fray = fbm(f * 3.0 + vec2(0.0, t * 0.00015)) - 0.5;
+  vec3 big = puffs(p + fray * 0.2 * cell, lift, cell, drift);
+  vec3 small = puffs(p + fray * 0.12 * cell, lift, cell * 0.42, drift * 2.4 + 5.3);
+  float z = max(big.z, 0.42 * small.z + 0.06) + 0.16 * fray;
+  float a = smoothstep(0.0, 0.16, z);
+  vec2 n = big.xy + 0.55 * small.xy;
+  float light = smoothstep(-0.75, 0.75, dot(n, vec2(-0.35, -0.95)) + 0.35 * fray);
+  vec3 col = mix(shade, lit, light);
+  // Thin edges let the light through.
+  col = mix(col, lit, 0.4 * (1.0 - smoothstep(0.0, 0.1, z)));
+  return vec4(col * a, a);
+}
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
+  // Hidden by the live person, drawn next: skip the work.
+  if (textureLod(person, p / viewport, 0.0).a > 0.99) {
+    color = vec4(0.0);
+    return;
+  }
+  // The puffs reach past their centres: gone by the cover's top, so the face stays clear.
+  float clear = 0.0;
+  for (int i = 0; i < count; i++) clear = max(clear, smoothstep(${CLOUD_COVER.top.toFixed(3)}, ${(CLOUD_COVER.top + 0.05).toFixed(3)}, (p.y - rects[i].y) / rects[i].w + 0.5));
+  if (clear <= 0.0) {
+    color = vec4(0.0);
+    return;
+  }
+  float w = rects[0].z;
+  vec4 far = bank(p, -0.02, 0.2 * w, vec2(3.0 + t * 0.00005, 3.0), vec3(0.78, 0.46, 0.62), vec3(1.0, 0.86, 0.92));
+  vec4 near = bank(p, -0.14, 0.25 * w, vec2(17.0 - t * 0.00008, 9.0), vec3(0.86, 0.56, 0.71), vec3(1.0, 0.97, 0.98));
+  vec4 c = (near + far * (1.0 - near.a)) * clear;
+  color = c.a > 0.0 ? vec4(grade(c.rgb / c.a) * c.a + grain(gl_FragCoord.xy) * c.a, c.a) : vec4(0.0);
+}`;
+
+// One heart: a quad 3.6 sizes wide (room for the burst), the heart's distance field domed into a glossy
+// body, turned about its upright axis; bursting, it thins out as a ring of sparks flies off (light, added).
+const HEART_VERTEX = `#version 300 es
+uniform vec2 viewport;
+uniform float flip;
+uniform vec4 heart;
+out vec2 q;
+void main() {
+  q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 3.6 - 1.8;
+  vec2 p = heart.xy + q * heart.z;
+  gl_Position = vec4(p.x / viewport.x * 2.0 - 1.0, (1.0 - p.y / viewport.y * 2.0) * flip, 0.0, 1.0);
+}`;
+const HEART_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 q;
+uniform vec4 heart;
+uniform vec4 pose;
+uniform float level;
+out vec4 color;
+${POST}
+float dot2(vec2 v) { return dot(v, v); }
+// q in heart widths, y down; negative inside.
+float sdHeart(vec2 p) {
+  p = vec2(abs(p.x), 0.55 - p.y * 1.2) * vec2(1.2, 1.0);
+  // Rounds the crease on the axis, so the dome has no ridge.
+  p.x = sqrt(p.x * p.x + 0.0016);
+  if (p.y + p.x > 1.0) return sqrt(dot2(p - vec2(0.25, 0.75))) - 0.35355;
+  return sqrt(min(dot2(p - vec2(0.0, 1.0)), dot2(p - 0.5 * max(p.x + p.y, 0.0)))) * sign(p.x - p.y);
+}
+float dome(vec2 p) {
+  float k = clamp(-sdHeart(p) / 0.34, 0.0, 1.0);
+  return 0.34 * sqrt(1.0 - (1.0 - k) * (1.0 - k));
+}
+void main() {
+  float c = cos(pose.x), s = sin(pose.x);
+  vec2 p = mat2(c, -s, s, c) * q;
+  p.x /= cos(pose.y);
+  float px = fwidth(p.y) * 1.2;
+  float d = sdHeart(p);
+  float a = (1.0 - smoothstep(-px, px, d)) * heart.w;
+  vec2 e = vec2(0.03, 0.0);
+  vec3 n = normalize(vec3(dome(p - e.xy) - dome(p + e.xy), dome(p - e.yx) - dome(p + e.yx), 0.06));
+  n = normalize(n + vec3(sin(pose.y) * 0.6, 0.0, 0.0));
+  float diff = max(0.0, dot(n, normalize(vec3(-0.4, -0.7, 0.6))));
+  vec3 body = mix(vec3(0.72, 0.05, 0.30), vec3(1.0, 0.42, 0.66), diff);
+  // Light through the rim, then the gloss: one sharp spot and a soft sheen.
+  body += vec3(1.0, 0.45, 0.65) * 0.45 * pow(max(0.0, 1.0 - n.z), 3.0);
+  float spec = max(0.0, dot(n, normalize(vec3(-0.35, -0.6, 1.1))));
+  body += vec3(1.0, 0.95, 0.97) * (0.75 * smoothstep(0.975, 0.992, spec) * (1.0 - smoothstep(-0.08, 0.02, p.x)) + 0.22 * pow(spec, 14.0));
+  vec3 rgb = (grade(min(body, 1.0)) + grain(gl_FragCoord.xy)) * a;
+  // A soft pink halo off the body, fading with it.
+  vec3 light = vec3(1.0, 0.35, 0.6) * 0.22 * heart.w * exp(-max(d, 0.0) * 9.0) * (1.0 - a);
+  float burst = pose.z;
+  if (burst > 0.0) {
+    float out1 = 1.0 - (1.0 - burst) * (1.0 - burst);
+    float fade = (1.0 - burst) * smoothstep(0.0, 0.12, burst);
+    // Nine sparks, long and thin along their way out.
+    float ang = atan(q.y, q.x) + pose.w;
+    float step9 = 6.28319 / 9.0;
+    float k = floor(ang / step9);
+    float off = (fract(ang / step9) - 0.5) * step9;
+    float reach = 0.45 + (0.45 + 0.7 * fract(sin(mod(k, 9.0) * 12.9 + pose.w) * 43.7)) * out1;
+    float r = length(q);
+    vec2 sp = vec2(r * cos(off) - reach, r * sin(off));
+    float star = exp(-dot2(sp / vec2(0.11, 0.028))) + 0.6 * exp(-dot2(sp / vec2(0.05)));
+    float off2 = (r - 0.35 - 0.8 * out1) / 0.05;
+    float ring = 0.25 * exp(-off2 * off2);
+    light += (vec3(1.0, 0.75, 0.86) * star + vec3(1.0, 0.45, 0.68) * ring) * fade;
+  }
+  color = vec4(rgb + light, a) * level;
 }`;
 
 // The chakra aura from the live mask (alpha, mipmapped): a rim just outside the silhouette and flame
@@ -1246,9 +1407,10 @@ void main() {
 
 // This frame's clones: the matte inputs for this frame's ring slot (written then read), the clones far
 // first with their slot, transform (p = scale s + shift, the pop applied), tone, box and shadow offset;
-// the reveal; the aura (live mask bytes, colour, level) or null; the charm tint (alpha 0 off); the
-// overlays under and over the live person.
+// the reveal; the aura (live mask bytes, colour, level) or null; the charm (the clones' boxes for the
+// clouds, none when nobody is seen, and the hearts) or null.
 export type CloneDraw = { slot: number; scale: number; shiftX: number; shiftY: number; tone: CloneTone; rect: { cx: number; cy: number; w: number; h: number }; shadow: { x: number; y: number } };
+export type HeartDraw = HeartFrame & { back: boolean; phase: number };
 export type ClonesFrame = {
   camera: OffscreenCanvas;
   raw: Float32Array;
@@ -1260,9 +1422,7 @@ export type ClonesFrame = {
   clones: CloneDraw[];
   reveal: number;
   aura: { bytes: Uint8Array; level: number; rgb: [number, number, number] } | null;
-  tint: [number, number, number, number];
-  under: OffscreenCanvas | null;
-  over: OffscreenCanvas | null;
+  charm: { rects: CloneDraw["rect"][]; hearts: HeartDraw[] } | null;
   t: number;
 };
 
@@ -1346,13 +1506,15 @@ export function createCompositor(onLost: () => void) {
   const cutProgram = link(gl, BASE_VERTEX, CLONE_CUT);
   const ucut = at(cutProgram, ["camera", "coef"]);
   const clonesProgram = link(gl, BASE_VERTEX, CLONES_FRAGMENT);
-  const uc = at(clonesProgram, ["tex", "viewport", "flip", "mode", "xf", "shadow", "gain", "contrast", "tint", "rect", "reveal"]);
+  const uc = at(clonesProgram, ["tex", "viewport", "flip", "mode", "xf", "shadow", "gain", "contrast", "charm", "rect", "reveal"]);
+  const cloudsProgram = link(gl, BASE_VERTEX, CLOUDS_FRAGMENT);
+  const ucl = at(cloudsProgram, ["viewport", "flip", "rects", "count", "person", "reveal", "t", "post"]);
+  const heartProgram = link(gl, HEART_VERTEX, HEART_FRAGMENT);
+  const uhe = at(heartProgram, ["viewport", "flip", "heart", "pose", "level", "post"]);
   const auraProgram = link(gl, BASE_VERTEX, AURA_FRAGMENT);
   const uq = at(auraProgram, ["mask", "viewport", "flip", "aura", "t"]);
   const cloneCamTex = texture(gl, gl.NEAREST);
   const auraTex = texture(gl, gl.LINEAR_MIPMAP_LINEAR);
-  const cloneUnderTex = texture(gl, gl.LINEAR);
-  const cloneOverTex = texture(gl, gl.LINEAR);
   // The ring of matted cut-outs, full size and mipmapped (the shadows read a blurred level): made at the
   // first clones frame of a size, freed between casts.
   let cloneRing: { tex: WebGLTexture; fbo: WebGLFramebuffer }[] = [];
@@ -1674,7 +1836,8 @@ export function createCompositor(onLost: () => void) {
   let checked = false;
   let matteChecked = false;
   // The clones layer: this frame's person cut into its ring slot through the matte, then the shadows and
-  // clones far first, the aura, the live person again from its slot, and the charm overlays.
+  // clones far first, the charm clouds and far hearts, the aura, the live person again from its slot, and
+  // the near hearts.
   const drawClones = (cf: ClonesFrame, flip: number, width: number, height: number) => {
     const size = `${width}x${height}x${cf.slots}`;
     if (size !== cloneRingSize) {
@@ -1728,7 +1891,7 @@ export function createCompositor(onLost: () => void) {
     gl.uniform2f(uc.viewport, width, height);
     gl.uniform1f(uc.flip, flip);
     gl.uniform1f(uc.reveal, cf.reveal);
-    gl.uniform4f(uc.tint, ...cf.tint);
+    gl.uniform1f(uc.charm, cf.charm ? 1 : 0);
     const draw = (mode: number) => {
       gl.uniform1i(uc.mode, mode);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1745,22 +1908,37 @@ export function createCompositor(onLost: () => void) {
         draw(1);
       }
     }
-    // Same-size overlays go through texSubImage2D.
-    const overlay = (tex: WebGLTexture, src: OffscreenCanvas | null) => {
-      if (!src) return;
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      unpackPlain(gl);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-      const size = `${src.width}x${src.height}`;
-      if (reaperSizes.get(tex) === size) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
-      else {
-        upload(gl, src);
-        reaperSizes.set(tex, size);
+    const drawHearts = (back: boolean) => {
+      const hearts = cf.charm?.hearts.filter((h) => h.back === back && h.size > 0);
+      if (!hearts?.length) return;
+      gl.useProgram(heartProgram);
+      gl.uniform2f(uhe.viewport, width, height);
+      gl.uniform1f(uhe.flip, flip);
+      gl.uniform1f(uhe.level, cf.reveal);
+      setPost(uhe.post);
+      for (const h of hearts) {
+        gl.uniform4f(uhe.heart, h.x, h.y, h.size, h.alpha);
+        gl.uniform4f(uhe.pose, h.tilt, h.turn, h.burst, h.phase);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      draw(3);
+      gl.useProgram(clonesProgram);
     };
-    overlay(cloneUnderTex, cf.under);
+    if (cf.charm?.rects.length && cf.reveal > 0) {
+      const rects = cf.charm.rects.slice(0, 2);
+      gl.useProgram(cloudsProgram);
+      gl.bindTexture(gl.TEXTURE_2D, slot.tex);
+      gl.uniform1i(ucl.person, 0);
+      gl.uniform2f(ucl.viewport, width, height);
+      gl.uniform1f(ucl.flip, flip);
+      gl.uniform4fv(ucl.rects, rects.flatMap((r) => [r.cx, r.cy, r.w, r.h]));
+      gl.uniform1i(ucl.count, rects.length);
+      gl.uniform1f(ucl.reveal, cf.reveal);
+      gl.uniform1f(ucl.t, cf.t);
+      setPost(ucl.post);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.useProgram(clonesProgram);
+    }
+    drawHearts(true);
     if (cf.aura && cf.aura.level > 0) {
       gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
       gl.useProgram(auraProgram);
@@ -1780,7 +1958,7 @@ export function createCompositor(onLost: () => void) {
     gl.bindTexture(gl.TEXTURE_2D, slot.tex);
     gl.uniform3f(uc.xf, 1, 0, 0);
     draw(2);
-    overlay(cloneOverTex, cf.over);
+    drawHearts(false);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(baseVao);
   };
@@ -1863,11 +2041,8 @@ export function createCompositor(onLost: () => void) {
       if (gl.isContextLost()) return;
       freeCloneRing();
       gl.activeTexture(gl.TEXTURE1);
-      for (const tex of [cloneCamTex, cloneUnderTex, cloneOverTex]) {
-        reaperSizes.delete(tex);
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      }
+      gl.bindTexture(gl.TEXTURE_2D, cloneCamTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.activeTexture(gl.TEXTURE0);
     },
     clones(next: ClonesFrame) {
