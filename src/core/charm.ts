@@ -42,7 +42,9 @@ export function charmGrade(rgb: [number, number, number]): [number, number, numb
   return rgb.map((c, i) => c + (from[i] + (to[i] - from[i]) * k - c) * mix) as [number, number, number];
 }
 
-export const charmBox = (box: Box, _castTop: number | null): Box => box;
+// The person's box for the clouds and hearts: its top never above the head's at the cast, or a raised hand
+// would lift the clouds over the clones' faces.
+export const charmBox = (box: Box, castTop: number | null): Box => ({ ...box, y0: Math.max(box.y0, castTop ?? box.y0) });
 
 // How much cloud stands at a point of a clone, shared with the clouds shader: u from its centre in clone
 // widths, v the share of its height from the top. Nothing above the chin, full at the chest, soft sides.

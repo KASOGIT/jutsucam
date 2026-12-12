@@ -850,6 +850,7 @@ uniform vec2 viewport;
 uniform float flip;
 uniform vec4 rects[2];
 uniform int count;
+uniform sampler2D person;
 uniform float reveal;
 uniform float t;
 out vec4 color;
@@ -904,10 +905,22 @@ vec4 bank(vec2 p, float lift, float cell, vec2 drift, vec3 shade, vec3 lit) {
 }
 void main() {
   vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
+  // Hidden by the live person, drawn next: skip the work.
+  if (textureLod(person, p / viewport, 0.0).a > 0.99) {
+    color = vec4(0.0);
+    return;
+  }
+  // The puffs reach past their centres: gone by the cover's top, so the face stays clear.
+  float clear = 0.0;
+  for (int i = 0; i < count; i++) clear = max(clear, smoothstep(${CLOUD_COVER.top.toFixed(3)}, ${(CLOUD_COVER.top + 0.05).toFixed(3)}, (p.y - rects[i].y) / rects[i].w + 0.5));
+  if (clear <= 0.0) {
+    color = vec4(0.0);
+    return;
+  }
   float w = rects[0].z;
-  vec4 far = bank(p, 0.03, 0.2 * w, vec2(3.0 + t * 0.00005, 3.0), vec3(0.78, 0.46, 0.62), vec3(1.0, 0.86, 0.92));
-  vec4 near = bank(p, -0.12, 0.25 * w, vec2(17.0 - t * 0.00008, 9.0), vec3(0.86, 0.56, 0.71), vec3(1.0, 0.97, 0.98));
-  vec4 c = near + far * (1.0 - near.a);
+  vec4 far = bank(p, -0.02, 0.2 * w, vec2(3.0 + t * 0.00005, 3.0), vec3(0.78, 0.46, 0.62), vec3(1.0, 0.86, 0.92));
+  vec4 near = bank(p, -0.14, 0.25 * w, vec2(17.0 - t * 0.00008, 9.0), vec3(0.86, 0.56, 0.71), vec3(1.0, 0.97, 0.98));
+  vec4 c = (near + far * (1.0 - near.a)) * clear;
   color = c.a > 0.0 ? vec4(grade(c.rgb / c.a) * c.a + grain(gl_FragCoord.xy) * c.a, c.a) : vec4(0.0);
 }`;
 
@@ -950,16 +963,16 @@ void main() {
   p.x /= cos(pose.y);
   float px = fwidth(p.y) * 1.2;
   float d = sdHeart(p);
-  float a = smoothstep(px, -px, d) * heart.w;
+  float a = (1.0 - smoothstep(-px, px, d)) * heart.w;
   vec2 e = vec2(0.03, 0.0);
   vec3 n = normalize(vec3(dome(p - e.xy) - dome(p + e.xy), dome(p - e.yx) - dome(p + e.yx), 0.06));
   n = normalize(n + vec3(sin(pose.y) * 0.6, 0.0, 0.0));
   float diff = max(0.0, dot(n, normalize(vec3(-0.4, -0.7, 0.6))));
   vec3 body = mix(vec3(0.72, 0.05, 0.30), vec3(1.0, 0.42, 0.66), diff);
   // Light through the rim, then the gloss: one sharp spot and a soft sheen.
-  body += vec3(1.0, 0.45, 0.65) * 0.45 * pow(1.0 - n.z, 3.0);
+  body += vec3(1.0, 0.45, 0.65) * 0.45 * pow(max(0.0, 1.0 - n.z), 3.0);
   float spec = max(0.0, dot(n, normalize(vec3(-0.35, -0.6, 1.1))));
-  body += vec3(1.0, 0.95, 0.97) * (0.75 * smoothstep(0.975, 0.992, spec) * smoothstep(0.02, -0.08, p.x) + 0.22 * pow(spec, 14.0));
+  body += vec3(1.0, 0.95, 0.97) * (0.75 * smoothstep(0.975, 0.992, spec) * (1.0 - smoothstep(-0.08, 0.02, p.x)) + 0.22 * pow(spec, 14.0));
   vec3 rgb = (grade(min(body, 1.0)) + grain(gl_FragCoord.xy)) * a;
   // A soft pink halo off the body, fading with it.
   vec3 light = vec3(1.0, 0.35, 0.6) * 0.22 * heart.w * exp(-max(d, 0.0) * 9.0) * (1.0 - a);
@@ -972,11 +985,12 @@ void main() {
     float step9 = 6.28319 / 9.0;
     float k = floor(ang / step9);
     float off = (fract(ang / step9) - 0.5) * step9;
-    float reach = 0.45 + (0.45 + 0.7 * fract(sin(k * 12.9 + pose.w) * 43.7)) * out1;
+    float reach = 0.45 + (0.45 + 0.7 * fract(sin(mod(k, 9.0) * 12.9 + pose.w) * 43.7)) * out1;
     float r = length(q);
     vec2 sp = vec2(r * cos(off) - reach, r * sin(off));
     float star = exp(-dot2(sp / vec2(0.11, 0.028))) + 0.6 * exp(-dot2(sp / vec2(0.05)));
-    float ring = 0.25 * exp(-pow((r - 0.35 - 0.8 * out1) / 0.05, 2.0));
+    float off2 = (r - 0.35 - 0.8 * out1) / 0.05;
+    float ring = 0.25 * exp(-off2 * off2);
     light += (vec3(1.0, 0.75, 0.86) * star + vec3(1.0, 0.45, 0.68) * ring) * fade;
   }
   color = vec4(rgb + light, a) * level;
@@ -1494,7 +1508,7 @@ export function createCompositor(onLost: () => void) {
   const clonesProgram = link(gl, BASE_VERTEX, CLONES_FRAGMENT);
   const uc = at(clonesProgram, ["tex", "viewport", "flip", "mode", "xf", "shadow", "gain", "contrast", "charm", "rect", "reveal"]);
   const cloudsProgram = link(gl, BASE_VERTEX, CLOUDS_FRAGMENT);
-  const ucl = at(cloudsProgram, ["viewport", "flip", "rects", "count", "reveal", "t", "post"]);
+  const ucl = at(cloudsProgram, ["viewport", "flip", "rects", "count", "person", "reveal", "t", "post"]);
   const heartProgram = link(gl, HEART_VERTEX, HEART_FRAGMENT);
   const uhe = at(heartProgram, ["viewport", "flip", "heart", "pose", "level", "post"]);
   const auraProgram = link(gl, BASE_VERTEX, AURA_FRAGMENT);
@@ -1912,6 +1926,8 @@ export function createCompositor(onLost: () => void) {
     if (cf.charm?.rects.length && cf.reveal > 0) {
       const rects = cf.charm.rects.slice(0, 2);
       gl.useProgram(cloudsProgram);
+      gl.bindTexture(gl.TEXTURE_2D, slot.tex);
+      gl.uniform1i(ucl.person, 0);
       gl.uniform2f(ucl.viewport, width, height);
       gl.uniform1f(ucl.flip, flip);
       gl.uniform4fv(ucl.rects, rects.flatMap((r) => [r.cx, r.cy, r.w, r.h]));

@@ -11,7 +11,7 @@ import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather
 import { applyJutsu, cueVolume, DEFAULT_SETTINGS, type JutsuId, type Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
 import { activeJutsu, canStart, CLONE_TONE, cloneLayout, cloneRect, cloneShadow, createCloneController, cutoutAlpha, followLayout, personBox, steadyBox, pickDelayed, type Box, type CloneStep, type CloneTransform, type Rect } from "../core/clones";
-import { CHARM_PINK, cloudBands, type Heart, heartFrame, spawnHeart } from "../core/charm";
+import { CHARM_PINK, charmBox, cloudBands, type Heart, heartFrame, spawnHeart } from "../core/charm";
 import { puffFrame, spawnPuff, type PuffParticle } from "../core/smoke";
 import { createSubstitutionController, landingDust, logDrop, logLayout, LAND_MS, logLift, logLight, logShadow, logSquash, type LogLight, type LogRect, type SubstitutionStep } from "../core/substitution";
 import { type Aim, autoEndMs, breathFire, burstFrame, type CastMode, castMode, createFireballController, detachedBall, edgePoint, type Ember, emberFrame, fireballBall, type FireballStep, headAim, launchPoint, mouthAnchor } from "../core/fireball";
@@ -249,13 +249,15 @@ const chakraGlowCtx = chakraGlow.getContext("2d")!;
 let personAt: Box | null = null;
 let layout: CloneTransform[] | null = null;
 let layoutMs: number | null = null;
-// GL clones: the camera for this frame's ring slot, the overlays under and over the live person.
+// GL clones: the camera for this frame's ring slot.
 const cloneCam = new OffscreenCanvas(1, 1);
 const cloneCamCtx = cloneCam.getContext("2d")!;
 let clonesQueued = false;
 // The clones follow this steady box (mass centre, width frozen at the cast's first sight), not personAt.
 let cloneBox: Box | null = null;
 let castBoxWidth: number | null = null;
+// The head's height at the same moment, for the charm clouds (charmBox).
+let castBoxTop: number | null = null;
 // The cast's first frame (the aura's clock) and the path the ring was last written by.
 let clonesStartMs: number | null = null;
 let clonesPath: string | null = null;
@@ -1382,6 +1384,7 @@ function resetClones() {
   clonesPath = null;
   cloneBox = null;
   castBoxWidth = null;
+  castBoxTop = null;
   puffs = null;
   compositor?.releaseClones();
   hearts = [];
@@ -3067,7 +3070,9 @@ function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
 
 function steadyCloneBox(confidence: Float32Array, w: number, h: number) {
   cloneBox = steadyBox(confidence, w, h, castBoxWidth);
-  if (cloneBox) castBoxWidth ??= cloneBox.x1 - cloneBox.x0;
+  if (!cloneBox) return;
+  castBoxWidth ??= cloneBox.x1 - cloneBox.x0;
+  castBoxTop ??= cloneBox.y0;
 }
 
 // The clones' layout eases toward the person's current one; held while nobody is seen.
@@ -3122,10 +3127,10 @@ function cutOutGl(frame: VideoFrame, t: number, step: CloneStep, gl: Compositor)
   }
   const charm = settings.jutsus.shadowClones.charm;
   const box = cloneBox ?? personAt;
-  const rects = charm && box && layout && step.alpha > 0 ? layout.map((c) => cloneRect(box, c, width, height)) : [];
+  const rects = charm && box && layout && step.alpha > 0 ? layout.map((c) => cloneRect(charmBox(box, castBoxTop), c, width, height)) : [];
   const shown = charm && step.alpha > 0 ? charmHearts(rects, t) : [];
-  // A bursting heart flashes.
-  for (const h of shown) if (h.burst > 0) glowDisc(h.x, h.y, h.size, "255, 150, 195", 0.5 * (1 - h.burst) * step.alpha);
+  // A bursting heart flashes; not one behind the person, the bloom is added over them.
+  for (const h of shown) if (h.burst > 0 && !h.back) glowDisc(h.x, h.y, h.size, "255, 150, 195", 0.5 * (1 - h.burst) * step.alpha);
   const chakra = step.chakra > 0 && settings.jutsus.shadowClones.chakra;
   if (chakra) drawChakra(step.chakra, t, false);
   const rgb: [number, number, number] = charm ? [CHARM_PINK.r / 255, CHARM_PINK.g / 255, CHARM_PINK.b / 255] : [70 / 255, 170 / 255, 1];
@@ -3168,7 +3173,7 @@ function drawClones2d(t: number, step: CloneStep) {
     const charm = settings.jutsus.shadowClones.charm;
     // Clouds and hearts follow the person; with nobody seen, the clones keep their tint and lose those.
     const box = cloneBox ?? personAt;
-    const rects = charm && box ? layout.map((c) => cloneRect(box, c, width, height)) : [];
+    const rects = charm && box ? layout.map((c) => cloneRect(charmBox(box, castBoxTop), c, width, height)) : [];
     if (charm) {
       // Pink over the clones only (source-atop keeps it inside them), then clouds across them; the live
       // person is drawn after, so neither touches them.
