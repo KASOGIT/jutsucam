@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canStart } from "../src/core/clones";
 import { autoEndMs } from "../src/core/fireball";
-import { armJoints, armShoulders, createReaperController, hairStrand, handGrip, HOOD_WIDTH, noise1, ONI_FACE, ONI_HORN, veilCorners, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
+import { armJoints, armShoulders, soulScale, createReaperController, hairStrand, handGrip, HOOD_WIDTH, noise1, ONI_FACE, ONI_HORN, veilCorners, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
 
 // Timeline from the plan (round 3): charge 1000 (mood in, flames to half); VANISH demon in with its veil
 // open 0-600, beads 200-600, the hands reach 500-1000 and let go 1700-2000, soul pulled 1000-1900 and taken
@@ -247,7 +247,7 @@ describe("REAPER colours", () => {
 });
 
 describe("reaperLights", () => {
-  const anchors = { chest: { x: 500, y: 400 }, hood: { x: 800, y: 150 }, veil: { x: 800, y: 300 }, height: 1000, side: 1 };
+  const anchors = { chest: { x: 500, y: 400 }, hood: { x: 800, y: 150 }, veil: { x: 800, y: 300 }, height: 1000, side: 1, top: 200 };
   const step = (glow: number, flames: number) => ({ mood: 1, ghost: 1, veil: 1, flames, beads: 1, hands: 1, soul: 0.5, glow, drain: 0, body: 1 });
 
   it("puts the soul light on the soul, 3 hood widths wide, at 0.6 of the glow", () => {
@@ -500,5 +500,28 @@ describe("armShoulders", () => {
       { x: 491, y: 116 },
       { x: 509, y: 116 },
     ]);
+  });
+});
+
+// Decided in Meet, 2026-12-12: the soul cut-out (the person at 0.7, held by its chest) put its head on the
+// oni's. It shrinks as it travels, so it ends whole in the belly: its head 0.9 hw above its chest.
+describe("soul cut-out", () => {
+  const W = 1280;
+  const H = 720;
+  const box = { x0: 100, y0: 100, x1: 300, y1: 500 };
+  it("knows the top of the head: a face height above the chin, or the box top", () => {
+    expect(reaperAnchors({ chinX: 210, chinY: 220, height: 100 }, box, W, H)!.top).toBe(120);
+    expect(reaperAnchors(null, box, W, H)!.top).toBe(100);
+  });
+  it("leaves at 0.7 and ends with its head 0.9 hw above its chest", () => {
+    // Chest 340, head top 120: 220 px tall, hw 73.44.
+    expect(soulScale(0, 340, 120, 73.44)).toBe(0.7);
+    expect(soulScale(1, 340, 120, 73.44)).toBeCloseTo((0.9 * 73.44) / 220, 9);
+    expect(soulScale(0.5, 340, 120, 73.44)).toBeCloseTo((0.7 + (0.9 * 73.44) / 220) / 2, 9);
+  });
+  it("never grows past 0.7, and clamps the progress", () => {
+    expect(soulScale(1, 340, 300, 73.44)).toBe(0.7);
+    expect(soulScale(2, 340, 120, 73.44)).toBeCloseTo((0.9 * 73.44) / 220, 9);
+    expect(soulScale(-1, 340, 120, 73.44)).toBe(0.7);
   });
 });

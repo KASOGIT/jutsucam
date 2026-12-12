@@ -9,7 +9,7 @@ export type ReaperStep = { mood: number; ghost: number; veil: number; flames: nu
 export type ReaperFace = { chinX: number; chinY: number; height: number };
 // side: +1 when the spectre stands on the right of the person, -1 on the left.
 // veil: where the hands bring the soul, inside the veil below the head.
-export type ReaperAnchors = { chest: Point; hood: Point; veil: Point; height: number; side: number };
+export type ReaperAnchors = { chest: Point; hood: Point; veil: Point; height: number; side: number; top: number };
 
 const GONE: ReaperStep = { mood: 0, ghost: 0, veil: 0, flames: 0, beads: 0, hands: 0, soul: 0, glow: 0, drain: 0, body: 0 };
 const OFF: ReaperStep = { ...GONE, body: 1 };
@@ -146,7 +146,7 @@ export function reaperAnchors(face: ReaperFace | null, box: Box | null, frameW: 
   const x = Math.min(frameW - HOOD_MARGIN_X * hw, Math.max(HOOD_MARGIN_X * hw, headX + side * (HOOD_ASIDE * boxW + hw)));
   const y = Math.max(HOOD_MARGIN_TOP * hw, face ? face.chinY - HOOD_ABOVE_CHIN * face.height : box.y0);
   const veil = { x, y: Math.min(frameH - VEIL_MARGIN_BOTTOM * hw, y + VEIL_BELOW_HEAD * hw) };
-  return { chest, hood: { x, y }, veil, height, side };
+  return { chest, hood: { x, y }, veil, height, side, top: 0 };
 }
 
 // The soul on a curve from the chest (0) to the hood (1), bowed to the right of the way up.
@@ -333,4 +333,8 @@ const ARM_ROOTS = [
 ];
 export function armShoulders(hood: Point, hw: number, lite: boolean): Point[] {
   return ARM_ROOTS.slice(0, lite ? 2 : 4).map((r) => ({ x: hood.x + r.x * hw, y: hood.y + r.y * hw }));
+}
+
+export function soulScale(_soul: number, _chestY: number, _top: number, _hw: number): number {
+  return 0;
 }
