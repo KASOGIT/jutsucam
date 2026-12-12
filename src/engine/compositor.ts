@@ -801,6 +801,8 @@ out vec4 color;
 ${NOISE}
 // The reveal at a canvas pixel of the clone: 0 outside the growing noisy disc, 1 inside.
 float revealed(vec2 p) {
+  // Fully shown once revealed: an arm past the box is never clipped.
+  if (reveal >= 1.0) return 1.0;
   float d = length((p - rect.xy) / (0.5 * rect.zw));
   float n = vnoise(p / (0.08 * rect.z));
   float x = clamp((${CLONE_REVEAL.reach.toFixed(3)} * reveal - d - ${CLONE_REVEAL.noise.toFixed(3)} * n) / ${CLONE_REVEAL.soft.toFixed(3)}, 0.0, 1.0);

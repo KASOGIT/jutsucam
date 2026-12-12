@@ -22,7 +22,7 @@ const REVEAL_AT = 150;
 const REVEAL_MS = 300;
 const POP = 0.05;
 const CHAKRA_FADE_MS = 300;
-const SCALE = 0.85;
+const SCALE = 0.75;
 const SPREAD = 1.2;
 const DROP = 0.04;
 // Share of a clone's width allowed off-frame.
@@ -109,7 +109,20 @@ export function personBox(mask: Float32Array, width: number, height: number): Bo
 // The person's box for the clones' layout: centred on the mask's mass (an arm out or a stray blob barely
 // moves it) and `width` wide when given (frozen at the cast), else the bounding box width.
 export function steadyBox(mask: Float32Array, width: number, height: number, boxWidth: number | null): Box | null {
-  return personBox(mask, width, height);
+  const box = personBox(mask, width, height);
+  if (!box) return null;
+  let sum = 0;
+  let n = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (mask[y * width + x] < 0.5) continue;
+      sum += x + 0.5;
+      n++;
+    }
+  }
+  const cx = sum / n / width;
+  const half = (boxWidth ?? box.x1 - box.x0) / 2;
+  return { x0: cx - half, y0: box.y0, x1: cx + half, y1: box.y1 };
 }
 
 export function cloneLayout(box: Box, width: number, height: number): CloneTransform[] {

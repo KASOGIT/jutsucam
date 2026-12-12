@@ -10,7 +10,7 @@ import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, typ
 import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
 import { applyJutsu, cueVolume, DEFAULT_SETTINGS, type JutsuId, type Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
-import { activeJutsu, canStart, CLONE_TONE, cloneLayout, cloneRect, cloneShadow, createCloneController, cutoutAlpha, followLayout, personBox, pickDelayed, type Box, type CloneStep, type CloneTransform, type Rect } from "../core/clones";
+import { activeJutsu, canStart, CLONE_TONE, cloneLayout, cloneRect, cloneShadow, createCloneController, cutoutAlpha, followLayout, personBox, steadyBox, pickDelayed, type Box, type CloneStep, type CloneTransform, type Rect } from "../core/clones";
 import { CHARM_PINK, cloudBands, type Heart, heartFrame, spawnHeart } from "../core/charm";
 import { puffFrame, spawnPuff, type PuffParticle } from "../core/smoke";
 import { createSubstitutionController, landingDust, logDrop, logLayout, LAND_MS, logLift, logLight, logShadow, logSquash, type LogLight, type LogRect, type SubstitutionStep } from "../core/substitution";
@@ -255,6 +255,9 @@ const cloneCamCtx = cloneCam.getContext("2d")!;
 const cloneOver = new OffscreenCanvas(1, 1);
 const cloneOverCtx = cloneOver.getContext("2d")!;
 let clonesQueued = false;
+// The clones follow this steady box (mass centre, width frozen at the cast's first sight), not personAt.
+let cloneBox: Box | null = null;
+let castBoxWidth: number | null = null;
 // The cast's first frame (the aura's clock) and the path the ring was last written by.
 let clonesStartMs: number | null = null;
 let clonesPath: "gl" | "2d" | null = null;
@@ -1376,6 +1379,8 @@ function resetClones() {
   layoutMs = null;
   clonesStartMs = null;
   clonesPath = null;
+  cloneBox = null;
+  castBoxWidth = null;
   puffs = null;
   compositor?.releaseClones();
   hearts = [];
@@ -1405,6 +1410,7 @@ function cutOut(frame: VideoFrame, t: number): boolean {
     cutPixels = cutoutAlpha(confidence, cutPixels);
     cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
     personAt = personBox(confidence, mask.width, mask.height);
+    steadyCloneBox(confidence, mask.width, mask.height);
     masked = true;
   });
   if (!masked) return false;
@@ -3033,10 +3039,15 @@ function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
   cloneMs.push(performance.now() - start);
 }
 
+function steadyCloneBox(confidence: Float32Array, w: number, h: number) {
+  cloneBox = steadyBox(confidence, w, h, castBoxWidth);
+  if (cloneBox) castBoxWidth ??= cloneBox.x1 - cloneBox.x0;
+}
+
 // The clones' layout eases toward the person's current one; held while nobody is seen.
 function followPerson(t: number) {
   const { width, height } = canvas;
-  if (personAt) layout = followLayout(layout, cloneLayout(personAt, width, height), layoutMs === null ? 0 : t - layoutMs);
+  if (cloneBox) layout = followLayout(layout, cloneLayout(cloneBox, width, height), layoutMs === null ? 0 : t - layoutMs);
   layoutMs = t;
 }
 
@@ -3057,6 +3068,7 @@ function cutOutGl(frame: VideoFrame, t: number, step: CloneStep, gl: Compositor)
     sizeTo(cutMask, mask.width, mask.height);
     cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
     personAt = personBox(confidence, mask.width, mask.height);
+    steadyCloneBox(confidence, mask.width, mask.height);
     raw = rawMask;
     mw = mask.width;
     mh = mask.height;
@@ -3078,7 +3090,7 @@ function cutOutGl(frame: VideoFrame, t: number, step: CloneStep, gl: Compositor)
       if (from === null) continue;
       const c = layout[i];
       const m = cloneMatrix(c, step.pop);
-      const rect = personAt ? cloneRect(personAt, c, width, height) : { cx: c.anchorX + c.dx, cy: height / 2, w: width / 4, h: height };
+      const rect = cloneBox ? cloneRect(cloneBox, c, width, height) : { cx: c.anchorX + c.dx, cy: height / 2, w: width / 4, h: height };
       draws.push({ slot: from, ...m, tone: CLONE_TONE[i], rect, shadow: cloneShadow(c.dx, width, height) });
     }
   }
