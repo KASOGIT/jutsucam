@@ -26,7 +26,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, dustBusy, type DustCubeStep, dustTimes, type Mote, MOTE_MS, moteColor, moteFrame, pathMask, SHARDS_PER_EDGE, SHATTER_MS, sparkleFrame, spawnMotes, throwAnchor, voidBytes } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
-import { beadChain, cornerArm, armJoints, armShoulders, createReaperController, hairStrand, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, soulScale, veilCorners, wispStrands } from "../core/reaper";
+import { beadChain, cornerArm, veilTopEdge, armJoints, armShoulders, createReaperController, hairStrand, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, soulScale, veilCorners, wispStrands } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, edgeMorph, holoBytes, holoGlitch, type HologramStep, holoSweep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
@@ -1681,7 +1681,7 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   const gl = glReveal() && compositor;
   boltCount = 0;
   if (step.mood > 0 && !gl) nightMood(ctx, width, height, step.mood);
-  // In GL the beads and the oni's props go on an overlay over the oni, out of the night grade.
+  // In GL the oni's props (beads included) go on an overlay over the oni, out of the night grade.
   let props = ctx;
   if (gl) {
     sizeTo(reaperProps, width, height);
@@ -1741,7 +1741,7 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
       front: reaperFront,
       lights: reaperLights(step, reaperAt, soulAt, width),
       oni,
-      props: oni || step.beads > 0 ? reaperProps : null,
+      props: oni ? reaperProps : null,
       glow: step.glow > 0 ? reaperGlow : null,
     });
   }
@@ -1766,10 +1766,16 @@ const wrap01 = (v: number) => ((v % 1) + 1) % 1;
 // down past the frame bottom, flaring as it spreads.
 function traceVeil(g: OffscreenCanvasRenderingContext2D, x: number, y: number, hw: number, bottom: number, left: Point, right: Point, spread: number) {
   g.beginPath();
-  g.moveTo(left.x, left.y);
-  g.quadraticCurveTo(x - hw * 1.6, y + hw * 1.0, x - hw * 0.8, y + hw * 1.5);
-  g.lineTo(x + hw * 0.8, y + hw * 1.5);
-  g.quadraticCurveTo(x + hw * 1.6, y + hw * 1.0, right.x, right.y);
+  // The cloak's top edge, as the shader draws it: draped from each held corner to the neck.
+  const out = (right.x - left.x) / 2 / hw;
+  for (let i = 0; i <= 24; i++) {
+    const corner = i < 12 ? left : right;
+    const ax = out * Math.abs(1 - i / 12);
+    const px = x + Math.sign(i - 12) * ax * hw;
+    const py = y + veilTopEdge(ax, out, (corner.y - y) / hw) * hw;
+    if (i === 0) g.moveTo(px, py);
+    else g.lineTo(px, py);
+  }
   g.bezierCurveTo(right.x + hw * 0.6 * spread, right.y + hw * 2, right.x + hw * (0.2 + spread), bottom - hw * 2, right.x + hw * spread, bottom);
   g.lineTo(left.x - hw * spread, bottom);
   g.bezierCurveTo(left.x - hw * (0.2 + spread), bottom - hw * 2, left.x - hw * 0.6 * spread, left.y + hw * 2, left.x, left.y);
@@ -1778,11 +1784,11 @@ function traceVeil(g: OffscreenCanvasRenderingContext2D, x: number, y: number, h
 
 // The veil corners, from held together at the chest (0) to thrown wide (1).
 
-// A giant oni of our own: a white veil held open by clawed dark hands, a mane of long wild white hair, a long
+// A giant oni of our own: a white cloak held open by two pale clawed arms, a mane of long wild white hair, a long
 // dark slate face with cold slit eyes and a grim fanged mouth, two short curved dark horns. The veil's body is
 // filled at half size (soft), its edge and folds drawn at full size.
 // The oni rising behind the person. In GL it is a pose for the oni shader, and its held props (the sash
-// blade, the claws at the veil corners) go to their own overlay; in 2D it is drawn here.
+// blade, the bead chains, the arms at the veil corners) go to their own overlay; in 2D it is drawn here.
 function drawOni(t: number, head: Point, hw: number, step: ReaperStep, gl: Compositor | null): OniPose | null {
   const { width, height } = canvas;
   const rise = 1 - (1 - step.ghost) ** 2;

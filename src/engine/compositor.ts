@@ -1148,7 +1148,7 @@ void main() {
     float fold = vnoise(vec2(q.x * 2.5 * (1.0 - 0.3 * k), q.y * 0.35 - t * 0.0002));
     vec3 v = mix(${vec3(REAPER.veil)}, ${vec3(REAPER.fold)}, smoothstep(0.45, 0.85, fold) * 0.8);
     // Folds fanning down from the held corner on this side, fading away from it; deeper toward the hem.
-    vec2 fc = q - vec2(sign(q.x) * out_, up);
+    vec2 fc = q - vec2((q.x < 0.0 ? -1.0 : 1.0) * out_, up);
     float fan = 0.5 + 0.5 * cos(atan(fc.y, abs(fc.x)) * 14.0 + 2.0 * vnoise(q * 0.8));
     v *= 1.0 - 0.3 * fan * exp(-length(fc) / 3.0) - 0.15 * k;
     // The hem under the top edge turns in, a little darker.
@@ -1274,7 +1274,7 @@ export type ReaperFrame = {
   front: OffscreenCanvas | null;
   lights: ReaperLights;
   oni: OniPose | null;
-  // The oni's held props (the sash blade, the corner claws), over the oni, under the person.
+  // The oni's held props (the sash blade, the bead chains, the arms at the veil corners), over the oni, under the person.
   props: OffscreenCanvas | null;
   // The soul's cut-out, halo and puffs: light, added.
   glow: OffscreenCanvas | null;
