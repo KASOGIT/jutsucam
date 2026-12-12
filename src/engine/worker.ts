@@ -26,7 +26,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, dustBusy, type DustCubeStep, dustTimes, type Mote, MOTE_MS, moteColor, moteFrame, pathMask, SHARDS_PER_EDGE, SHATTER_MS, sparkleFrame, spawnMotes, throwAnchor, voidBytes } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
-import { cornerArm, armJoints, armShoulders, createReaperController, hairStrand, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, soulScale, veilCorners, wispStrands } from "../core/reaper";
+import { beadChain, cornerArm, armJoints, armShoulders, createReaperController, hairStrand, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, soulScale, veilCorners, wispStrands } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, edgeMorph, holoBytes, holoGlitch, type HologramStep, holoSweep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
@@ -1688,7 +1688,6 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
     reaperPropsCtx.clearRect(0, 0, width, height);
     props = reaperPropsCtx;
   }
-  if (step.beads > 0) drawBeads(props, t, hood, hw, step.beads);
   const oni = step.ghost > 0 ? drawOni(t, hood, hw, step, gl || null) : null;
   // The person back in front of the ghost, in the night's light, greying, fading out.
   // A frame the segmenter returned no mask for reuses the last one, so the fading person does not blink out.
@@ -1797,6 +1796,7 @@ function drawOni(t: number, head: Point, hw: number, step: ReaperStep, gl: Compo
     g.save();
     g.globalAlpha = step.ghost;
     drawSashBlade(g, x, y, hw);
+    if (step.beads > 0) drawBeads(g, t, x, y, hw, step.veil, step.beads);
     drawVeilArms(g, { x, y }, hw, left, right);
     g.restore();
     return { x, y, hw, ghost: step.ghost, veil: step.veil, sway, bottom, t: t - (reaperT0 ?? t), glow: step.glow, held: step.held, lite: reaperLite };
@@ -1839,6 +1839,7 @@ function drawOni(t: number, head: Point, hw: number, step: ReaperStep, gl: Compo
   drawOniHair(t, x, y, hw);
   drawSashBlade(ctx, x, y, hw);
   drawOniFace(x, y, hw);
+  if (step.beads > 0) drawBeads(ctx, t, x, y, hw, step.veil, step.beads);
   drawVeilArms(ctx, { x, y }, hw, left, right);
   ctx.restore();
   return null;
@@ -2010,28 +2011,27 @@ function drawVeilArms(g: OffscreenCanvasRenderingContext2D, head: Point, hw: num
   }
 }
 
-// Three thin strands of gold beads hanging diagonally across the ghost, swaying slowly: one path for the
-// beads and one for their highlights.
-function drawBeads(g: OffscreenCanvasRenderingContext2D, t: number, hood: Point, hw: number, beads: number) {
-  const { height } = canvas;
+// Gold bead chains slung across the cloak (beadChain), swaying slowly: one path for the beads and one for
+// their highlights.
+function drawBeads(g: OffscreenCanvasRenderingContext2D, t: number, x: number, y: number, hw: number, veil: number, beads: number) {
   const r = Math.max(2, hw * 0.05);
   const gap = Math.max(6, r * (reaperLite ? 5 : 2.6));
   const shine = new Path2D();
   g.save();
   g.globalAlpha = 0.85 * beads;
   g.beginPath();
-  for (let k = -1; k <= 1; k++) {
-    const sway = Math.sin(t * 0.0008 + k * 1.7) * hw * 0.4;
-    const x0 = hood.x + k * 2.6 * hw;
-    const y0 = -r;
-    const x1 = x0 + (k === 0 ? 1.2 : k * 2.4) * hw + sway;
-    const y1 = height + r;
-    const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / gap);
+  for (let k = 0; k < (reaperLite ? 2 : 3); k++) {
+    const c = beadChain(k, veil);
+    const sway = Math.sin(t * 0.0008 + k * 1.7) * 0.15;
+    const x0 = x + c.from.x * hw;
+    const x1 = x + c.to.x * hw;
+    const y0 = y + c.from.y * hw;
+    const n = Math.max(2, Math.ceil((x1 - x0) * 1.2 / gap));
     for (let i = 0; i <= n; i++) {
       const u = i / n;
-      // A slight sag along the strand.
-      const bx = x0 + (x1 - x0) * u + Math.sin(Math.PI * u) * sway * 0.5;
-      const by = y0 + (y1 - y0) * u;
+      const lift = Math.sin(Math.PI * u);
+      const bx = x0 + (x1 - x0) * u + sway * hw * lift;
+      const by = y0 + c.sag * hw * lift;
       g.moveTo(bx + r, by);
       g.arc(bx, by, r, 0, Math.PI * 2);
       shine.moveTo(bx - r * 0.35 + r * 0.35, by - r * 0.35);

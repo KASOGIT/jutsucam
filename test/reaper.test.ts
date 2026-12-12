@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canStart } from "../src/core/clones";
 import { autoEndMs } from "../src/core/fireball";
-import { cornerArm, veilTopEdge, armJoints, armShoulders, soulScale, createReaperController, hairStrand, handGrip, HOOD_WIDTH, noise1, ONI_FACE, ONI_HORN, veilCorners, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
+import { beadChain, cornerArm, veilTopEdge, armJoints, armShoulders, soulScale, createReaperController, hairStrand, handGrip, HOOD_WIDTH, noise1, ONI_FACE, ONI_HORN, veilCorners, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
 
 // Timeline from the plan (round 3): charge 1000 (mood in, flames to half); VANISH demon in with its veil
 // open 0-600, beads 200-600, the hands reach 500-1000 and let go 1700-2000, soul pulled 1000-1900 and taken
@@ -462,6 +462,27 @@ describe("veilTopEdge", () => {
   });
   it("sags 0.8 below the straight line halfway out", () => {
     expect(veilTopEdge(2.4, 4, 1.9)).toBeCloseTo((1.5 + 1.9) / 2 + 0.8, 9);
+  });
+});
+
+describe("beadChain", () => {
+  // Chain k is slung across the cloak between |x| = 0.9 + 0.7 k (kept inside 0.85 of the corner reach),
+  // hung 0.15 under the top edge, sagging 0.5 + 0.35 k: on the oni, never the frame's height.
+  it("hangs between two points on the cloak, symmetric", () => {
+    for (const veil of [0, 0.6, 1]) {
+      const out = 1.6 + 4 * veil;
+      const up = 3.2 - 2.2 * veil;
+      for (const k of [0, 1, 2]) {
+        const c = beadChain(k, veil);
+        const a = Math.min(0.85 * out, 0.9 + 0.7 * k);
+        expect(c.from.x).toBeCloseTo(-a, 9);
+        expect(c.to.x).toBeCloseTo(a, 9);
+        expect(c.from.y).toBeCloseTo(veilTopEdge(a, out, up) + 0.15, 9);
+        expect(c.to.y).toBeCloseTo(c.from.y, 9);
+        expect(c.sag).toBeCloseTo(0.5 + 0.35 * k, 9);
+        expect(c.from.y + c.sag).toBeLessThan(5);
+      }
+    }
   });
 });
 
