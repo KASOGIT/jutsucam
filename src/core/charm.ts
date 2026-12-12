@@ -1,4 +1,4 @@
-import type { Rect } from "./clones";
+import type { Box, Rect } from "./clones";
 
 // Charm mode for the shadow clones: rose-lit clones standing in clouds, hearts popping around them.
 // CloudBand is the 2D fallback's cloud; the shader's is cloudCover.
@@ -41,6 +41,8 @@ export function charmGrade(rgb: [number, number, number]): [number, number, numb
   const [from, to] = luma < 0.5 ? [dark, mid] : [mid, light];
   return rgb.map((c, i) => c + (from[i] + (to[i] - from[i]) * k - c) * mix) as [number, number, number];
 }
+
+export const charmBox = (box: Box, _castTop: number | null): Box => box;
 
 // How much cloud stands at a point of a clone, shared with the clouds shader: u from its centre in clone
 // widths, v the share of its height from the top. Nothing above the chin, full at the chest, soft sides.

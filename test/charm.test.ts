@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHARM_PINK, charmGrade, cloudBands, cloudCover, HEART_MS, heartFrame, spawnHeart } from "../src/core/charm";
+import { CHARM_PINK, charmBox, charmGrade, cloudBands, cloudCover, HEART_MS, heartFrame, spawnHeart } from "../src/core/charm";
 import { cloneRect } from "../src/core/clones";
 
 describe("cloneRect", () => {
@@ -83,6 +83,19 @@ describe("cloudCover", () => {
   });
 });
 
+describe("charmBox", () => {
+  const box = { x0: 0.3, y0: 0.2, x1: 0.7, y1: 1 };
+
+  it("ignores a hand raised above the head's height at the cast, so the clouds stay below the chin", () => {
+    expect(charmBox({ ...box, y0: 0 }, 0.2)).toEqual(box);
+  });
+
+  it("follows a head going lower, and is the box itself before the cast's height is known", () => {
+    expect(charmBox({ ...box, y0: 0.35 }, 0.2)).toEqual({ ...box, y0: 0.35 });
+    expect(charmBox(box, null)).toEqual(box);
+  });
+});
+
 describe("hearts", () => {
   const rect = { cx: 200, cy: 300, w: 100, h: 400 };
   const still = { x: 100, y: 200, size: 20, born: 1000, phase: 0, back: false };
@@ -99,6 +112,15 @@ describe("hearts", () => {
     const h = spawnHeart(rect, 0, () => 0);
     expect(h.back).toBe(true);
     expect(h.size).toBeCloseTo(8.25, 6);
+  });
+
+  it("puts 40 % of them there", () => {
+    const at = (last: number) => {
+      const draws = [0.5, 0.5, 0.5, 0.5, last];
+      return spawnHeart(rect, 0, () => draws.shift()!).back;
+    };
+    expect(at(0.39)).toBe(true);
+    expect(at(0.41)).toBe(false);
   });
 
   it("pops to 1.2x in 150 ms, settles at 1x by 300 ms and rises three sizes over its life", () => {
