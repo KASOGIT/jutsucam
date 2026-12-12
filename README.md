@@ -32,9 +32,11 @@ Chrome and Firefox extension that turns hand gestures into effects on your camer
 
 ## Install
 
-No Node.js or terminal needed. Download the latest package from [Releases](https://github.com/KASOGIT/jutsucam/releases/latest).
+**Chrome** (or any Chromium browser: Edge, Brave, Arc): install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/jutsucam/fdcmdbdpojajjldjgigiibbblhccneml), then pin JutsuCam from the puzzle icon and reload your Meet, Discord or Teams tab. It updates itself.
 
-**Chrome** (or any Chromium browser: Edge, Brave, Arc)
+The store version can trail the latest release by a few days while Google reviews it. For the newest one, download the package from [Releases](https://github.com/KASOGIT/jutsucam/releases/latest) (no Node.js or terminal needed):
+
+**Chrome, from a release**
 
 1. Download `jutsucam-chrome-vX.Y.Z.zip` and unzip it into a folder you will keep (for example `Documents/jutsucam`).
 2. Open `chrome://extensions` and turn on **Developer mode** (top right).
@@ -62,6 +64,8 @@ npm run build
 `npm run build` downloads the models and font into `models/` and `fonts/` (each checked against a sha256), then bundles the extension into `dist/`: load that folder with **Load unpacked**. For Firefox, `npm run build:firefox` writes `dist-firefox/`: load its `manifest.json` as a temporary add-on.
 
 ## Update
+
+**From the Chrome Web Store:** nothing to do, Chrome updates it. Moving from a release folder to the store version starts fresh: it is a separate extension, so record your gestures again (and remove the unpacked one so they do not both run).
 
 **From a release:** download the new zip and unzip it over the same folder (replace the old files), press the reload arrow on JutsuCam's card in `chrome://extensions`, then reload your call tab. In Firefox, load the new zip as a temporary add-on.
 
