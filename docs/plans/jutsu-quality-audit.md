@@ -269,6 +269,19 @@ Colours (`REAPER` in `src/core/reaper.ts`, 0 to 1): night [150, 215, 215] / 255 
 - The soul cut-out shrank only by its fixed 0.7, held by its chest: on a close webcam its head still landed on the oni's (second Meet test). `reaperAnchors` also returns `top`, the head top (chin - 1 face height, or the box top); `soulScale(soul, chestY, top, hw)` = lerp(0.7, min(0.7, 0.9 hw / (chestY - top)), clamp(soul)), so at the belly its head sits 0.9 hw above its chest, under the oni's chin.
 - The soul cut-out: its core pass at 0.35 alpha (was 0.85, it blew out to white), its lower quarter faded out so the cut at the frame bottom does not show.
 
+### Spec (literals, clones slice)
+Decisions, developer 2026-12-12: "Smoke reveal", "Tone + soft shadow", "Flame wisps", "Follow smoothly".
+- GL path (compositor with the matte ready): a ring of 12 RGBA8 full-size targets, allocated at the cast and freed by `resetClones`. Each frame the clones layer fits the guided matte (P1, P2, untouched) on this frame's camera, raw mask and guide, and writes the person (camera x matte alpha, premultiplied, the alpha expression shared with P3) into the next slot, mipmapped. The clones read the slots `pickDelayed` picks (150 ms, 300 ms). Without the matte (no float targets, failed self-test, context lost) the 2D path below runs.
+- Layer "clones", right after the base, over either base. Order: far shadow, far clone, near shadow, near clone, the aura (additive), the live person again from this frame's slot, then the charm overlays.
+- `CloneStep` = { segmenter, alpha, pop, chakra, puffMs }. VANISH: alpha = ramp(e - 150, 300) (the reveal, under the 700 ms puff), pop = 1 + 0.05 sin(pi alpha), chakra 1 to 0 over 300 ms. VANISHED: alpha 1, pop 1. REAPPEAR: alpha = 1 - ramp(e, 300), segmenter on while alpha > 0. Replaces the hard 150 ms step (requirement change).
+- Reveal: `revealAlpha(d, n, reveal)` = smoothstep(0, 0.15, 2.0 reveal - d - 0.3 n), d the distance from the clone's box centre in half box sizes, n value noise in [0, 1]: from the centre out, a noisy edge; nothing at reveal 0, the whole box at 1. Scaled by `pop` about the clone's foot anchor.
+- Tone (`CLONE_TONE`, near clone first): c' = ((c - 0.5) x 0.9 + 0.5) x gain, gain [0.95, 0.98, 1.06] (cooler) and [1.06, 1.0, 0.94] (warmer). No grade or grain: they are camera pixels.
+- Shadow (`cloneShadow(dx, width, height)`): the clone's alpha offset outward by 0.025 frame widths (sign of dx) and down 0.015 heights, read at mip `CLONE_SHADOW.lod` 3, multiplied in at `CLONE_SHADOW.alpha` 0.35, drawn before its clone.
+- Follow: `followLayout(prev, target, dtMs)` eases dx, dy, anchorX, anchorY toward `cloneLayout(current box)` by 1 - exp(-dt / 250) (frame-rate independent); scale from target; prev null gives target; held when nobody is seen.
+- Aura: the live mask as bytes (R8, mipmapped); a rim (mask at mip 1 minus mask) plus flame tongues: the mask read at mip 2 at p displaced down by 0.12 frame heights x fbm(p x 6 - (0, t x 0.0012)), outside the silhouette, fading with height; blue (70, 170, 255) or the charm pink, white at the rim. Its rim also goes into `glow()` for the bloom.
+- Charm: tint mixed into the clones at 0.35 as a uniform; clouds on an overlay under the live person, hearts on one over it.
+- 2D fallback: today's drawing, with alpha as a plain fade and the followed layout.
+
 ### Bugs found in passing (confirm each with a failing test before fixing)
 - Hologram stops drawing on a frame with no mask (worker.ts:1112); reaper reuses the last mask. Confirmed by reading.
 - Substitution with no plate plays the puffs over the live person and never swaps (worker.ts:2697). Kept as the documented failure path, with a log line (decision 2026-12-11).

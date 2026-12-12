@@ -16,7 +16,7 @@ export function cloneRect(box: Box, c: CloneTransform, width: number, height: nu
     h: (box.y1 - box.y0) * height * c.scale,
   };
 }
-export type CloneStep = { segmenter: boolean; alpha: number; chakra: number; puffMs: number | null };
+export type CloneStep = { segmenter: boolean; alpha: number; pop: number; chakra: number; puffMs: number | null };
 
 const SWAP_MS = 150;
 const CHAKRA_FADE_MS = 300;
@@ -68,16 +68,16 @@ export function createCloneController() {
       const puffMs = elapsed < PUFF_MS ? elapsed : null;
       switch (state) {
         case "IDLE":
-          return { segmenter: false, alpha: 0, chakra: 0, puffMs: null };
+          return { segmenter: false, alpha: 0, pop: 1, chakra: 0, puffMs: null };
         case "CHARGING":
-          return { segmenter: true, alpha: 0, chakra: Math.min(1, elapsed / CHARGE_MS), puffMs: null };
+          return { segmenter: true, alpha: 0, pop: 1, chakra: Math.min(1, elapsed / CHARGE_MS), puffMs: null };
         case "VANISH":
-          return { segmenter: true, alpha: elapsed < SWAP_MS ? 0 : 1, chakra: Math.max(0, 1 - elapsed / CHAKRA_FADE_MS), puffMs };
+          return { segmenter: true, alpha: elapsed < SWAP_MS ? 0 : 1, pop: 1, chakra: Math.max(0, 1 - elapsed / CHAKRA_FADE_MS), puffMs };
         case "VANISHED":
-          return { segmenter: true, alpha: 1, chakra: 0, puffMs: null };
+          return { segmenter: true, alpha: 1, pop: 1, chakra: 0, puffMs: null };
         case "REAPPEAR": {
           const shown = elapsed < SWAP_MS;
-          return { segmenter: shown, alpha: shown ? 1 : 0, chakra: 0, puffMs };
+          return { segmenter: shown, alpha: shown ? 1 : 0, pop: 1, chakra: 0, puffMs };
         }
       }
     },
@@ -133,4 +133,20 @@ export function cutoutAlpha(mask: Float32Array, out?: Uint8ClampedArray<ArrayBuf
     rgba[i * 4 + 3] = Math.round(Math.min(1, Math.max(0, (mask[i] - 0.3) / 0.4)) * 255);
   }
   return rgba;
+}
+
+export type CloneTone = { gain: [number, number, number]; contrast: number };
+export const CLONE_TONE: CloneTone[] = [];
+export const CLONE_SHADOW = { alpha: 0, lod: 0 };
+export function revealAlpha(_d: number, _n: number, _reveal: number): number {
+  return -1;
+}
+export function toneClone(_rgb: [number, number, number], _tone: CloneTone): [number, number, number] {
+  return [0, 0, 0];
+}
+export function cloneShadow(_dx: number, _width: number, _height: number): { x: number; y: number } {
+  return { x: 0, y: 0 };
+}
+export function followLayout(_prev: CloneTransform[] | null, target: CloneTransform[], _dtMs: number): CloneTransform[] {
+  return target.map((t) => ({ ...t, dx: NaN }));
 }

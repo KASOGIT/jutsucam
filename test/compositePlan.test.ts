@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compositePlan } from "../src/core/compositePlan";
 
 // A frame where the GPU matte could draw the person: everything set for it.
-const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame", emissive: false, fire: 0, vortex: false, bolt: 0, reveal: false, holo: false, dust: false, log: false, reaper: "off" } as const;
+const ready = { gl: true, matte: true, backdrop: "person", overlay: false, sprites: 0, transport: "frame", emissive: false, fire: 0, vortex: false, bolt: 0, reveal: false, holo: false, dust: false, log: false, reaper: "off", clones: false } as const;
 
 describe("compositePlan", () => {
   it("leaves from the 2D canvas without GL, sprites or not", () => {
@@ -71,6 +71,14 @@ describe("compositePlan", () => {
     expect(plan.base).toBe("scene");
     expect(compositePlan({ ...ready, vortex: true, fire: 1, bolt: 3, emissive: true, sprites: 1 }).layers).toEqual(["base", "vortex", "fire", "bolt", "bloom", "sprites"]);
     expect(compositePlan({ ...ready, gl: false, bolt: 3 }).layers).toEqual(["base"]);
+  });
+
+  it("puts the clones right on either base, before the other layers", () => {
+    const on = compositePlan({ ...ready, clones: true, sprites: 4, emissive: true });
+    expect(on.layers).toEqual(["base", "clones", "bloom", "sprites"]);
+    expect(on.base).toBe("person");
+    expect(compositePlan({ ...ready, backdrop: "none", clones: true }).layers).toEqual(["base", "clones"]);
+    expect(compositePlan({ ...ready, gl: false, clones: true }).layers).toEqual(["base"]);
   });
 
   it("blends the reaper night over either base and forces the scene base once the oni shows", () => {
