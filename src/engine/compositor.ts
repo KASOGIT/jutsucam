@@ -1137,7 +1137,9 @@ void main() {
   float up = ${VEIL_SHAPE.up.toFixed(3)} - ${VEIL_SHAPE.rise.toFixed(3)} * spread + (q.x < 0.0 ? 1.0 : -1.0) * ${VEIL_SHAPE.sway.toFixed(3)} * sway;
   vec2 wq = q + (vec2(vnoise(q * 1.7 + vec2(0.0, t * 0.0006)), vnoise(q * 1.7 + vec2(31.0, t * 0.0005))) - 0.5) * 0.3;
   float ax = abs(wq.x);
-  float top = mix(1.5, up, smoothstep(0.8, out_, ax));
+  // A cloak hung from the neck to each held corner, sagging between them (veilTopEdge in core/reaper).
+  float u = smoothstep(0.8, out_, ax);
+  float top = mix(${VEIL_SHAPE.neck.toFixed(3)}, up, u) + ${VEIL_SHAPE.sag.toFixed(3)} * sin(3.14159265 * u);
   float side = out_ + spread * sqrt(clamp((wq.y - up) / max(0.1, bottom - up), 0.0, 1.0));
   float inVeil = min(min(side - ax, wq.y - top), bottom - wq.y);
   if (inVeil > -0.05) {
@@ -1145,6 +1147,12 @@ void main() {
     float a = k < 0.6 ? mix(0.7, 0.45, k / 0.6) : mix(0.45, 0.25, (k - 0.6) / 0.4);
     float fold = vnoise(vec2(q.x * 2.5 * (1.0 - 0.3 * k), q.y * 0.35 - t * 0.0002));
     vec3 v = mix(${vec3(REAPER.veil)}, ${vec3(REAPER.fold)}, smoothstep(0.45, 0.85, fold) * 0.8);
+    // Folds fanning down from the held corner on this side, fading away from it; deeper toward the hem.
+    vec2 fc = q - vec2(sign(q.x) * out_, up);
+    float fan = 0.5 + 0.5 * cos(atan(fc.y, abs(fc.x)) * 14.0 + 2.0 * vnoise(q * 0.8));
+    v *= 1.0 - 0.3 * fan * exp(-length(fc) / 3.0) - 0.15 * k;
+    // The hem under the top edge turns in, a little darker.
+    v *= 1.0 - 0.25 * exp(-max(0.0, wq.y - top) / 0.25);
     v = mix(${vec3(REAPER.dark)}, v, smoothstep(0.0, 0.05, inVeil));
     // The soul held in the closed veil, lit through the cloth, which thickens around it.
     float hd = length(q - sq) / 1.1;
