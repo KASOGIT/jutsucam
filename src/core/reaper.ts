@@ -310,8 +310,14 @@ export function veilTopEdge(ax: number, out: number, up: number): number {
 }
 
 // The arm holding a veil corner open: from the shoulder on that side, stretched so the elbow bends, raised.
+// Gold bead chain k slung across the cloak, in hw about the head: its ends just under the top edge at
+// |x| = 0.9 + 0.7 k (inside the held corners), sagging 0.5 + 0.35 k at the middle.
 export function beadChain(k: number, veil: number): { from: Point; to: Point; sag: number } {
-  return { from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, sag: 0 };
+  const out = VEIL_SHAPE.out + VEIL_SHAPE.spread * veil;
+  const up = VEIL_SHAPE.up - VEIL_SHAPE.rise * veil;
+  const a = Math.min(0.85 * out, 0.9 + 0.7 * k);
+  const y = veilTopEdge(a, out, up) + 0.15;
+  return { from: { x: -a, y }, to: { x: a, y }, sag: 0.5 + 0.35 * k };
 }
 
 export function cornerArm(head: Point, hw: number, corner: Point, side: number): { shoulder: Point; elbow: Point; wrist: Point } {

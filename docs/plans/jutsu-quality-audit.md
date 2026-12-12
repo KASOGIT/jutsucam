@@ -271,6 +271,8 @@ Colours (`REAPER` in `src/core/reaper.ts`, 0 to 1): night [150, 215, 215] / 255 
 
 **Follow-up 2026-12-12 (user picks: arm to each corner, draped cloak).** `veilTopEdge(ax, out, up)` = neck 1.5 + (up - 1.5) u + 0.8 sin(pi u), u = smoothstep(0.8, out, ax): the top edge hangs from the neck to each held corner and sags 0.8 hw between them (was a flat line reading as a white band). Folds fan from each held corner (14 per radian, fading over 3 hw), the cloth darkens 15% toward the hem and under the top edge. `cornerArm(head, hw, corner, side)`: from the shoulder (side 0.9, 1.6) hw, bones 0.55 of the reach each, elbow raised (bend -side), wrist on the corner, drawn as the soul arms with grip 1; replaces the floating corner claws.
 
+**Follow-up 2026-12-12 (bead chains).** The gold bead chains ran the full height of the frame. `beadChain(k, veil)`: chain k (3, 2 in lite) is slung across the cloak with ends at |x| = min(0.85 out, 0.9 + 0.7 k) hw, 0.15 hw under `veilTopEdge`, sagging 0.5 + 0.35 k hw, swaying 0.15 hw; drawn with the oni props (GL overlay or 2D), alpha 0.85 x step.beads.
+
 ### Spec (literals, clones slice)
 Decisions, developer 2026-12-12: "Smoke reveal", "Tone + soft shadow", "Flame wisps", "Follow smoothly".
 - GL path (compositor with the matte ready): a ring of 12 RGBA8 full-size targets, allocated at the cast and freed by `resetClones`. Each frame the clones layer fits the guided matte (P1, P2, untouched) on this frame's camera, raw mask and guide, and writes the person (camera x matte alpha, premultiplied, the alpha expression shared with P3) into the next slot, mipmapped. The clones read the slots `pickDelayed` picks (150 ms, 300 ms). Without the matte (no float targets, failed self-test, context lost) the 2D path below runs.
