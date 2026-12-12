@@ -33,7 +33,7 @@ import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../cor
 import { BACKGROUND, SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
 import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
-import { CROW_FLOATS, createCompositor, type Compositor, type DustFrame, type OniPose } from "./compositor";
+import { CROW_FLOATS, createCompositor, type Compositor, type DustFrame, type HeartDraw, type OniPose } from "./compositor";
 import { compositePlan } from "../core/compositePlan";
 import { FIRE_FLOATS, FIRE_KIND, fireActive, type FireLight, fireLight, shockRing, streamBalls } from "../core/fireShape";
 import { emissiveSize, IDENTITY_LEVELS, levels, smoothLevels, type Levels } from "../core/post";
@@ -252,8 +252,6 @@ let layoutMs: number | null = null;
 // GL clones: the camera for this frame's ring slot, the overlays under and over the live person.
 const cloneCam = new OffscreenCanvas(1, 1);
 const cloneCamCtx = cloneCam.getContext("2d")!;
-const cloneOver = new OffscreenCanvas(1, 1);
-const cloneOverCtx = cloneOver.getContext("2d")!;
 let clonesQueued = false;
 // The clones follow this steady box (mass centre, width frozen at the cast's first sight), not personAt.
 let cloneBox: Box | null = null;
@@ -3086,7 +3084,7 @@ function cloneMatrix(c: CloneTransform, pop: number) {
 }
 
 // GL: the mask, the box and the camera for this frame's ring slot; the clones far first from their delayed
-// slots, the aura, and the charm overlays.
+// slots, the aura, and the charm clouds and hearts.
 function cutOutGl(frame: VideoFrame, t: number, step: CloneStep, gl: Compositor): boolean {
   let raw: Float32Array | null = null;
   let mw = 0;
@@ -3125,20 +3123,9 @@ function cutOutGl(frame: VideoFrame, t: number, step: CloneStep, gl: Compositor)
   const charm = settings.jutsus.shadowClones.charm;
   const box = cloneBox ?? personAt;
   const rects = charm && box && layout && step.alpha > 0 ? layout.map((c) => cloneRect(box, c, width, height)) : [];
-  let under: OffscreenCanvas | null = null;
-  let over: OffscreenCanvas | null = null;
-  if (charm && step.alpha > 0) {
-    sizeTo(cloneCanvas, width, height);
-    cloneCtx.clearRect(0, 0, width, height);
-    cloneCtx.globalAlpha = step.alpha;
-    for (const r of rects) drawClouds(cloneCtx, r, t);
-    cloneCtx.globalAlpha = 1;
-    under = cloneCanvas;
-    sizeTo(cloneOver, width, height);
-    cloneOverCtx.clearRect(0, 0, width, height);
-    drawHearts(cloneOverCtx, rects, t, step.alpha);
-    over = cloneOver;
-  }
+  const shown = charm && step.alpha > 0 ? charmHearts(rects, t) : [];
+  // A bursting heart flashes.
+  for (const h of shown) if (h.burst > 0) glowDisc(h.x, h.y, h.size, "255, 150, 195", 0.5 * (1 - h.burst) * step.alpha);
   const chakra = step.chakra > 0 && settings.jutsus.shadowClones.chakra;
   if (chakra) drawChakra(step.chakra, t, false);
   const rgb: [number, number, number] = charm ? [CHARM_PINK.r / 255, CHARM_PINK.g / 255, CHARM_PINK.b / 255] : [70 / 255, 170 / 255, 1];
@@ -3154,9 +3141,7 @@ function cutOutGl(frame: VideoFrame, t: number, step: CloneStep, gl: Compositor)
     reveal: step.alpha,
     // A slow flicker, so the aura reads as energy rather than a halo.
     aura: chakra ? { bytes: new Uint8Array(cutPixels!.buffer), level: step.chakra * (0.75 + 0.25 * Math.sin(t / 60)), rgb } : null,
-    tint: charm ? [rgb[0], rgb[1], rgb[2], CHARM_TINT] : [0, 0, 0, 0],
-    under,
-    over,
+    charm: charm ? { rects, hearts: shown } : null,
     t: t - clonesStartMs!,
   });
   clonesQueued = true;
@@ -3226,19 +3211,26 @@ function drawClouds(g: OffscreenCanvasRenderingContext2D, rect: Rect, t: number)
   });
 }
 
-// New hearts every 250 ms on a random clone; each pops, rises and fades.
-function drawHearts(g: OffscreenCanvasRenderingContext2D, rects: Rect[], t: number, alpha: number) {
+// This frame's hearts. New ones every 250 ms on a random clone; each pops, rises and bursts.
+function charmHearts(rects: Rect[], t: number): HeartDraw[] {
   if (rects.length && t - lastHeartMs >= HEART_EVERY_MS) {
     // Keeps the 250 ms rhythm whatever the frame rate; restarts from now after a gap.
     lastHeartMs = t - lastHeartMs > 2 * HEART_EVERY_MS ? t : lastHeartMs + HEART_EVERY_MS;
     hearts.push(spawnHeart(rects[Math.floor(Math.random() * rects.length)], t, Math.random));
   }
-  const alive: Heart[] = [];
-  g.save();
-  for (const h of hearts) {
+  const frames: HeartDraw[] = [];
+  hearts = hearts.filter((h) => {
     const f = heartFrame(h, t);
-    if (!f) continue;
-    alive.push(h);
+    if (f) frames.push({ ...f, back: h.back, phase: h.phase });
+    return f !== null;
+  });
+  return frames;
+}
+
+// 2D: flat hearts, fading where the shader's burst.
+function drawHearts(g: OffscreenCanvasRenderingContext2D, rects: Rect[], t: number, alpha: number) {
+  g.save();
+  for (const f of charmHearts(rects, t)) {
     g.globalAlpha = alpha * f.alpha;
     g.fillStyle = pink(1);
     heartPath(g, f.x, f.y, f.size);
@@ -3249,7 +3241,6 @@ function drawHearts(g: OffscreenCanvasRenderingContext2D, rects: Rect[], t: numb
     g.fill();
   }
   g.restore();
-  hearts = alive;
 }
 
 // A heart `size` wide, centred on (x, y).

@@ -85,20 +85,20 @@ describe("cloudCover", () => {
 
 describe("hearts", () => {
   const rect = { cx: 200, cy: 300, w: 100, h: 400 };
-  const still = { x: 100, y: 200, size: 20, born: 1000, phase: 0, tilt: 0, back: false };
+  const still = { x: 100, y: 200, size: 20, born: 1000, phase: 0, back: false };
 
   it("spawns around the clone's upper body, sized from its width", () => {
     const low = spawnHeart(rect, 5000, () => 0);
     expect([low.x, low.y, low.born]).toEqual([120, 100, 5000]);
     const h = spawnHeart(rect, 5000, () => 0.5);
     expect([h.x, h.y, h.born, h.back]).toEqual([200, 200, 5000, false]);
-    expect(h.size).toBeCloseTo(22.5, 6);
+    expect(h.size).toBeCloseTo(16.5, 6);
   });
 
   it("puts some hearts behind the person, at three quarters of the size", () => {
     const h = spawnHeart(rect, 0, () => 0);
     expect(h.back).toBe(true);
-    expect(h.size).toBeCloseTo(11.25, 6);
+    expect(h.size).toBeCloseTo(8.25, 6);
   });
 
   it("pops to 1.2x in 150 ms, settles at 1x by 300 ms and rises three sizes over its life", () => {
