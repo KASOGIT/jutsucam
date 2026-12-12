@@ -26,7 +26,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, dustBusy, type DustCubeStep, dustTimes, type Mote, MOTE_MS, moteColor, moteFrame, pathMask, SHARDS_PER_EDGE, SHATTER_MS, sparkleFrame, spawnMotes, throwAnchor, voidBytes } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
-import { armJoints, armShoulders, createReaperController, hairStrand, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, veilCorners, wispStrands } from "../core/reaper";
+import { armJoints, armShoulders, createReaperController, hairStrand, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, soulScale, veilCorners, wispStrands } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, edgeMorph, holoBytes, holoGlitch, type HologramStep, holoSweep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
@@ -1698,7 +1698,7 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
     sizeTo(reaperGlow, width, height);
     reaperGlowCtx.clearRect(0, 0, width, height);
   }
-  if (step.glow > 0) drawSoul(gl ? reaperGlowCtx : front, !!gl, t, state, chest, veil, hw, step, masked || cutMask.width > 1);
+  if (step.glow > 0) drawSoul(gl ? reaperGlowCtx : front, !!gl, t, state, chest, veil, reaperAt.top, hw, step, masked || cutMask.width > 1);
   if (step.flames > 0) drawGhostFlames(front, t, width, height, step.flames);
   if (gl) {
     // The reaper draws the person itself once the oni shows or the body changes: the base must be the room.
@@ -2085,7 +2085,7 @@ const lerpPoint = (a: Point, b: Point, k: number): Point => ({ x: a.x + (b.x - a
 
 // The soul: the person's cut-out in glowing blue, blurred, at 0.7 scale on its path, and a stream of wisps
 // swinging on moving noise from where it left (the chest, or the veil on the way back): bolts in GL, strokes in 2D.
-function drawSoul(g: OffscreenCanvasRenderingContext2D, gl: boolean, t: number, state: VanishState, chest: Point, veil: Point, hw: number, step: ReaperStep, masked: boolean) {
+function drawSoul(g: OffscreenCanvasRenderingContext2D, gl: boolean, t: number, state: VanishState, chest: Point, veil: Point, top: number, hw: number, step: ReaperStep, masked: boolean) {
   const { width, height } = canvas;
   const p = soulPoint(chest, veil, step.soul);
   const from = state === "REAPPEAR" ? veil : chest;
@@ -2129,8 +2129,9 @@ function drawSoul(g: OffscreenCanvasRenderingContext2D, gl: boolean, t: number, 
   g.fillRect(p.x - hw * 2, p.y - hw * 2, hw * 4, hw * 4);
   glowDisc(p.x, p.y, hw * 0.5, STREAM_CORE, 0.6 * alpha);
   if (masked) {
-    // Scaled about its own chest, which rides the soul's path: a wide deep-blue cloud, then a white-hot core.
-    const scale = 0.7;
+    // Scaled about its own chest, which rides the soul's path, shrinking into the belly: a wide deep-blue
+    // cloud, then a white-hot core.
+    const scale = soulScale(step.soul, chest.y, top, hw);
     const place = () => g.drawImage(reaperPale, p.x - chest.x * scale, p.y - chest.y * scale, width * scale, height * scale);
     blueCutout(8, SOUL_BLUE);
     g.globalAlpha = alpha;

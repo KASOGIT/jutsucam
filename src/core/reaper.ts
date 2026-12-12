@@ -146,7 +146,7 @@ export function reaperAnchors(face: ReaperFace | null, box: Box | null, frameW: 
   const x = Math.min(frameW - HOOD_MARGIN_X * hw, Math.max(HOOD_MARGIN_X * hw, headX + side * (HOOD_ASIDE * boxW + hw)));
   const y = Math.max(HOOD_MARGIN_TOP * hw, face ? face.chinY - HOOD_ABOVE_CHIN * face.height : box.y0);
   const veil = { x, y: Math.min(frameH - VEIL_MARGIN_BOTTOM * hw, y + VEIL_BELOW_HEAD * hw) };
-  return { chest, hood: { x, y }, veil, height, side, top: 0 };
+  return { chest, hood: { x, y }, veil, height, side, top: face ? face.chinY - face.height : box.y0 };
 }
 
 // The soul on a curve from the chest (0) to the hood (1), bowed to the right of the way up.
@@ -335,6 +335,12 @@ export function armShoulders(hood: Point, hw: number, lite: boolean): Point[] {
   return ARM_ROOTS.slice(0, lite ? 2 : 4).map((r) => ({ x: hood.x + r.x * hw, y: hood.y + r.y * hw }));
 }
 
-export function soulScale(_soul: number, _chestY: number, _top: number, _hw: number): number {
-  return 0;
+// The soul cut-out (the person, held by its chest) shrinks on its way, to end whole in the belly: its head
+// 0.9 hw above its chest, under the oni's chin.
+const SOUL_START = 0.7;
+const SOUL_END_HEAD = 0.9;
+export function soulScale(soul: number, chestY: number, top: number, hw: number): number {
+  const t = Math.min(1, Math.max(0, soul));
+  const end = Math.min(SOUL_START, (SOUL_END_HEAD * hw) / (chestY - top));
+  return SOUL_START + (end - SOUL_START) * t;
 }
