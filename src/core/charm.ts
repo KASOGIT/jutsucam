@@ -2,7 +2,8 @@ import type { Rect } from "./clones";
 
 // Charm mode for the shadow clones: pink clones, cloud wisps across them, hearts popping around them.
 export type CloudBand = { x: number; y: number; width: number; puffR: number };
-export type Heart = { x: number; y: number; size: number; born: number };
+export type Heart = { x: number; y: number; size: number; born: number; phase: number; tilt: number; back: boolean };
+export type HeartFrame = { x: number; y: number; size: number; alpha: number; tilt: number; turn: number; burst: number };
 
 export const HEART_MS = 1200;
 export const CHARM_PINK = { r: 255, g: 120, b: 190 };
@@ -36,9 +37,12 @@ export const spawnHeart = (rect: Rect, born: number, rand: () => number): Heart 
   y: rect.cy - rect.h / 2 + rand() * 0.5 * rect.h,
   size: rect.w * (0.15 + 0.15 * rand()),
   born,
+  phase: 0,
+  tilt: 0,
+  back: false,
 });
 
-export function heartFrame(heart: Heart, tMs: number): { x: number; y: number; size: number; alpha: number } | null {
+export function heartFrame(heart: Heart, tMs: number): HeartFrame | null {
   const age = tMs - heart.born;
   if (age < 0 || age >= HEART_MS) return null;
   const u = age / HEART_MS;
@@ -49,5 +53,11 @@ export function heartFrame(heart: Heart, tMs: number): { x: number; y: number; s
     y: heart.y - RISE * heart.size * u,
     size: heart.size * scale,
     alpha: u < FADE_FROM ? 1 : (1 - u) / (1 - FADE_FROM),
+    tilt: 0,
+    turn: 0,
+    burst: 0,
   };
 }
+
+export const charmGrade = (rgb: [number, number, number]): [number, number, number] => rgb;
+export const cloudCover = (_u: number, _v: number): number => 0;
