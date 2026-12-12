@@ -310,6 +310,10 @@ export function veilTopEdge(ax: number, out: number, up: number): number {
 }
 
 // The arm holding a veil corner open: from the shoulder on that side, stretched so the elbow bends, raised.
+export function beadChain(k: number, veil: number): { from: Point; to: Point; sag: number } {
+  return { from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, sag: 0 };
+}
+
 export function cornerArm(head: Point, hw: number, corner: Point, side: number): { shoulder: Point; elbow: Point; wrist: Point } {
   const shoulder = { x: head.x + side * ARM_ROOTS[1].x * hw, y: head.y + ARM_ROOTS[1].y * hw };
   const bone = 0.55 * Math.hypot(corner.x - shoulder.x, corner.y - shoulder.y);
