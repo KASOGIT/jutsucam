@@ -18,7 +18,9 @@ export function cloneRect(box: Box, c: CloneTransform, width: number, height: nu
 }
 export type CloneStep = { segmenter: boolean; alpha: number; pop: number; chakra: number; puffMs: number | null };
 
-const SWAP_MS = 150;
+const REVEAL_AT = 150;
+const REVEAL_MS = 300;
+const POP = 0.05;
 const CHAKRA_FADE_MS = 300;
 const SCALE = 0.85;
 const SPREAD = 1.2;
@@ -55,6 +57,8 @@ export function canStart(jutsu: JutsuId, ready: Ready): boolean {
   }
 }
 
+const ramp = (elapsed: number, duration: number) => Math.min(1, Math.max(0, elapsed / duration));
+
 export function createCloneController() {
   let state: VanishState = "IDLE";
   let enteredMs = 0;
@@ -71,13 +75,16 @@ export function createCloneController() {
           return { segmenter: false, alpha: 0, pop: 1, chakra: 0, puffMs: null };
         case "CHARGING":
           return { segmenter: true, alpha: 0, pop: 1, chakra: Math.min(1, elapsed / CHARGE_MS), puffMs: null };
-        case "VANISH":
-          return { segmenter: true, alpha: elapsed < SWAP_MS ? 0 : 1, pop: 1, chakra: Math.max(0, 1 - elapsed / CHAKRA_FADE_MS), puffMs };
+        case "VANISH": {
+          // Revealed under the puff, swelling to 1.05 halfway.
+          const alpha = ramp(elapsed - REVEAL_AT, REVEAL_MS);
+          return { segmenter: true, alpha, pop: 1 + POP * Math.sin(Math.PI * alpha), chakra: Math.max(0, 1 - elapsed / CHAKRA_FADE_MS), puffMs };
+        }
         case "VANISHED":
           return { segmenter: true, alpha: 1, pop: 1, chakra: 0, puffMs: null };
         case "REAPPEAR": {
-          const shown = elapsed < SWAP_MS;
-          return { segmenter: shown, alpha: shown ? 1 : 0, pop: 1, chakra: 0, puffMs };
+          const alpha = 1 - ramp(elapsed, REVEAL_MS);
+          return { segmenter: alpha > 0, alpha, pop: 1, chakra: 0, puffMs };
         }
       }
     },
@@ -135,18 +142,35 @@ export function cutoutAlpha(mask: Float32Array, out?: Uint8ClampedArray<ArrayBuf
   return rgba;
 }
 
+// The reveal from the clone's centre out: d in half box sizes, n value noise in [0, 1]. Shared with the
+// clones shader.
+export const REVEAL = { reach: 2.0, noise: 0.3, soft: 0.15 };
+export function revealAlpha(d: number, n: number, reveal: number): number {
+  const x = Math.min(1, Math.max(0, (REVEAL.reach * reveal - d - REVEAL.noise * n) / REVEAL.soft));
+  return x * x * (3 - 2 * x);
+}
+
+// The clones stand further back in their own light: lower contrast, near one cooler, far one warmer.
 export type CloneTone = { gain: [number, number, number]; contrast: number };
-export const CLONE_TONE: CloneTone[] = [];
-export const CLONE_SHADOW = { alpha: 0, lod: 0 };
-export function revealAlpha(_d: number, _n: number, _reveal: number): number {
-  return -1;
+export const CLONE_TONE: CloneTone[] = [
+  { gain: [0.95, 0.98, 1.06], contrast: 0.9 },
+  { gain: [1.06, 1.0, 0.94], contrast: 0.9 },
+];
+export function toneClone(rgb: [number, number, number], tone: CloneTone): [number, number, number] {
+  return rgb.map((c, i) => Math.min(1, Math.max(0, ((c - 0.5) * tone.contrast + 0.5) * tone.gain[i]))) as [number, number, number];
 }
-export function toneClone(_rgb: [number, number, number], _tone: CloneTone): [number, number, number] {
-  return [0, 0, 0];
+
+// A soft shadow on the wall behind each clone: its alpha shifted outward and down, blurred through the mips.
+export const CLONE_SHADOW = { alpha: 0.35, lod: 3 };
+export function cloneShadow(dx: number, width: number, height: number): { x: number; y: number } {
+  return { x: Math.sign(dx) * 0.025 * width, y: 0.015 * height };
 }
-export function cloneShadow(_dx: number, _width: number, _height: number): { x: number; y: number } {
-  return { x: 0, y: 0 };
-}
-export function followLayout(_prev: CloneTransform[] | null, target: CloneTransform[], _dtMs: number): CloneTransform[] {
-  return target.map((t) => ({ ...t, dx: NaN }));
+
+// The layout eases toward the person's current one, the same whatever the frame rate.
+const FOLLOW_MS = 250;
+export function followLayout(prev: CloneTransform[] | null, target: CloneTransform[], dtMs: number): CloneTransform[] {
+  if (!prev || prev.length !== target.length) return target;
+  const k = 1 - Math.exp(-dtMs / FOLLOW_MS);
+  const ease = (a: number, b: number) => a + (b - a) * k;
+  return target.map((t, i) => ({ dx: ease(prev[i].dx, t.dx), dy: ease(prev[i].dy, t.dy), scale: t.scale, anchorX: ease(prev[i].anchorX, t.anchorX), anchorY: ease(prev[i].anchorY, t.anchorY) }));
 }

@@ -7,13 +7,14 @@ export type CompositePlan = { output: "gl" | "2d"; base: "scene" | "person"; lay
 // drawn upside down to make the rows arrive top-down.
 // The person base: GL draws the camera over the picture through its matte instead of the 2D scene.
 // Only when nothing was drawn after the backdrop (no overlay) and this frame's matte inputs are in.
-// The crow reveal, the hologram, the dust cube, the substitution log and the vortex warp sit right on the base; the first three read the scene, the log blends over either base, so does the reaper night until its oni shows. GL fire sits on the base, under the glow and the sprites.
+// The clones go right on either base (they redraw the live person over themselves). The crow reveal, the hologram, the dust cube, the substitution log and the vortex warp sit right on the base; the first three read the scene, the log blends over either base, so does the reaper night until its oni shows. GL fire sits on the base, under the glow and the sprites.
 // The bloom of this frame's glow sources sits under the sprites, which hide it as they hide 2D glows.
 export function compositePlan(input: { gl: boolean; matte: boolean; backdrop: BackdropPlan; overlay: boolean; sprites: number; transport: "frame" | "buffer"; emissive: boolean; fire: number; vortex: boolean; bolt: number; reveal: boolean; holo: boolean; dust: boolean; log: boolean; reaper: "off" | "night" | "oni"; clones: boolean }): CompositePlan {
-  const { gl, matte, backdrop, overlay, sprites, transport, emissive, fire, vortex, bolt, reveal, holo, dust, log, reaper } = input;
+  const { gl, matte, backdrop, overlay, sprites, transport, emissive, fire, vortex, bolt, reveal, holo, dust, log, reaper, clones } = input;
   if (!gl) return { output: "2d", base: "scene", layers: ["base"], flipY: false };
   const base = matte && backdrop === "person" && !overlay && !reveal && !holo && !dust && reaper !== "oni" ? "person" : "scene";
   const layers: CompositePlan["layers"] = ["base"];
+  if (clones) layers.push("clones");
   if (reveal) layers.push("reveal");
   if (holo) layers.push("holo");
   if (dust) layers.push("dust");

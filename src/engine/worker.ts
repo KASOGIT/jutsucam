@@ -10,7 +10,7 @@ import { canSpawnCrows, CROW_COUNT, crowTrail, sampleMaskPoints, spawnCrows, typ
 import { FEATHER_COUNT, featherBirths, featherFrame, spawnFeathers, type Feather } from "../core/feathers";
 import { applyJutsu, cueVolume, DEFAULT_SETTINGS, type JutsuId, type Settings } from "../core/settings";
 import type { SoundCue } from "../core/crowSound";
-import { activeJutsu, canStart, cloneLayout, cloneRect, createCloneController, cutoutAlpha, personBox, pickDelayed, type Box, type CloneStep, type CloneTransform, type Rect } from "../core/clones";
+import { activeJutsu, canStart, CLONE_TONE, cloneLayout, cloneRect, cloneShadow, createCloneController, cutoutAlpha, followLayout, personBox, pickDelayed, type Box, type CloneStep, type CloneTransform, type Rect } from "../core/clones";
 import { CHARM_PINK, cloudBands, type Heart, heartFrame, spawnHeart } from "../core/charm";
 import { puffFrame, spawnPuff, type PuffParticle } from "../core/smoke";
 import { createSubstitutionController, landingDust, logDrop, logLayout, LAND_MS, logLift, logLight, logShadow, logSquash, type LogLight, type LogRect, type SubstitutionStep } from "../core/substitution";
@@ -248,6 +248,13 @@ const chakraGlow = new OffscreenCanvas(1, 1);
 const chakraGlowCtx = chakraGlow.getContext("2d")!;
 let personAt: Box | null = null;
 let layout: CloneTransform[] | null = null;
+let layoutMs: number | null = null;
+// GL clones: the camera for this frame's ring slot, the overlays under and over the live person.
+const cloneCam = new OffscreenCanvas(1, 1);
+const cloneCamCtx = cloneCam.getContext("2d")!;
+const cloneOver = new OffscreenCanvas(1, 1);
+const cloneOverCtx = cloneOver.getContext("2d")!;
+let clonesQueued = false;
 let puffs: PuffParticle[][] | null = null;
 let cloneMs: number[] = [];
 // Substitution: the person box frozen at the end of the charge, its puffs and landing dust, the room light
@@ -1363,7 +1370,9 @@ function resetClones() {
   ringStamps = new Array(RING_SIZE).fill(NaN);
   personAt = null;
   layout = null;
+  layoutMs = null;
   puffs = null;
+  compositor?.releaseClones();
   hearts = [];
   lastHeartMs = -Infinity;
 }
@@ -1412,7 +1421,7 @@ function cutOut(frame: VideoFrame, t: number): boolean {
 const liveCutout = () => ring[(ringNext + RING_SIZE - 1) % RING_SIZE];
 
 // A blue aura around the person (pink in charm mode): the mask tinted, blurred at mask size and scaled up a little.
-function drawChakra(level: number, t: number) {
+function drawChakra(level: number, t: number, ctx2d: boolean) {
   const w = cutMask.width;
   const h = cutMask.height;
   sizeTo(chakraTint, w, h);
@@ -1428,6 +1437,17 @@ function drawChakra(level: number, t: number) {
   chakraGlowCtx.drawImage(chakraTint, (w * (1 - grow)) / 2, h * (1 - grow), w * grow, h * grow);
   chakraGlowCtx.filter = "none";
   const { width, height } = canvas;
+  if (!ctx2d) {
+    // GL: the shader draws the aura; its rim feeds the bloom.
+    const e = glow();
+    if (e) {
+      e.save();
+      e.globalAlpha = 0.5 * level;
+      e.drawImage(chakraGlow, 0, 0, e.canvas.width, e.canvas.height);
+      e.restore();
+    }
+    return;
+  }
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
   // A slow flicker, so the aura reads as energy rather than a halo.
@@ -2987,18 +3007,118 @@ function drawBoom(at: Anchor, grow: number, level: number) {
 function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
   if (!step.segmenter || !segmenter) return;
   const start = performance.now();
+  // GL when the matte runs: the clones are cut through it on the GPU. Otherwise the 2D cut-outs.
+  const gl = compositor?.matteReady && !overlayOn() ? compositor : null;
   let cut = false;
   try {
-    cut = cutOut(frame, t);
+    cut = gl ? cutOutGl(frame, t, step, gl) : cutOut(frame, t);
   } catch (err) {
     logError(`segmenter failed, clones off: ${err}`);
     dispose(segmenter);
     segmenter = null;
   }
   if (!cut) return;
+  if (!gl) drawClones2d(t, step);
+  cloneMs.push(performance.now() - start);
+}
+
+// The clones' layout eases toward the person's current one; held while nobody is seen.
+function followPerson(t: number) {
   const { width, height } = canvas;
-  if (!layout && personAt) layout = cloneLayout(personAt, width, height);
-  if (step.chakra > 0 && settings.jutsus.shadowClones.chakra) drawChakra(step.chakra, t);
+  if (personAt) layout = followLayout(layout, cloneLayout(personAt, width, height), layoutMs === null ? 0 : t - layoutMs);
+  layoutMs = t;
+}
+
+// The clone's draw transform about its foot, swelling by the pop.
+function cloneMatrix(c: CloneTransform, pop: number) {
+  const scale = c.scale * pop;
+  return { scale, shiftX: c.anchorX + c.dx - c.anchorX * scale, shiftY: c.anchorY + c.dy - c.anchorY * scale };
+}
+
+// GL: the mask, the box and the camera for this frame's ring slot; the clones far first from their delayed
+// slots, the aura, and the charm overlays.
+function cutOutGl(frame: VideoFrame, t: number, step: CloneStep, gl: Compositor): boolean {
+  let raw: Float32Array | null = null;
+  let mw = 0;
+  let mh = 0;
+  segmentMask(frame, t, (confidence, mask, rawMask) => {
+    cutPixels = cutoutAlpha(confidence, cutPixels);
+    sizeTo(cutMask, mask.width, mask.height);
+    cutMaskCtx.putImageData(new ImageData(cutPixels, mask.width, mask.height), 0, 0);
+    personAt = personBox(confidence, mask.width, mask.height);
+    raw = rawMask;
+    mw = mask.width;
+    mh = mask.height;
+  });
+  // The guide must match the mask pixel for pixel.
+  if (!raw || segInput.width !== mw || segInput.height !== mh) return false;
+  const { width, height } = canvas;
+  sizeTo(cloneCam, width, height);
+  cloneCamCtx.drawImage(frame, 0, 0, width, height);
+  const slot = ringNext;
+  ringStamps[slot] = t;
+  ringNext = (ringNext + 1) % RING_SIZE;
+  followPerson(t);
+  const draws = [];
+  if (step.alpha > 0 && layout) {
+    // Furthest delay first: the clone further back is drawn under the nearer one.
+    for (const i of [...layout.keys()].reverse()) {
+      const from = pickDelayed(ringStamps, t, CLONE_DELAYS_MS[i]);
+      if (from === null) continue;
+      const c = layout[i];
+      const m = cloneMatrix(c, step.pop);
+      const rect = personAt ? cloneRect(personAt, c, width, height) : { cx: c.anchorX + c.dx, cy: height / 2, w: width / 4, h: height };
+      draws.push({ slot: from, ...m, tone: CLONE_TONE[i], rect, shadow: cloneShadow(c.dx, width, height) });
+    }
+  }
+  const charm = settings.jutsus.shadowClones.charm;
+  const rects = charm && personAt && layout && step.alpha > 0 ? layout.map((c) => cloneRect(personAt!, c, width, height)) : [];
+  let under: OffscreenCanvas | null = null;
+  let over: OffscreenCanvas | null = null;
+  if (charm && step.alpha > 0) {
+    sizeTo(cloneCanvas, width, height);
+    cloneCtx.clearRect(0, 0, width, height);
+    cloneCtx.globalAlpha = step.alpha;
+    for (const r of rects) drawClouds(cloneCtx, r, t);
+    cloneCtx.globalAlpha = 1;
+    under = cloneCanvas;
+    sizeTo(cloneOver, width, height);
+    cloneOverCtx.clearRect(0, 0, width, height);
+    drawHearts(cloneOverCtx, rects, t, step.alpha);
+    over = cloneOver;
+  }
+  const chakra = step.chakra > 0 && settings.jutsus.shadowClones.chakra;
+  if (chakra) drawChakra(step.chakra, t, false);
+  const rgb: [number, number, number] = charm ? [CHARM_PINK.r / 255, CHARM_PINK.g / 255, CHARM_PINK.b / 255] : [70 / 255, 170 / 255, 1];
+  gl.clones({
+    camera: cloneCam,
+    raw,
+    maskWidth: mw,
+    maskHeight: mh,
+    guide: segInput,
+    slot,
+    slots: RING_SIZE,
+    clones: draws,
+    reveal: step.alpha,
+    // A slow flicker, so the aura reads as energy rather than a halo.
+    aura: chakra ? { bytes: new Uint8Array(cutPixels!.buffer), level: step.chakra * (0.75 + 0.25 * Math.sin(t / 60)), rgb } : null,
+    tint: charm ? [rgb[0], rgb[1], rgb[2], CHARM_TINT] : [0, 0, 0, 0],
+    under,
+    over,
+    t: t - ringStampsStart(),
+  });
+  clonesQueued = true;
+  return true;
+}
+
+// The first stamp of the cast, the aura's clock origin.
+const ringStampsStart = () => ringStamps.reduce((m, s) => (Number.isNaN(s) ? m : Math.min(m, s)), Infinity);
+
+// 2D: the cut-outs from the ring, the aura and the charm drawn on the canvas.
+function drawClones2d(t: number, step: CloneStep) {
+  const { width, height } = canvas;
+  followPerson(t);
+  if (step.chakra > 0 && settings.jutsus.shadowClones.chakra) drawChakra(step.chakra, t, true);
   if (step.alpha > 0 && layout) {
     sizeTo(cloneCanvas, width, height);
     cloneCtx.clearRect(0, 0, width, height);
@@ -3006,8 +3126,8 @@ function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
     [...layout.keys()].reverse().forEach((i) => {
       const slot = pickDelayed(ringStamps, t, CLONE_DELAYS_MS[i]);
       if (slot === null) return;
-      const c = layout![i];
-      cloneCtx.setTransform(c.scale, 0, 0, c.scale, c.anchorX + c.dx - c.anchorX * c.scale, c.anchorY + c.dy - c.anchorY * c.scale);
+      const m = cloneMatrix(layout![i], step.pop);
+      cloneCtx.setTransform(m.scale, 0, 0, m.scale, m.shiftX, m.shiftY);
       cloneCtx.drawImage(ring[slot], 0, 0);
     });
     cloneCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -3021,20 +3141,19 @@ function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
       cloneCtx.fillStyle = pink(CHARM_TINT);
       cloneCtx.fillRect(0, 0, width, height);
       cloneCtx.globalCompositeOperation = "source-over";
-      for (const r of rects) drawClouds(r, t);
+      for (const r of rects) drawClouds(cloneCtx, r, t);
     }
     cloneCtx.drawImage(liveCutout(), 0, 0);
     ctx.save();
     ctx.globalAlpha = step.alpha;
     ctx.drawImage(cloneCanvas, 0, 0);
     ctx.restore();
-    if (charm) drawHearts(rects, t, step.alpha);
+    if (charm) drawHearts(ctx, rects, t, step.alpha);
   }
-  cloneMs.push(performance.now() - start);
 }
 
 // Each band is a row of overlapping soft white puffs, a little uneven so it reads as cloud.
-function drawClouds(rect: Rect, t: number) {
+function drawClouds(g: OffscreenCanvasRenderingContext2D, rect: Rect, t: number) {
   if (!cloudPuff) {
     cloudPuff = new OffscreenCanvas(64, 64);
     const g = cloudPuff.getContext("2d")!;
@@ -3052,45 +3171,45 @@ function drawClouds(rect: Rect, t: number) {
       const r = band.puffR * (0.8 + 0.4 * flameRand(i, 11 + b));
       const x = band.x - band.width / 2 + i * step;
       const y = band.y + (flameRand(i, 21 + b) - 0.5) * band.puffR * 0.8;
-      cloneCtx.drawImage(cloudPuff!, x - r * 1.3, y - r * 1.3, r * 2.6, r * 2.6);
+      g.drawImage(cloudPuff!, x - r * 1.3, y - r * 1.3, r * 2.6, r * 2.6);
     }
   });
 }
 
 // New hearts every 250 ms on a random clone; each pops, rises and fades.
-function drawHearts(rects: Rect[], t: number, alpha: number) {
+function drawHearts(g: OffscreenCanvasRenderingContext2D, rects: Rect[], t: number, alpha: number) {
   if (rects.length && t - lastHeartMs >= HEART_EVERY_MS) {
     // Keeps the 250 ms rhythm whatever the frame rate; restarts from now after a gap.
     lastHeartMs = t - lastHeartMs > 2 * HEART_EVERY_MS ? t : lastHeartMs + HEART_EVERY_MS;
     hearts.push(spawnHeart(rects[Math.floor(Math.random() * rects.length)], t, Math.random));
   }
   const alive: Heart[] = [];
-  ctx.save();
+  g.save();
   for (const h of hearts) {
     const f = heartFrame(h, t);
     if (!f) continue;
     alive.push(h);
-    ctx.globalAlpha = alpha * f.alpha;
-    ctx.fillStyle = pink(1);
-    heartPath(f.x, f.y, f.size);
-    ctx.fill();
-    ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
-    ctx.beginPath();
-    ctx.arc(f.x - f.size * 0.22, f.y - f.size * 0.12, f.size * 0.09, 0, Math.PI * 2);
-    ctx.fill();
+    g.globalAlpha = alpha * f.alpha;
+    g.fillStyle = pink(1);
+    heartPath(g, f.x, f.y, f.size);
+    g.fill();
+    g.fillStyle = "rgba(255, 255, 255, 0.6)";
+    g.beginPath();
+    g.arc(f.x - f.size * 0.22, f.y - f.size * 0.12, f.size * 0.09, 0, Math.PI * 2);
+    g.fill();
   }
-  ctx.restore();
+  g.restore();
   hearts = alive;
 }
 
 // A heart `size` wide, centred on (x, y).
-function heartPath(x: number, y: number, size: number) {
+function heartPath(g: OffscreenCanvasRenderingContext2D, x: number, y: number, size: number) {
   const s = size / 2;
-  ctx.beginPath();
-  ctx.moveTo(x, y + s * 0.9);
-  ctx.bezierCurveTo(x - s * 1.2, y + s * 0.1, x - s * 0.9, y - s * 0.9, x, y - s * 0.35);
-  ctx.bezierCurveTo(x + s * 0.9, y - s * 0.9, x + s * 1.2, y + s * 0.1, x, y + s * 0.9);
-  ctx.closePath();
+  g.beginPath();
+  g.moveTo(x, y + s * 0.9);
+  g.bezierCurveTo(x - s * 1.2, y + s * 0.1, x - s * 0.9, y - s * 0.9, x, y - s * 0.35);
+  g.bezierCurveTo(x + s * 0.9, y - s * 0.9, x + s * 1.2, y + s * 0.1, x, y + s * 0.9);
+  g.closePath();
 }
 
 // A puff of smoke on each clone, spawned as the puff starts.
@@ -4033,12 +4152,13 @@ function present() {
   glowFrame = false;
   const warp = vortexFrame;
   vortexFrame = false;
-  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp, bolt: compositor?.boltQueued ?? 0, reveal: revealQueued, holo: holoQueued, dust: dustQueued, log: logQueued, reaper: reaperQueued, clones: false });
+  const plan = compositePlan({ gl: compositor != null, matte: matteFrame, backdrop: frameBackdrop, overlay: overlayOn(), sprites: queued, transport: mode, emissive, fire: compositor?.fireQueued ?? 0, vortex: warp, bolt: compositor?.boltQueued ?? 0, reveal: revealQueued, holo: holoQueued, dust: dustQueued, log: logQueued, reaper: reaperQueued, clones: clonesQueued });
   revealQueued = false;
   holoQueued = false;
   dustQueued = false;
   logQueued = false;
   reaperQueued = "off";
+  clonesQueued = false;
   const uploadMs = matteUploadMs;
   matteFrame = false;
   matteUploadMs = 0;
