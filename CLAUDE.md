@@ -24,6 +24,10 @@ Chrome and Firefox extension (MV3, loaded unpacked, public on GitHub as KASOGIT/
 ## Git
 - Base branch `main`. Plans in `docs/plans/`.
 
+## Release
+- Bump `src/manifest.json`, commit `chore(release): v<x>` on main, tag `v<x>`, push both. `.github/workflows/release.yml` checks tag = manifest version, builds the zips and drafts the GitHub release; publish the draft with `gh release edit v<x> --draft=false`.
+- Its `chrome-web-store` job then waits on the `chrome-web-store` GitHub environment (required reviewer: the developer, `v*` tags only) and runs `scripts/cws-publish.sh`: Chrome Web Store API v2 upload, then submit for review (`DEFAULT_PUBLISH`, live once Google approves), signed in as the service account added in the dashboard's Account section. Environment secret `CWS_SERVICE_ACCOUNT_KEY` (its JSON key), variables `CWS_PUBLISHER_ID`, `CWS_ITEM_ID`. Approving that job publishes the extension: only the developer clicks it. Firefox (AMO, `web-ext sign --channel=listed` plus the source zip) is still uploaded by hand.
+
 ## Escalate
 - New dependencies beyond typescript, esbuild, vitest, @types/chrome, @mediapipe/tasks-vision, onnxruntime-web (approved 2026-12-08 for the Naruto hand-sign model).
 - Anything that publishes the extension (Chrome Web Store, releases). Pushing to the public GitHub repo needs the developer's OK too.
