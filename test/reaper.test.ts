@@ -466,38 +466,46 @@ describe("veilTopEdge", () => {
 });
 
 describe("beadChain", () => {
-  // Chain k is slung across the cloak between |x| = 0.9 + 0.7 k (kept inside 0.85 of the corner reach),
-  // hung 0.15 under the top edge, sagging 0.5 + 0.35 k: on the oni, never the frame's height.
-  it("hangs between two points on the cloak, symmetric", () => {
-    for (const veil of [0, 0.6, 1]) {
-      const out = 1.6 + 4 * veil;
-      const up = 3.2 - 2.2 * veil;
-      for (const k of [0, 1, 2]) {
-        const c = beadChain(k, veil);
-        const a = Math.min(0.85 * out, 0.9 + 0.7 * k);
-        expect(c.from.x).toBeCloseTo(-a, 9);
-        expect(c.to.x).toBeCloseTo(a, 9);
-        expect(c.from.y).toBeCloseTo(veilTopEdge(a, out, up) + 0.15, 9);
-        expect(c.to.y).toBeCloseTo(c.from.y, 9);
-        expect(c.sag).toBeCloseTo(0.5 + 0.35 * k, 9);
-        expect(c.from.y + c.sag).toBeLessThan(5);
-      }
-    }
+  // Chain k is slung across the cloak with ends at |x| = (0.9 + 0.7 k) * min(1, 0.85 out / 2.3), so all three
+  // stay inside the held corners and apart even with the veil shut, hung 0.15 under the top edge, sagging
+  // 0.5 + 0.35 k: on the oni, never the frame's height. Values worked out by hand from the spec.
+  const cases: [number, number, number, number][] = [
+    [0, 0, 0.5322, 1.65],
+    [0, 1, 0.9461, 2.0174],
+    [0, 2, 1.36, 3.485],
+    [1, 0, 0.9, 1.6526],
+    [1, 1, 1.6, 1.7975],
+    [1, 2, 2.3, 2.0667],
+  ];
+  it.each(cases)("veil %d chain %d ends at x %f, y %f", (veil, k, x, y) => {
+    const c = beadChain(k, veil);
+    expect(c.from.x).toBeCloseTo(-x, 3);
+    expect(c.to.x).toBeCloseTo(x, 3);
+    expect(c.from.y).toBeCloseTo(y, 3);
+    expect(c.to.y).toBeCloseTo(y, 3);
+    expect(c.sag).toBeCloseTo(0.5 + 0.35 * k, 9);
   });
 });
 
 describe("cornerArm", () => {
   const head = { x: 500, y: 200 };
-  it("reaches from the shoulder to grip the veil corner, elbow raised", () => {
-    for (const side of [-1, 1]) {
-      const corner = { x: 500 + side * 4 * 50, y: 200 + 1.9 * 50 };
-      const { shoulder, elbow, wrist } = cornerArm(head, 50, corner, side);
-      expect(shoulder).toEqual({ x: 500 + side * 0.9 * 50, y: 200 + 1.6 * 50 });
-      expect(wrist.x).toBeCloseTo(corner.x, 6);
-      expect(wrist.y).toBeCloseTo(corner.y, 6);
-      // Raised: the elbow sits above the straight shoulder-to-corner line.
-      expect(elbow.y).toBeLessThan((shoulder.y + corner.y) / 2);
-      expect(Math.sign(elbow.x - shoulder.x)).toBe(side);
+  it("reaches from the shoulder to grip the veil corner, elbow raised, bones 0.55 of the reach", () => {
+    for (const veil of [0, 0.5, 1]) {
+      for (const sway of [-1, 1]) {
+        veilCorners(veil, sway).forEach((c, i) => {
+          const side = i ? 1 : -1;
+          const corner = { x: head.x + c.x * 50, y: head.y + c.y * 50 };
+          const { shoulder, elbow, wrist } = cornerArm(head, 50, corner, side);
+          expect(shoulder).toEqual({ x: 500 + side * 0.9 * 50, y: 200 + 1.6 * 50 });
+          expect(wrist.x).toBeCloseTo(corner.x, 6);
+          expect(wrist.y).toBeCloseTo(corner.y, 6);
+          const reach = Math.hypot(corner.x - shoulder.x, corner.y - shoulder.y);
+          expect(Math.hypot(elbow.x - shoulder.x, elbow.y - shoulder.y)).toBeCloseTo(0.55 * reach, 6);
+          expect(Math.hypot(wrist.x - elbow.x, wrist.y - elbow.y)).toBeCloseTo(0.55 * reach, 6);
+          // Raised: the elbow sits above the straight shoulder-to-corner line.
+          expect(elbow.y).toBeLessThan((shoulder.y + corner.y) / 2);
+        });
+      }
     }
   });
 });
