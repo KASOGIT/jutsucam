@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { canStart } from "../src/core/clones";
 import { autoEndMs } from "../src/core/fireball";
-import { createReaperController, reaperAnchors, soulPoint } from "../src/core/reaper";
+import { armJoints, armShoulders, soulScale, createReaperController, hairStrand, handGrip, HOOD_WIDTH, noise1, ONI_FACE, ONI_HORN, veilCorners, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
 
 // Timeline from the plan (round 3): charge 1000 (mood in, flames to half); VANISH demon in with its veil
 // open 0-600, beads 200-600, the hands reach 500-1000 and let go 1700-2000, soul pulled 1000-1900 and taken
-// 1900-2200, grey 1000-1600, body gone 1700-2200, everything out 2200-2500; VANISHED is the empty room;
-// REAPPEAR demon back with its veil closed 0-400, veil open 400-800, soul descends 600-1200, the person forms
+// 1900-2200, grey 1000-1600, everything out 2200-2500; VANISHED is the empty room. Meet test 2026-12-12: the
+// body turns see-through during the drain, gone 1200-2200; the veil closes around the arriving soul
+// 1700-2100 and holds it, lit through the cloth, from 1900 until the demon goes.
+// REAPPEAR demon back with its veil closed 0-400, the held soul light out as it opens 400-800, veil open
+// 400-800, soul descends 600-1200, the person forms
 // 1200-1600 as the soul fades by 1600, colour back 1400-1900, veil closes 1400-1900, all out by 2000.
 describe("createReaperController", () => {
   const at = (path: [string, number][]) => {
@@ -18,7 +21,7 @@ describe("createReaperController", () => {
   const charging = (e: number) => at([["CHARGING", 0], ["CHARGING", e]]);
   const vanish = (e: number) => at([["VANISH", 0], ["VANISH", e]]);
   const reappear = (e: number) => at([["REAPPEAR", 0], ["REAPPEAR", e]]);
-  const gone = { mood: 0, ghost: 0, veil: 0, flames: 0, beads: 0, hands: 0, soul: 0, glow: 0, drain: 0, body: 0 };
+  const gone = { mood: 0, ghost: 0, veil: 0, flames: 0, beads: 0, hands: 0, soul: 0, glow: 0, held: 0, drain: 0, body: 0 };
   const off = { ...gone, body: 1 };
 
   it("shows the person and nothing else when idle", () => {
@@ -52,23 +55,32 @@ describe("createReaperController", () => {
     const mid = vanish(1450);
     expect(mid.soul).toBeCloseTo(0.5, 6);
     expect(mid.drain).toBeCloseTo(0.75, 6);
-    expect(mid).toMatchObject({ glow: 1, body: 1, hands: 1 });
+    expect(mid).toMatchObject({ glow: 1, hands: 1 });
+    expect(mid.body).toBeCloseTo(0.75, 6);
     expect(vanish(1600).drain).toBe(1);
   });
 
-  it("fades the person out from 1700, lets the hands go, and the demon takes the soul from 1900", () => {
-    expect(vanish(1700)).toMatchObject({ body: 1, hands: 1 });
+  it("fades the person out from 1200 to 2200, lets the hands go from 1700, and the demon takes the soul from 1900", () => {
+    expect(vanish(1200)).toMatchObject({ body: 1, hands: 1 });
+    expect(vanish(1700).body).toBeCloseTo(0.5, 6);
     expect(vanish(1850).hands).toBeCloseTo(0.5, 6);
-    expect(vanish(1850).body).toBeCloseTo(0.7, 6);
+    expect(vanish(1850).body).toBeCloseTo(0.35, 6);
     expect(vanish(1900)).toMatchObject({ soul: 1, glow: 1 });
     expect(vanish(2050).glow).toBeCloseTo(0.5, 6);
     expect(vanish(2200)).toMatchObject({ body: 0, glow: 0, hands: 0, ghost: 1, mood: 1 });
   });
 
-  it("closes the veil around the soul as it is taken, from 1900 to 2200", () => {
-    expect(vanish(1900).veil).toBe(1);
-    expect(vanish(2050).veil).toBeCloseTo(0.5, 6);
-    expect(vanish(2200).veil).toBe(0);
+  it("closes the veil around the arriving soul, from 1700 to 2100", () => {
+    expect(vanish(1700).veil).toBe(1);
+    expect(vanish(1900).veil).toBeCloseTo(0.5, 6);
+    expect(vanish(2100).veil).toBe(0);
+  });
+
+  it("holds the soul in the closed veil from 1900, lit through it, until the demon goes", () => {
+    expect(vanish(1900).held).toBe(0);
+    expect(vanish(2050).held).toBeCloseTo(0.5, 6);
+    expect(vanish(2200).held).toBe(1);
+    expect(vanish(2350).held).toBeCloseTo(0.5, 6);
   });
 
   it("lets the demon, flames, beads and mood go over the last 300 ms, leaving the empty room", () => {
@@ -91,6 +103,13 @@ describe("createReaperController", () => {
     expect(reappear(500).glow).toBeCloseTo(0.5, 6);
     expect(reappear(600).veil).toBeCloseTo(0.5, 6);
     expect(reappear(800).veil).toBe(1);
+  });
+
+  it("comes back holding the soul in its closed veil, the light going out as the veil opens", () => {
+    expect(reappear(200).held).toBeCloseTo(0.5, 6);
+    expect(reappear(400).held).toBe(1);
+    expect(reappear(600).held).toBeCloseTo(0.5, 6);
+    expect(reappear(800).held).toBe(0);
   });
 
   it("lets the soul descend to the chest from 600 to 1200", () => {
@@ -149,33 +168,46 @@ describe("reaperAnchors", () => {
     }
   };
 
-  it("puts the chest 1.2 face heights below the chin, the head beside yours on the roomier side, a face height above the chin", () => {
-    // Head x = 210 + (0.45 x 200 + 95.2); head y = 220 - 1.0 x 100; the veil, where the soul goes, 2.8 hw below.
-    expectAnchors(reaperAnchors(face, box, W, H), { chest: [210, 340], hood: [395.2, 120], veil: [395.2, 120 + 2.8 * 95.2], height: 560, side: 1 });
+  // Decided in Meet, 2026-12-12: the spectre is capped at 0.6 of the frame height, its head raised 1.6 face
+  // heights above the chin, and the soul goes into its belly inside the veil, 2.2 hw below the head.
+  // Here 1.4 x 400 = 560 passes 0.6 x 720 = 432: hw = 0.17 x 432 = 73.44.
+  it("puts the chest 1.2 face heights below the chin, the head beside yours on the roomier side, raised, the belly 2.2 hw below it", () => {
+    // Head x = 210 + (0.45 x 200 + 73.44); head y = 220 - 1.6 x 100 = 60, held at one hw from the top.
+    expectAnchors(reaperAnchors(face, box, W, H), { chest: [210, 340], hood: [373.44, 73.44], veil: [373.44, 73.44 + 2.2 * 73.44], height: 432, side: 1 });
   });
 
-  it("falls back to 35 % down the person box, and 4 % down it for the head, without a face", () => {
-    expectAnchors(reaperAnchors(null, box, W, H), { chest: [200, 240], hood: [385.2, 116], height: 560, side: 1 });
+  it("keeps a smaller person's own scale under the cap", () => {
+    // Box 200 x 300: 1.4 x 300 = 420, under 432; hw 71.4.
+    const small = reaperAnchors({ chinX: 210, chinY: 300, height: 80 }, { x0: 100, y0: 100, x1: 300, y1: 400 }, W, H)!;
+    expectAnchors(small, { chest: [210, 396], hood: [210 + 90 + 71.4, 300 - 128], veil: [371.4, 172 + 2.2 * 71.4], height: 420, side: 1 });
+  });
+
+  it("holds the belly one hw above the frame bottom", () => {
+    // Head y = 700 - 160 = 540; the belly 540 + 161.568 passes 720 - 73.44.
+    const low = reaperAnchors({ chinX: 210, chinY: 700, height: 100 }, box, W, H)!;
+    expect(low.hood.y).toBeCloseTo(540, 6);
+    expect(low.veil.y).toBeCloseTo(720 - 73.44, 6);
+  });
+
+  it("falls back to 35 % down the person box for the chest, and the box top for the head, without a face", () => {
+    expectAnchors(reaperAnchors(null, box, W, H), { chest: [200, 240], hood: [363.44, 100], height: 432, side: 1 });
   });
 
   it("stands on the left for a person right of centre, beside the head of a typical webcam shot, inside the frame", () => {
-    // Head near the top, torso cut by the frame bottom: box 500 x 662, demon 926.8 tall, hw 157.556; the head
-    // y 400 - 260 = 140 is held at one hw from the top.
+    // Box 500 x 662: 926.8 capped to 432, hw 73.44; the head y 400 - 416 is held at one hw from the top.
     const webcam = reaperAnchors({ chinX: 650, chinY: 400, height: 260 }, { x0: 400, y0: 58, x1: 900, y1: 720 }, W, H)!;
-    // The veil 2.8 hw below the head would be 598.7, past 720 - 157.556: held 1 hw above the frame bottom.
-    expectAnchors(webcam, { chest: [650, 712], hood: [650 - (225 + 157.556), 157.556], veil: [650 - (225 + 157.556), 720 - 157.556], height: 926.8, side: -1 });
+    expectAnchors(webcam, { chest: [650, 712], hood: [650 - (225 + 73.44), 73.44], veil: [650 - (225 + 73.44), 73.44 + 2.2 * 73.44], height: 432, side: -1 });
     expect(webcam.hood.x).toBeLessThan(400);
   });
 
   it("keeps the head inside the frame when the person fills it", () => {
-    // Box 1280 x 720: demon 1008 tall, hw 171.36; head clamped to 1.4 hw from the left edge, 1 hw from the top.
+    // Box 1280 x 720: hw 73.44; head clamped to 1.4 hw from the left edge, 1 hw from the top.
     const full = reaperAnchors(null, { x0: 0, y0: 0, x1: W, y1: H }, W, H)!;
-    // The veil, 171.36 x 3.8 = 651.2, is held 1 hw above the frame bottom: 720 - 171.36.
-    expectAnchors(full, { chest: [640, 252], hood: [1.4 * 171.36, 171.36], veil: [1.4 * 171.36, 720 - 171.36], height: 1008, side: -1 });
-    // Box 1100 wide, centre 550: head x 550 + 495 + 171.36 would pass 1280 - 1.4 hw.
-    const right = reaperAnchors(null, { x0: 0, y0: 0, x1: 1100, y1: H }, W, H)!;
+    expectAnchors(full, { chest: [640, 252], hood: [1.4 * 73.44, 73.44], veil: [1.4 * 73.44, 73.44 + 2.2 * 73.44], height: 432, side: -1 });
+    // Box 1200 wide, centre 600: head x 600 + 540 + 73.44 would pass 1280 - 1.4 hw.
+    const right = reaperAnchors(null, { x0: 0, y0: 0, x1: 1200, y1: H }, W, H)!;
     expect(right.side).toBe(1);
-    expect(right.hood.x).toBeCloseTo(W - 1.4 * 171.36, 6);
+    expect(right.hood.x).toBeCloseTo(W - 1.4 * 73.44, 6);
   });
 
   it("has no anchors without a person", () => {
@@ -208,5 +240,307 @@ describe("soulPoint", () => {
   it("clamps outside 0 to 1", () => {
     expect(soulPoint(chest, hood, -1)).toEqual(chest);
     expect(soulPoint(chest, hood, 2)).toEqual(hood);
+  });
+});
+
+describe("REAPER colours", () => {
+  const near = (got: readonly number[], want: number[]) => want.forEach((v, i) => expect(got[i]).toBeCloseTo(v / 255, 6));
+  it("holds the night, lift, soul, stream, flame colours and the vignette", () => {
+    near(REAPER.night, [150, 215, 215]);
+    near(REAPER.lift, [5, 15, 35]);
+    near(REAPER.soul, [40, 120, 255]);
+    near(REAPER.stream, [200, 235, 255]);
+    near(REAPER.flame, [230, 160, 210]);
+    expect(REAPER.vignette).toBe(0.45);
+  });
+
+  it("keeps the oni colours of the 2D drawing for the shader", () => {
+    near(REAPER.skin, [59, 64, 77]);
+    near(REAPER.dark, [34, 37, 46]);
+    near(REAPER.horn, [74, 30, 30]);
+    near(REAPER.hair, [236, 240, 226]);
+    near(REAPER.veil, [240, 242, 246]);
+    near(REAPER.fold, [140, 148, 162]);
+    near(REAPER.eye, [191, 244, 255]);
+  });
+});
+
+describe("reaperLights", () => {
+  const anchors = { chest: { x: 500, y: 400 }, hood: { x: 800, y: 150 }, veil: { x: 800, y: 300 }, height: 1000, side: 1, top: 200 };
+  const step = (glow: number, flames: number) => ({ mood: 1, ghost: 1, veil: 1, flames, beads: 1, hands: 1, soul: 0.5, glow, held: 0, drain: 0, body: 1 });
+
+  it("puts the soul light on the soul, 3 hood widths wide, at 0.6 of the glow", () => {
+    const l = reaperLights(step(0.5, 1), anchors, { x: 600, y: 250 }, 1280);
+    expect(l.soul.x).toBe(600);
+    expect(l.soul.y).toBe(250);
+    expect(l.soul.r).toBeCloseTo(3 * HOOD_WIDTH * 1000, 6);
+    expect(l.soul.strength).toBeCloseTo(0.3, 6);
+  });
+
+  it("lights both frame sides from the flames, 0.35 of their level, a quarter of the width deep", () => {
+    const l = reaperLights(step(1, 0.5), anchors, { x: 0, y: 0 }, 1280);
+    expect(l.flames.strength).toBeCloseTo(0.175, 6);
+    expect(l.flames.reach).toBeCloseTo(320, 6);
+  });
+
+  it("is dark without glow or flames", () => {
+    const l = reaperLights(step(0, 0), anchors, { x: 0, y: 0 }, 1280);
+    expect(l.soul.strength).toBe(0);
+    expect(l.flames.strength).toBe(0);
+  });
+});
+
+describe("noise1", () => {
+  it("is smooth value noise in -1 to 1, equal to its hash at integers", () => {
+    for (let x = -20; x < 20; x += 0.37) {
+      const v = noise1(x);
+      expect(v).toBeGreaterThanOrEqual(-1);
+      expect(v).toBeLessThanOrEqual(1);
+      expect(Math.abs(noise1(x + 0.001) - v)).toBeLessThan(0.01);
+    }
+    expect(noise1(3)).toBe(noise1(3));
+    // Smoothstep between integers: halfway is the mean of the two ends.
+    expect(noise1(3.5)).toBeCloseTo((noise1(3) + noise1(4)) / 2, 9);
+    const ints = Array.from({ length: 10 }, (_, i) => noise1(i));
+    expect(new Set(ints).size).toBeGreaterThan(5);
+  });
+});
+
+describe("wispStrands", () => {
+  const from = { x: 100, y: 500 };
+  const to = { x: 100, y: 100 };
+  const hw = 50;
+
+  it("makes n strands of 13 points pinned to both ends", () => {
+    const strands = wispStrands(from, to, hw, 0, 5);
+    expect(strands).toHaveLength(5);
+    for (const s of strands) {
+      expect(s).toHaveLength(13);
+      expect(s[0]).toEqual(from);
+      expect(s[12]).toEqual(to);
+    }
+    expect(wispStrands(from, to, hw, 0, 3)).toHaveLength(3);
+  });
+
+  it("swings each point along the normal by 0.3 hw sin(pi u) noise1(7.3 s + 3 u - 0.0015 t)", () => {
+    const t = 1000;
+    const strands = wispStrands(from, to, hw, t, 2);
+    expect(strands).toHaveLength(2);
+    for (const [s, strand] of strands.entries()) {
+      for (let k = 0; k <= 12; k++) {
+        const u = k / 12;
+        expect(strand[k].y).toBeCloseTo(500 - 400 * u, 6);
+        // The way is straight up: the normal is along x, so the swing shows on x alone.
+        expect(Math.abs(strand[k].x - 100)).toBeCloseTo(Math.abs(0.3 * hw * Math.sin(Math.PI * u) * noise1(7.3 * s + 3 * u - 0.0015 * t)), 6);
+      }
+    }
+  });
+
+  it("moves with time and differs per strand", () => {
+    const a = wispStrands(from, to, hw, 0, 2);
+    const b = wispStrands(from, to, hw, 500, 2);
+    expect(a[0][6].x).not.toBeCloseTo(b[0][6].x, 3);
+    expect(a[0][6].x).not.toBeCloseTo(a[1][6].x, 3);
+  });
+
+  it("collapses to the point when both ends meet", () => {
+    const strands = wispStrands(from, from, hw, 0, 2);
+    for (const p of strands[0]) expect(p).toEqual(from);
+  });
+});
+
+describe("armJoints", () => {
+  const shoulder = { x: 0, y: 0 };
+  const cross = (a: { x: number; y: number }, b: { x: number; y: number }) => a.x * b.y - a.y * b.x;
+
+  it("bends the elbow to the bend side and puts the wrist on a reachable target", () => {
+    const up = armJoints(shoulder, { x: 10, y: 0 }, 10, 10, 1);
+    expect(up.wrist.x).toBeCloseTo(10, 9);
+    expect(up.wrist.y).toBeCloseTo(0, 9);
+    expect(up.elbow.x).toBeCloseTo(5, 9);
+    expect(up.elbow.y).toBeCloseTo(Math.sqrt(75), 9);
+    const down = armJoints(shoulder, { x: 10, y: 0 }, 10, 10, -1);
+    expect(down.elbow.y).toBeCloseTo(-Math.sqrt(75), 9);
+  });
+
+  it("keeps both bone lengths with unequal bones, at any angle", () => {
+    const target = { x: -6, y: 9 };
+    for (const bend of [1, -1]) {
+      const { elbow, wrist } = armJoints(shoulder, target, 8, 5, bend);
+      expect(Math.hypot(elbow.x, elbow.y)).toBeCloseTo(8, 9);
+      expect(Math.hypot(wrist.x - elbow.x, wrist.y - elbow.y)).toBeCloseTo(5, 9);
+      expect(wrist.x).toBeCloseTo(-6, 9);
+      expect(wrist.y).toBeCloseTo(9, 9);
+      expect(Math.sign(cross(target, elbow))).toBe(bend);
+    }
+  });
+
+  it("goes straight toward a target out of reach, the wrist at upper + fore", () => {
+    const { elbow, wrist } = armJoints(shoulder, { x: 0, y: 30 }, 10, 10, 1);
+    expect(elbow.x).toBeCloseTo(0, 9);
+    expect(elbow.y).toBeCloseTo(10, 9);
+    expect(wrist.x).toBeCloseTo(0, 9);
+    expect(wrist.y).toBeCloseTo(20, 9);
+  });
+
+  it("is straight at exactly full reach", () => {
+    const { elbow, wrist } = armJoints(shoulder, { x: 20, y: 0 }, 10, 10, 1);
+    expect(elbow.x).toBeCloseTo(10, 6);
+    expect(elbow.y).toBeCloseTo(0, 6);
+    expect(wrist.x).toBeCloseTo(20, 6);
+  });
+
+  it("folds straight back when the target is closer than upper - fore, the wrist at that distance", () => {
+    const { elbow, wrist } = armJoints(shoulder, { x: 3, y: 0 }, 10, 4, 1);
+    expect(elbow.x).toBeCloseTo(10, 9);
+    expect(elbow.y).toBeCloseTo(0, 9);
+    expect(wrist.x).toBeCloseTo(6, 9);
+    expect(wrist.y).toBeCloseTo(0, 9);
+  });
+
+  it("stays finite when the target is the shoulder", () => {
+    const { elbow, wrist } = armJoints(shoulder, shoulder, 10, 10, 1);
+    for (const v of [elbow.x, elbow.y, wrist.x, wrist.y]) expect(Number.isFinite(v)).toBe(true);
+    expect(Math.hypot(elbow.x, elbow.y)).toBeCloseTo(10, 9);
+  });
+});
+
+describe("handGrip", () => {
+  it("closes over the last fifth of the reach, and stays closed once the soul is out", () => {
+    expect(handGrip(0, 0)).toBe(0);
+    expect(handGrip(0.8, 0)).toBe(0);
+    expect(handGrip(0.9, 0)).toBeCloseTo(0.5, 9);
+    expect(handGrip(1, 0)).toBeCloseTo(1, 9);
+    expect(handGrip(0.2, 0.01)).toBe(1);
+    expect(handGrip(0, 1)).toBe(1);
+  });
+});
+
+describe("ONI_FACE", () => {
+  it("is a closed symmetric outline of 24 points from the brow top to the chin", () => {
+    expect(ONI_FACE).toHaveLength(24);
+    expect(ONI_FACE[0].x).toBeCloseTo(0, 9);
+    expect(ONI_FACE[0].y).toBeCloseTo(-0.85, 9);
+    expect(ONI_FACE[12].x).toBeCloseTo(0, 9);
+    expect(ONI_FACE[12].y).toBeCloseTo(1.3, 9);
+    for (let k = 1; k < 12; k++) {
+      expect(ONI_FACE[24 - k].x).toBeCloseTo(-ONI_FACE[k].x, 9);
+      expect(ONI_FACE[24 - k].y).toBeCloseTo(ONI_FACE[k].y, 9);
+    }
+    const widest = Math.max(...ONI_FACE.map((p) => Math.abs(p.x)));
+    expect(widest).toBeLessThanOrEqual(0.62);
+    expect(widest).toBeGreaterThan(0.4);
+    for (const p of ONI_FACE) {
+      expect(p.y).toBeGreaterThanOrEqual(-0.85);
+      expect(p.y).toBeLessThanOrEqual(1.3);
+    }
+  });
+});
+
+describe("ONI_HORN", () => {
+  it("is the right horn outline from its base at (0.22, -0.7) to the tip at (0.74, -1.1) and back to (0.44, -0.68)", () => {
+    const has = (x: number, y: number) => ONI_HORN.some((p) => Math.abs(p.x - x) < 1e-9 && Math.abs(p.y - y) < 1e-9);
+    expect(has(0.22, -0.7)).toBe(true);
+    expect(has(0.74, -1.1)).toBe(true);
+    expect(has(0.44, -0.68)).toBe(true);
+    expect(ONI_HORN.length).toBeGreaterThanOrEqual(8);
+    for (const p of ONI_HORN) {
+      expect(p.x).toBeGreaterThan(0);
+      expect(p.y).toBeGreaterThanOrEqual(-1.1);
+      expect(p.y).toBeLessThanOrEqual(-0.68);
+    }
+  });
+});
+
+describe("veilCorners", () => {
+  it("spreads the held corners out and up with the veil, swaying in opposition, in head units", () => {
+    const [l0, r0] = veilCorners(0, 0);
+    expect(l0).toEqual({ x: -1.6, y: 3.2 });
+    expect(r0).toEqual({ x: 1.6, y: 3.2 });
+    const [l1, r1] = veilCorners(1, 1);
+    expect(l1.x).toBeCloseTo(-5.6, 9);
+    expect(r1.x).toBeCloseTo(5.6, 9);
+    expect(l1.y).toBeCloseTo(1.0 + 0.15, 9);
+    expect(r1.y).toBeCloseTo(1.0 - 0.15, 9);
+  });
+});
+
+describe("hairStrand", () => {
+  it("roots each strand on the scalp ellipse, in head units", () => {
+    for (let i = 0; i < 28; i++) {
+      const { root } = hairStrand(i, 28, 0);
+      const a = Math.PI * (0.02 + (0.96 * i) / 27);
+      expect(root.x).toBeCloseTo(-Math.cos(a) * 0.55, 9);
+      expect(root.y).toBeCloseTo(-0.35 - Math.sin(a) * 0.75, 9);
+    }
+  });
+
+  it("flies the top strands out and up and lets the side strands fall", () => {
+    const top = hairStrand(14, 28, 0);
+    expect(top.tip.y).toBeLessThan(top.root.y);
+    for (const i of [0, 27]) {
+      const side = hairStrand(i, 28, 0);
+      expect(side.tip.y - side.root.y).toBeGreaterThan(2);
+    }
+  });
+
+  it("sways only its tip, by up to 0.25 head widths either way, with time", () => {
+    for (let i = 0; i < 28; i++) {
+      const a = hairStrand(i, 28, 0);
+      const b = hairStrand(i, 28, 1000);
+      expect(Math.abs(a.tip.x - b.tip.x)).toBeLessThanOrEqual(0.5 + 1e-9);
+      expect(b.root).toEqual(a.root);
+      expect(b.bend).toEqual(a.bend);
+      expect(a.tip.y - b.tip.y).toBeCloseTo(0, 9);
+    }
+    const moved = Array.from({ length: 28 }, (_, i) => Math.abs(hairStrand(i, 28, 0).tip.x - hairStrand(i, 28, 1000).tip.x));
+    expect(Math.max(...moved)).toBeGreaterThan(0.1);
+  });
+
+  it("spreads 16 strands over the same arc in lite", () => {
+    expect(hairStrand(0, 16, 0).root).toEqual(hairStrand(0, 28, 0).root);
+    expect(hairStrand(15, 16, 0).root.x).toBeCloseTo(hairStrand(27, 28, 0).root.x, 9);
+    expect(hairStrand(1, 16, 0).root.x).toBeGreaterThan(hairStrand(1, 28, 0).root.x);
+  });
+});
+
+describe("armShoulders", () => {
+  const hood = { x: 500, y: 100 };
+  it("starts four arms inside the veil: the shoulders and the veil sides, in pixels about the head", () => {
+    expect(armShoulders(hood, 10, false)).toEqual([
+      { x: 491, y: 116 },
+      { x: 509, y: 116 },
+      { x: 486, y: 125 },
+      { x: 514, y: 125 },
+    ]);
+  });
+  it("keeps the shoulders only in lite", () => {
+    expect(armShoulders(hood, 10, true)).toEqual([
+      { x: 491, y: 116 },
+      { x: 509, y: 116 },
+    ]);
+  });
+});
+
+// Decided in Meet, 2026-12-12: the soul cut-out (the person at 0.7, held by its chest) put its head on the
+// oni's. It shrinks as it travels, so it ends whole in the belly: its head 0.9 hw above its chest.
+describe("soul cut-out", () => {
+  const W = 1280;
+  const H = 720;
+  const box = { x0: 100, y0: 100, x1: 300, y1: 500 };
+  it("knows the top of the head: a face height above the chin, or the box top", () => {
+    expect(reaperAnchors({ chinX: 210, chinY: 220, height: 100 }, box, W, H)!.top).toBe(120);
+    expect(reaperAnchors(null, box, W, H)!.top).toBe(100);
+  });
+  it("leaves at 0.7 and ends with its head 0.9 hw above its chest", () => {
+    // Chest 340, head top 120: 220 px tall, hw 73.44.
+    expect(soulScale(0, 340, 120, 73.44)).toBe(0.7);
+    expect(soulScale(1, 340, 120, 73.44)).toBeCloseTo((0.9 * 73.44) / 220, 9);
+    expect(soulScale(0.5, 340, 120, 73.44)).toBeCloseTo((0.7 + (0.9 * 73.44) / 220) / 2, 9);
+  });
+  it("never grows past 0.7, and clamps the progress", () => {
+    expect(soulScale(1, 340, 300, 73.44)).toBe(0.7);
+    expect(soulScale(2, 340, 120, 73.44)).toBeCloseTo((0.9 * 73.44) / 220, 9);
+    expect(soulScale(-1, 340, 120, 73.44)).toBe(0.7);
   });
 });

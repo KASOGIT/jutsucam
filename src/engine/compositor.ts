@@ -12,6 +12,7 @@ import { WRAP_STRENGTH, wrapWidth } from "../core/matte";
 import { BLOOM_STRENGTH, bloomLevels, GRAIN_SD, grainAmplitude, IDENTITY_LEVELS, type Levels } from "../core/post";
 import { SMOKE_FRAME } from "../core/smoke";
 import { LOG_LIGHT, type LogLight } from "../core/substitution";
+import { HAIR_SHAPE, ONI_FACE, ONI_HORN, REAPER, type ReaperLights, VEIL_SHAPE } from "../core/reaper";
 
 // The GL compositor owns the final frame: the 2D canvas, which holds the whole scene, is uploaded as
 // the base texture and the sprites are drawn over it on one WebGL2 OffscreenCanvas.
@@ -109,7 +110,7 @@ void main() {
 // added as light. Each joint is split along its bisector, so every pixel belongs to one segment; the
 // polyline's ends get round caps. Additive light is not graded: a black lift would show its quad.
 // Palette (look.w): 0 the blade, light only (alpha 0, so it adds); 1 the genjutsu, a purple halo added
-// around a near-black core that covers what is under it.
+// around a near-black core that covers what is under it; 2 the dust cube glass, 3 the reaper soul wisps, both light only.
 const BOLT_VERTEX = `#version 300 es
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 ends;
@@ -161,6 +162,10 @@ void main() {
   float d = length(vec2(q.x - clamp(q.x, 0.0, len), q.y));
   float core = exp(-(d / width) * (d / width) * 4.0);
   float halo = 0.5 * exp(-d / (2.5 * width));
+  if (palette > 2.5) {
+    color = vec4((${vec3(REAPER.stream)} * core + ${vec3(REAPER.soul)} * halo) * alpha, 0.0);
+    return;
+  }
   if (palette > 1.5) {
     color = vec4((${vec3(GLASS.core)} * core + ${vec3(GLASS.halo)} * halo) * alpha, 0.0);
     return;
@@ -566,6 +571,46 @@ void main() {
   color = vec4(c, 1.0 - (1.0 - s) * (1.0 - k));
 }`;
 
+// The reaper, blended over either base (see REAPER in src/core/reaper.ts), one draw per mode: 0 the night
+// multiply with its vignette, 1 the blue lift, 2 the soul and flame light (dst x (1 + light)), 3 the person
+// texture under the same night and light, 4 the front overlay as is. Textures are premultiplied.
+const REAPER_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D tex;
+uniform vec2 viewport;
+uniform float flip;
+uniform float mood;
+uniform vec4 soul;
+uniform vec2 flames;
+uniform float body;
+uniform int mode;
+out vec4 color;
+float night(vec2 p) {
+  float r = length(p - viewport * 0.5) / (0.5 * length(viewport));
+  return (1.0 - 0.3 * mood) * (1.0 - ${REAPER.vignette.toFixed(2)} * mood * smoothstep(0.4, 1.0, r));
+}
+vec3 grade(vec3 c, vec2 p) {
+  return c * mix(vec3(1.0), ${vec3(REAPER.night)}, mood) * night(p);
+}
+vec3 light(vec2 p) {
+  float k = max(0.0, 1.0 - length(p - soul.xy) / max(1.0, soul.z));
+  float e = 1.0 - smoothstep(0.0, max(1.0, flames.y), min(p.x, viewport.x - p.x));
+  return ${vec3(REAPER.soul)} * soul.w * k * k + ${vec3(REAPER.flame)} * flames.x * e;
+}
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
+  if (mode == 0) color = vec4(grade(vec3(1.0), p), 1.0);
+  else if (mode == 1) color = vec4(${vec3(REAPER.lift)} * 0.3 * mood, 0.0);
+  else if (mode == 2) color = vec4(light(p), 0.0);
+  else {
+    vec4 t = texture(tex, p / viewport);
+    if (mode == 3) {
+      vec3 c = (grade(t.rgb, p) + ${vec3(REAPER.lift)} * 0.3 * mood * t.a) * (1.0 + light(p));
+      color = vec4(c, t.a) * body;
+    } else color = t;
+  }
+}`;
+
 // The fire's light: dst + dst * colour, so it warms what is there instead of washing it out.
 const LIGHT_FRAGMENT = `#version 300 es
 precision highp float;
@@ -915,6 +960,194 @@ export type LogFrame = {
   light: LogLight;
 };
 
+// This frame's reaper: the night's level, the person cut-out (greyed, not graded) at body alpha and the front
+// overlay (soul, hands, flames), each null when absent, and the soul and flame light.
+// The oni in head widths (q) about its head: face and horns as domes from their outline distance, lit by a
+// cold key from above and the front and a soul-blue rim, a noise skin; the hair strands shaded across their
+// width behind the face; the veil fading from 0.7 to 0.25 down, its edge warped by noise, with noise folds.
+// Graded with the camera levels and grained; the eyes glow on top, after the grade. Premultiplied, over.
+const ONI_FRAGMENT = `#version 300 es
+precision highp float;
+uniform vec2 viewport;
+uniform float flip;
+uniform vec4 pose;
+uniform vec4 veil;
+uniform vec4 soul;
+uniform float lite;
+out vec4 color;
+${POST}
+${NOISE}
+const vec2 FACE[${ONI_FACE.length}] = vec2[${ONI_FACE.length}](${ONI_FACE.map((p) => `vec2(${p.x.toFixed(4)}, ${p.y.toFixed(4)})`).join(", ")});
+const vec2 HORN[${ONI_HORN.length}] = vec2[${ONI_HORN.length}](${ONI_HORN.map((p) => `vec2(${p.x.toFixed(4)}, ${p.y.toFixed(4)})`).join(", ")});
+float sdFace(vec2 p) {
+  float d = dot(p - FACE[0], p - FACE[0]), s = 1.0;
+  for (int i = 0, j = ${ONI_FACE.length} - 1; i < ${ONI_FACE.length}; j = i, i++) {
+    vec2 e = FACE[j] - FACE[i], w = p - FACE[i];
+    vec2 b = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+    d = min(d, dot(b, b));
+    bvec3 c = bvec3(p.y >= FACE[i].y, p.y < FACE[j].y, e.x * w.y > e.y * w.x);
+    if (all(c) || all(not(c))) s = -s;
+  }
+  return s * sqrt(d);
+}
+float sdHorn(vec2 p) {
+  p.x = abs(p.x);
+  float d = dot(p - HORN[0], p - HORN[0]), s = 1.0;
+  for (int i = 0, j = ${ONI_HORN.length} - 1; i < ${ONI_HORN.length}; j = i, i++) {
+    vec2 e = HORN[j] - HORN[i], w = p - HORN[i];
+    vec2 b = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+    d = min(d, dot(b, b));
+    bvec3 c = bvec3(p.y >= HORN[i].y, p.y < HORN[j].y, e.x * w.y > e.y * w.x);
+    if (all(c) || all(not(c))) s = -s;
+  }
+  return s * sqrt(d);
+}
+float skin(vec2 p) {
+  return lite > 0.5 ? (vnoise(p) * 0.67 + vnoise(p * 2.03 + 17.0) * 0.33) : fbm(p);
+}
+const vec3 KEY = vec3(0.0, -0.6, 0.8);
+// A dome over a shape: height sqrt of the distance in over 0.4, the normal from its slope.
+vec3 dome(float d, float dx, float dy) {
+  float h = 0.4 * sqrt(clamp(-d / 0.4, 0.0, 1.0));
+  float hx = 0.4 * sqrt(clamp(-dx / 0.4, 0.0, 1.0));
+  float hy = 0.4 * sqrt(clamp(-dy / 0.4, 0.0, 1.0));
+  return normalize(vec3(-(hx - h) / 0.01, -(hy - h) / 0.01, 1.0));
+}
+vec3 shade(vec3 albedo, vec3 n, vec2 q, vec2 sq) {
+  float key = max(0.0, dot(n, normalize(KEY)));
+  vec3 lit = albedo * (0.35 + 0.9 * key * vec3(0.85, 0.95, 1.1));
+  vec2 toSoul = sq - q;
+  float facing = max(0.0, dot(normalize(n.xy + 1e-4), normalize(toSoul + 1e-4)));
+  float rim = pow(1.0 - n.z, 2.0) * facing * soul.w;
+  return lit + ${vec3(REAPER.soul)} * rim;
+}
+vec4 over(vec4 top, vec4 under) { return top + under * (1.0 - top.a); }
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
+  float hw = pose.z;
+  vec2 q = (p - pose.xy) / hw;
+  vec2 sq = (soul.xy - pose.xy) / hw;
+  float t = veil.w;
+  vec4 c = vec4(0.0);
+  // The veil: held at the corners, out and down to the bottom.
+  float spread = veil.x, sway = veil.y, bottom = veil.z;
+  float out_ = ${VEIL_SHAPE.out.toFixed(3)} + ${VEIL_SHAPE.spread.toFixed(3)} * spread;
+  float up = ${VEIL_SHAPE.up.toFixed(3)} - ${VEIL_SHAPE.rise.toFixed(3)} * spread + (q.x < 0.0 ? 1.0 : -1.0) * ${VEIL_SHAPE.sway.toFixed(3)} * sway;
+  vec2 wq = q + (vec2(vnoise(q * 1.7 + vec2(0.0, t * 0.0006)), vnoise(q * 1.7 + vec2(31.0, t * 0.0005))) - 0.5) * 0.3;
+  float ax = abs(wq.x);
+  float top = mix(1.5, up, smoothstep(0.8, out_, ax));
+  float side = out_ + spread * sqrt(clamp((wq.y - up) / max(0.1, bottom - up), 0.0, 1.0));
+  float inVeil = min(min(side - ax, wq.y - top), bottom - wq.y);
+  if (inVeil > -0.05) {
+    float k = clamp(q.y / bottom, 0.0, 1.0);
+    float a = k < 0.6 ? mix(0.7, 0.45, k / 0.6) : mix(0.45, 0.25, (k - 0.6) / 0.4);
+    float fold = vnoise(vec2(q.x * 2.5 * (1.0 - 0.3 * k), q.y * 0.35 - t * 0.0002));
+    vec3 v = mix(${vec3(REAPER.veil)}, ${vec3(REAPER.fold)}, smoothstep(0.45, 0.85, fold) * 0.8);
+    v = mix(${vec3(REAPER.dark)}, v, smoothstep(0.0, 0.05, inVeil));
+    // The soul held in the closed veil, lit through the cloth, which thickens around it.
+    float hd = length(q - sq) / 1.1;
+    float hl = soul.z * exp(-hd * hd) * (0.85 + 0.15 * sin(t * 0.006));
+    v = mix(v, ${vec3(REAPER.stream)}, 0.8 * hl) + ${vec3(REAPER.soul)} * 0.4 * hl;
+    a = max(a, 0.9 * hl);
+    a *= smoothstep(-0.05, 0.0, inVeil);
+    c = vec4(v * a, a);
+  }
+  // The hair, behind the face.
+  if (q.y > -3.7 && q.y < 5.2 && abs(q.x) < 4.6) {
+    int n = lite > 0.5 ? 16 : 28;
+    for (int i = 0; i < 28; i++) {
+      if (i >= n) break;
+      float fi = float(i);
+      float an = 3.14159265 * (0.02 + 0.96 * fi / float(n - 1));
+      vec2 o = vec2(-cos(an), -sin(an));
+      vec2 root = vec2(o.x * ${HAIR_SHAPE.rootX.toFixed(3)}, ${HAIR_SHAPE.rootY.toFixed(3)} + o.y * ${HAIR_SHAPE.rootUp.toFixed(3)});
+      float len = ${HAIR_SHAPE.length.toFixed(3)} + ${HAIR_SHAPE.lengthMore.toFixed(3)} * fract(fi * 0.618);
+      float lift = pow(sin(an), 3.0);
+      vec2 bend = vec2(root.x + o.x * len * 0.45, root.y + o.y * len * 0.3 * lift + len * (1.0 - lift) * 0.3);
+      vec2 tip = vec2(root.x + o.x * len * (0.35 + 0.4 * lift) + sin(t * 0.0015 + fi) * ${HAIR_SHAPE.sway.toFixed(3)}, root.y + o.y * len * 0.5 * lift + len * (1.0 - lift) * 0.95);
+      // The strand is the quadratic curve root, bend (control), tip, followed in 4 straight pieces.
+      vec2 a0 = root;
+      for (int s = 0; s < 4; s++) {
+        float v = float(s + 1) * 0.25;
+        vec2 a1 = mix(mix(root, bend, v), mix(bend, tip, v), v);
+        vec2 e = a1 - a0;
+        float u = clamp(dot(q - a0, e) / dot(e, e), 0.0, 1.0);
+        float w = 0.13 * (1.0 - (float(s) + u) * 0.25);
+        float d = length(q - a0 - e * u);
+        if (d < w) {
+          float across = d / w;
+          float sh = sqrt(1.0 - across * across);
+          vec3 h = ${vec3(REAPER.hair)} * (0.45 + 0.6 * sh * (0.7 + 0.3 * max(0.0, -o.y)));
+          float ha = 0.95 * smoothstep(1.0, 0.85, across);
+          c = over(vec4(h * ha, ha), c);
+        }
+        a0 = a1;
+      }
+    }
+  }
+  // Face and horns.
+  if (abs(q.x) < 0.8 && q.y > -1.2 && q.y < 1.4) {
+    float d = sdFace(q);
+    if (d < 0.03) {
+      vec3 nrm = dome(d, sdFace(q + vec2(0.01, 0.0)), sdFace(q + vec2(0.0, 0.01)));
+      vec3 albedo = ${vec3(REAPER.skin)} * (0.8 + 0.4 * skin(q * 6.0));
+      // Brow wrinkles.
+      for (int k = 0; k < 4; k++) {
+        float ry = 0.35 + 0.2 * float(k), rw = 0.42 - 0.08 * float(k);
+        float y = ry + 0.04 * (1.0 - (q.x / rw) * (q.x / rw));
+        if (abs(q.x) < rw) albedo = mix(${vec3(REAPER.dark)}, albedo, smoothstep(0.008, 0.02, abs(q.y - y)));
+      }
+      // Mouth and fangs.
+      if (abs(q.x) < 0.25) albedo = mix(${vec3(REAPER.dark)}, albedo, smoothstep(0.012, 0.022, abs(q.y - (0.59 + 0.04 * (1.0 - (q.x / 0.25) * (q.x / 0.25))))));
+      vec3 col = shade(albedo, nrm, q, sq);
+      for (int f = 0; f < 4; f++) {
+        float fx = f == 0 ? -0.15 : f == 1 ? -0.06 : f == 2 ? 0.06 : 0.15;
+        float down = abs(fx) > 0.1 ? 1.0 : -1.0;
+        float u = (q.y - 0.63) / (down * 0.09);
+        if (u > 0.0 && u < 1.0 && abs(q.x - fx) < 0.03 * (1.0 - u)) col = vec3(0.93, 0.93, 0.9);
+      }
+      col = mix(${vec3(REAPER.dark)}, col, smoothstep(0.0, -0.02, d));
+      float fa = smoothstep(0.03, 0.0, d);
+      c = over(vec4(col * fa, fa), c);
+    }
+    float hd = sdHorn(q);
+    if (hd < 0.02) {
+      vec3 nrm = dome(hd * 3.0, sdHorn(q + vec2(0.01, 0.0)) * 3.0, sdHorn(q + vec2(0.0, 0.01)) * 3.0);
+      vec3 col = shade(${vec3(REAPER.horn)} * (0.8 + 0.4 * skin(q * 9.0)), nrm, q, sq);
+      col = mix(${vec3(REAPER.dark)}, col, smoothstep(0.0, -0.015, hd));
+      float ha = smoothstep(0.02, 0.0, hd);
+      c = over(vec4(col * ha, ha), c);
+    }
+  }
+  vec3 graded = c.a > 0.0 ? post.x * c.a + c.rgb * (post.y - post.x) + grain(gl_FragCoord.xy) * c.a : vec3(0.0);
+  // The eyes: cold slits with a glow, light on top of the grade.
+  vec3 glow = vec3(0.0);
+  float slit = 0.0;
+  for (int s = -1; s <= 1; s += 2) {
+    vec2 e = q - vec2(float(s) * 0.24, -0.1);
+    glow += ${vec3(REAPER.eye)} * 0.75 * pow(max(0.0, 1.0 - length(e) / 0.28), 2.0);
+    float r = float(s) * 0.3;
+    vec2 l = mat2(cos(r), -sin(r), sin(r), cos(r)) * e;
+    slit = max(slit, smoothstep(1.0, 0.8, length(l / vec2(0.12, 0.03))));
+  }
+  vec4 eyes = vec4(mix(glow, vec3(0.94, 0.99, 1.0), slit), slit * 0.95);
+  color = over(eyes, vec4(graded, c.a)) * pose.w;
+}`;
+
+export type OniPose = { x: number; y: number; hw: number; ghost: number; veil: number; sway: number; bottom: number; t: number; glow: number; held: number; lite: boolean };
+export type ReaperFrame = {
+  mood: number;
+  person: OffscreenCanvas | null;
+  body: number;
+  front: OffscreenCanvas | null;
+  lights: ReaperLights;
+  oni: OniPose | null;
+  // The oni's held props (the sash blade, the corner claws), over the oni, under the person.
+  props: OffscreenCanvas | null;
+  // The soul's cut-out, halo and puffs: light, added.
+  glow: OffscreenCanvas | null;
+};
+
 export function createCompositor(onLost: () => void) {
   const canvas = new OffscreenCanvas(1, 1);
   // Opaque: the output is a camera frame, and readPixels then returns alpha 255.
@@ -976,6 +1209,15 @@ export function createCompositor(onLost: () => void) {
   const ug = at(logProgram, ["albedo", "viewport", "flip", "rect", "pose", "shadow", "tint", "key", "post"]);
   const logTex = texture(gl, gl.LINEAR);
   let logAlbedo: OffscreenCanvas | null = null;
+  const reaperProgram = link(gl, BASE_VERTEX, REAPER_FRAGMENT);
+  const ua = at(reaperProgram, ["tex", "viewport", "flip", "mood", "soul", "flames", "body", "mode"]);
+  const oniProgram = link(gl, BASE_VERTEX, ONI_FRAGMENT);
+  const uo = at(oniProgram, ["viewport", "flip", "pose", "veil", "soul", "lite", "post"]);
+  const reaperPersonTex = texture(gl, gl.LINEAR);
+  const reaperFrontTex = texture(gl, gl.LINEAR);
+  const reaperPropsTex = texture(gl, gl.LINEAR);
+  const reaperGlowTex = texture(gl, gl.LINEAR);
+  const reaperSizes = new Map<WebGLTexture, string>();
   const revealPlateTex = texture(gl, gl.LINEAR);
   const revealMaskTex = texture(gl, gl.LINEAR);
   let revealPlate: OffscreenCanvas | null = null;
@@ -1282,6 +1524,7 @@ export function createCompositor(onLost: () => void) {
   let holoFrame: HoloFrame | null = null;
   let dustFrame: DustFrame | null = null;
   let logFrame: LogFrame | null = null;
+  let reaperFrame: ReaperFrame | null = null;
   let boltQueue = new Float32Array(0);
   let boltQueued = 0;
   let fireQueue = new Float32Array(32 * FIRE_FLOATS);
@@ -1333,6 +1576,20 @@ export function createCompositor(onLost: () => void) {
     },
     log(next: LogFrame) {
       logFrame = next;
+    },
+    // Between casts the reaper's full-size textures shrink back to a pixel.
+    releaseReaper() {
+      if (gl.isContextLost()) return;
+      gl.activeTexture(gl.TEXTURE1);
+      for (const tex of [reaperPersonTex, reaperFrontTex, reaperPropsTex, reaperGlowTex]) {
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        reaperSizes.delete(tex);
+      }
+      gl.activeTexture(gl.TEXTURE0);
+    },
+    reaper(next: ReaperFrame) {
+      reaperFrame = next;
     },
     reveal(next: RevealFrame) {
       revealFrame = next;
@@ -1388,6 +1645,8 @@ export function createCompositor(onLost: () => void) {
       dustFrame = null;
       const lf = logFrame;
       logFrame = null;
+      const af = reaperFrame;
+      reaperFrame = null;
       const bolts = boltQueued;
       boltQueued = 0;
       const fires = fireQueued;
@@ -1608,6 +1867,86 @@ export function createCompositor(onLost: () => void) {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindVertexArray(null);
         gl.disable(gl.BLEND);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+      if (plan.layers.includes("reaper") && af) {
+        gl.useProgram(reaperProgram);
+        gl.uniform1i(ua.tex, 1);
+        gl.uniform2f(ua.viewport, width, height);
+        gl.uniform1f(ua.flip, flip);
+        gl.uniform1f(ua.mood, af.mood);
+        const { soul, flames } = af.lights;
+        gl.uniform4f(ua.soul, soul.x, soul.y, soul.r, soul.strength);
+        gl.uniform2f(ua.flames, flames.strength, flames.reach);
+        gl.uniform1f(ua.body, af.body);
+        gl.bindVertexArray(baseVao);
+        gl.enable(gl.BLEND);
+        const draw = (mode: number) => {
+          gl.uniform1i(ua.mode, mode);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+        };
+        if (af.mood > 0) {
+          gl.blendFunc(gl.DST_COLOR, gl.ZERO);
+          draw(0);
+          gl.blendFunc(gl.ONE, gl.ONE);
+          draw(1);
+        }
+        if (soul.strength > 0 || flames.strength > 0) {
+          gl.blendFunc(gl.DST_COLOR, gl.ONE);
+          draw(2);
+        }
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        // Same-size uploads go through texSubImage2D, so the full-size layers are not re-allocated each frame.
+        const layer = (tex: WebGLTexture, src: OffscreenCanvas | null, mode: number) => {
+          if (!src) return;
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          unpackPlain(gl);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+          const size = `${src.width}x${src.height}`;
+          if (reaperSizes.get(tex) === size) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+          else {
+            upload(gl, src);
+            reaperSizes.set(tex, size);
+          }
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+          draw(mode);
+        };
+        if (af.oni && af.oni.ghost > 0) {
+          const o = af.oni;
+          // Only the oni's box runs the shader: out to the veil's spread corners, down to the bottom.
+          // The side hair reaches about 2.5 head widths with the veil shut; the top strands 3.5 up.
+          const reach = Math.max(2.9, VEIL_SHAPE.out + (VEIL_SHAPE.spread + 1) * o.veil + 0.6) * o.hw;
+          const x0 = Math.max(0, Math.floor(o.x - reach));
+          const x1 = Math.min(width, Math.ceil(o.x + reach));
+          const y0 = Math.max(0, Math.floor(o.y - 3.7 * o.hw));
+          const y1 = height;
+          if (x1 > x0 && y1 > y0) {
+            gl.useProgram(oniProgram);
+            gl.uniform2f(uo.viewport, width, height);
+            gl.uniform1f(uo.flip, flip);
+            gl.uniform4f(uo.pose, o.x, o.y, o.hw, o.ghost);
+            gl.uniform4f(uo.veil, o.veil, o.sway, (o.bottom - o.y) / o.hw, o.t);
+            gl.uniform4f(uo.soul, soul.x, soul.y, o.held, o.glow);
+            gl.uniform1f(uo.lite, o.lite ? 1 : 0);
+            setPost(uo.post);
+            gl.enable(gl.SCISSOR_TEST);
+            gl.scissor(x0, flip > 0 ? height - y1 : y0, x1 - x0, y1 - y0);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+            gl.disable(gl.SCISSOR_TEST);
+            gl.useProgram(reaperProgram);
+          }
+        }
+        layer(reaperPropsTex, af.props, 4);
+        if (af.body > 0) layer(reaperPersonTex, af.person, 3);
+        layer(reaperFrontTex, af.front, 4);
+        if (af.glow) {
+          // Added as light; the frame's alpha stays.
+          gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
+          layer(reaperGlowTex, af.glow, 4);
+        }
+        gl.disable(gl.BLEND);
+        gl.bindVertexArray(null);
         gl.activeTexture(gl.TEXTURE0);
       }
       if (plan.layers.includes("vortex") && vf) {
