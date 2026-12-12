@@ -398,6 +398,9 @@ const reaperPropsCtx = reaperProps.getContext("2d")!;
 const reaperGlow = new OffscreenCanvas(1, 1);
 const reaperGlowCtx = reaperGlow.getContext("2d")!;
 let reaperQueued: "off" | "night" | "oni" = "off";
+// On a GL reaper frame the 2D canvas holds only the room: if the compositor fails at present, this draws
+// the rest of the seal there in 2D so that frame does not show the empty room.
+let reaperFallback: (() => void) | null = null;
 // The wisps' clock starts with each cast: a large time would push the noise past float precision.
 let reaperT0: number | null = null;
 const WISP_WIDTH = 0.05;
@@ -1733,6 +1736,30 @@ function drawReaper(frame: VideoFrame, t: number, state: VanishState, step: Reap
   if (gl) {
     // The reaper draws the person itself once the oni shows or the body changes: the base must be the room.
     reaperQueued = step.ghost > 0 || step.body < 1 || step.drain > 0 ? "oni" : "night";
+    reaperFallback = () => {
+      if (step.mood > 0) nightMood(ctx, width, height, step.mood);
+      if (step.ghost > 0) drawOni(t, hood, hw, step, null);
+      if (personShown) {
+        const g = reaperPersonCtx;
+        if (step.mood > 0) {
+          nightMood(g, width, height, step.mood);
+          g.globalCompositeOperation = "destination-in";
+          g.drawImage(cutMask, 0, 0, width, height);
+          g.globalCompositeOperation = "source-over";
+        }
+        ctx.save();
+        ctx.globalAlpha = step.body;
+        ctx.drawImage(reaperPerson, 0, 0);
+        ctx.restore();
+      }
+      ctx.drawImage(reaperFront, 0, 0);
+      if (step.glow > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.drawImage(reaperGlow, 0, 0);
+        ctx.restore();
+      }
+    };
     if (boltCount) gl.bolt(boltBuf, boltCount);
     gl.reaper({
       mood: step.mood,
@@ -4180,6 +4207,8 @@ function present() {
   dustQueued = false;
   logQueued = false;
   reaperQueued = "off";
+  const fallback = reaperFallback;
+  reaperFallback = null;
   clonesQueued = false;
   const uploadMs = matteUploadMs;
   matteFrame = false;
@@ -4187,7 +4216,11 @@ function present() {
   frameBackdrop = "none";
   if (plan.base === "person") matteFrames++;
   output = "2d";
-  if (plan.output !== "gl" || !compositor) return;
+  if (plan.output !== "gl" || !compositor) {
+    // Lost between the draw and here (the loss event nulls the compositor): the seal still needs drawing.
+    fallback?.();
+    return;
+  }
   const start = performance.now();
   cameraLevels = smoothLevels(cameraLevels, levelsTarget);
   compositor.setLevels(cameraLevels);
@@ -4206,6 +4239,7 @@ function present() {
     logError(`compositor failed, 2D output: ${err}`);
     loseCompositor();
   }
+  if (output === "2d") fallback?.();
   glFrameMs = performance.now() - start + uploadMs;
 }
 
