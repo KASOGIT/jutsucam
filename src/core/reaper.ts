@@ -346,6 +346,7 @@ const SOUL_START = 0.7;
 const SOUL_END_HEAD = 0.9;
 export function soulScale(soul: number, chestY: number, top: number, hw: number): number {
   const t = Math.min(1, Math.max(0, soul));
-  const end = Math.min(SOUL_START, (SOUL_END_HEAD * hw) / (chestY - top));
+  // Bad landmarks can put the top at or below the chest: keep the starting size then.
+  const end = chestY > top ? Math.min(SOUL_START, (SOUL_END_HEAD * hw) / (chestY - top)) : SOUL_START;
   return SOUL_START + (end - SOUL_START) * t;
 }

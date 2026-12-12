@@ -801,12 +801,11 @@ out vec4 color;
 ${NOISE}
 // The reveal at a canvas pixel of the clone: 0 outside the growing noisy disc, 1 inside.
 float revealed(vec2 p) {
-  // Fully shown once revealed: an arm past the box is never clipped.
-  if (reveal >= 1.0) return 1.0;
   float d = length((p - rect.xy) / (0.5 * rect.zw));
   float n = vnoise(p / (0.08 * rect.z));
   float x = clamp((${CLONE_REVEAL.reach.toFixed(3)} * reveal - d - ${CLONE_REVEAL.noise.toFixed(3)} * n) / ${CLONE_REVEAL.soft.toFixed(3)}, 0.0, 1.0);
-  return x * x * (3.0 - 2.0 * x);
+  // Over the last tenth the whole clone eases in (revealAlpha in core/clones).
+  return max(x * x * (3.0 - 2.0 * x), smoothstep(0.9, 1.0, reveal));
 }
 void main() {
   vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
@@ -1149,7 +1148,7 @@ void main() {
     v = mix(${vec3(REAPER.dark)}, v, smoothstep(0.0, 0.05, inVeil));
     // The soul held in the closed veil, lit through the cloth, which thickens around it.
     float hd = length(q - sq) / 1.1;
-    float hl = soul.z * exp(-hd * hd) * (0.85 + 0.15 * sin(t * 0.006));
+    float hl = soul.z * exp(-hd * hd) * (0.925 + 0.075 * sin(t * 0.006));
     v = mix(v, ${vec3(REAPER.stream)}, 0.8 * hl) + ${vec3(REAPER.soul)} * 0.4 * hl;
     a = max(a, 0.9 * hl);
     a *= smoothstep(-0.05, 0.0, inVeil);

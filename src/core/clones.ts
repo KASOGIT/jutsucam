@@ -131,8 +131,9 @@ export function cloneLayout(box: Box, width: number, height: number): CloneTrans
   const cw = SCALE * bw;
   const keep = (0.5 - OFF_FRAME) * cw;
   const spread = SPREAD * bw;
-  const left = Math.min(spread, cx - keep);
-  const right = Math.min(spread, width - cx - keep);
+  // A steady box can run past the frame: a clone then stays on the person, never crosses to the other side.
+  const left = Math.max(0, Math.min(spread, cx - keep));
+  const right = Math.max(0, Math.min(spread, width - cx - keep));
   const at = (dx: number): CloneTransform => ({ dx, dy: DROP * height, scale: SCALE, anchorX: cx, anchorY: height });
   return [at(-left), at(right)];
 }
@@ -166,7 +167,9 @@ export function cutoutAlpha(mask: Float32Array, out?: Uint8ClampedArray<ArrayBuf
 export const REVEAL = { reach: 2.0, noise: 0.3, soft: 0.15 };
 export function revealAlpha(d: number, n: number, reveal: number): number {
   const x = Math.min(1, Math.max(0, (REVEAL.reach * reveal - d - REVEAL.noise * n) / REVEAL.soft));
-  return x * x * (3 - 2 * x);
+  // Over the last tenth the whole clone eases in, so an arm past the box shows once revealed.
+  const s = Math.min(1, Math.max(0, (reveal - 0.9) / 0.1));
+  return Math.max(x * x * (3 - 2 * x), s * s * (3 - 2 * s));
 }
 
 // The clones stand further back in their own light: lower contrast, near one cooler, far one warmer.

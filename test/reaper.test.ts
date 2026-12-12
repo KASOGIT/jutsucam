@@ -536,6 +536,9 @@ describe("soul cut-out", () => {
     // Chest 340, head top 120: 220 px tall, hw 73.44.
     expect(soulScale(0, 340, 120, 73.44)).toBe(0.7);
     expect(soulScale(1, 340, 120, 73.44)).toBeCloseTo((0.9 * 73.44) / 220, 9);
+    // A top at or below the chest (bad landmarks) keeps the starting size.
+    expect(soulScale(1, 100, 120, 10)).toBe(0.7);
+    expect(soulScale(1, 100, 100, 10)).toBe(0.7);
     expect(soulScale(0.5, 340, 120, 73.44)).toBeCloseTo((0.7 + (0.9 * 73.44) / 220) / 2, 9);
   });
   it("never grows past 0.7, and clamps the progress", () => {

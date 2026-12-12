@@ -2077,8 +2077,9 @@ function drawSoulHands(g: OffscreenCanvasRenderingContext2D, t: number, hood: Po
     // A slow waver on the target keeps the reaching arms alive.
     const target = lerpPoint(from, grab, reach);
     target.y += Math.sin(t * 0.003 + i * 1.3) * hw * 0.1 * (1 - grip);
-    // The arm stretches out of the veil as it reaches, its elbow sagging below the line.
-    const bend = target.x >= from.x ? 1 : -1;
+    // The arm stretches out of the veil as it reaches, its elbow out on its own side (fixed per arm, so it
+    // never flips as the soul passes under the shoulder): sagging below the line on an inward reach.
+    const bend = from.x < hood.x ? 1 : -1;
     const bone = 0.55 * reach * span;
     const { elbow, wrist } = armJoints(from, target, bone, bone, bend);
     const limb = (points: Point[], width: number) => {
@@ -3095,7 +3096,8 @@ function cutOutGl(frame: VideoFrame, t: number, step: CloneStep, gl: Compositor)
     }
   }
   const charm = settings.jutsus.shadowClones.charm;
-  const rects = charm && personAt && layout && step.alpha > 0 ? layout.map((c) => cloneRect(personAt!, c, width, height)) : [];
+  const box = cloneBox ?? personAt;
+  const rects = charm && box && layout && step.alpha > 0 ? layout.map((c) => cloneRect(box, c, width, height)) : [];
   let under: OffscreenCanvas | null = null;
   let over: OffscreenCanvas | null = null;
   if (charm && step.alpha > 0) {
@@ -3153,7 +3155,8 @@ function drawClones2d(t: number, step: CloneStep) {
     cloneCtx.setTransform(1, 0, 0, 1, 0, 0);
     const charm = settings.jutsus.shadowClones.charm;
     // Clouds and hearts follow the person; with nobody seen, the clones keep their tint and lose those.
-    const rects = charm && personAt ? layout.map((c) => cloneRect(personAt!, c, width, height)) : [];
+    const box = cloneBox ?? personAt;
+    const rects = charm && box ? layout.map((c) => cloneRect(box, c, width, height)) : [];
     if (charm) {
       // Pink over the clones only (source-atop keeps it inside them), then clouds across them; the live
       // person is drawn after, so neither touches them.
@@ -3238,9 +3241,9 @@ function drawPuffs(step: CloneStep) {
     puffs = null;
     return;
   }
-  if (!puffs && layout && personAt) {
+  if (!puffs && layout && (cloneBox ?? personAt)) {
     const { width, height } = canvas;
-    const box = personAt;
+    const box = (cloneBox ?? personAt)!;
     puffs = layout.map((c) => {
       // The layout is frozen but the clones follow the person: place the puff from where they are now.
       const r = cloneRect(box, c, width, height);
