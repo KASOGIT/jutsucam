@@ -302,24 +302,25 @@ export const VEIL_SHAPE = { out: 1.6, spread: 4.0, up: 3.2, rise: 2.2, sway: 0.1
 export const HAIR_SHAPE = { rootX: 0.55, rootY: -0.35, rootUp: 0.75, length: 2.2, lengthMore: 2.6, sway: 0.25 };
 
 // The veil's top edge in hw below the head, at |x| = ax: a cloak hung from the neck to each held corner
-// (at `out`, `up`), sagging between them. The shader draws the same curve.
+// (at `out`, `up`), sagging between them. The shader and the 2D `traceVeil` draw the same curve.
 export function veilTopEdge(ax: number, out: number, up: number): number {
   const s = Math.min(1, Math.max(0, (ax - 0.8) / (out - 0.8)));
   const u = s * s * (3 - 2 * s);
   return VEIL_SHAPE.neck + (up - VEIL_SHAPE.neck) * u + VEIL_SHAPE.sag * Math.sin(Math.PI * u);
 }
 
-// The arm holding a veil corner open: from the shoulder on that side, stretched so the elbow bends, raised.
 // Gold bead chain k slung across the cloak, in hw about the head: its ends just under the top edge at
-// |x| = 0.9 + 0.7 k (inside the held corners), sagging 0.5 + 0.35 k at the middle.
+// |x| = 0.9 + 0.7 k, scaled in together while the veil is too shut for the widest one (so they stay apart
+// and inside the held corners), sagging 0.5 + 0.35 k at the middle.
 export function beadChain(k: number, veil: number): { from: Point; to: Point; sag: number } {
   const out = VEIL_SHAPE.out + VEIL_SHAPE.spread * veil;
   const up = VEIL_SHAPE.up - VEIL_SHAPE.rise * veil;
-  const a = Math.min(0.85 * out, 0.9 + 0.7 * k);
+  const a = (0.9 + 0.7 * k) * Math.min(1, (0.85 * out) / 2.3);
   const y = veilTopEdge(a, out, up) + 0.15;
   return { from: { x: -a, y }, to: { x: a, y }, sag: 0.5 + 0.35 * k };
 }
 
+// The arm holding a veil corner open: from the shoulder on that side, stretched so the elbow bends, raised.
 export function cornerArm(head: Point, hw: number, corner: Point, side: number): { shoulder: Point; elbow: Point; wrist: Point } {
   const shoulder = { x: head.x + side * ARM_ROOTS[1].x * hw, y: head.y + ARM_ROOTS[1].y * hw };
   const bone = 0.55 * Math.hypot(corner.x - shoulder.x, corner.y - shoulder.y);
