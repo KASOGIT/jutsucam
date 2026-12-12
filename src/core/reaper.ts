@@ -301,6 +301,14 @@ export const ONI_HORN: Point[] = (() => {
 export const VEIL_SHAPE = { out: 1.6, spread: 4.0, up: 3.2, rise: 2.2, sway: 0.15 };
 export const HAIR_SHAPE = { rootX: 0.55, rootY: -0.35, rootUp: 0.75, length: 2.2, lengthMore: 2.6, sway: 0.25 };
 
+export function veilTopEdge(ax: number, out: number, up: number): number {
+  return 1.5;
+}
+
+export function cornerArm(head: Point, hw: number, corner: Point, side: number): { shoulder: Point; elbow: Point; wrist: Point } {
+  return { shoulder: head, elbow: head, wrist: head };
+}
+
 export function veilCorners(veil: number, sway: number): [Point, Point] {
   const { out: o, spread, up: u, rise, sway: sw } = VEIL_SHAPE;
   const out = o + spread * veil;
