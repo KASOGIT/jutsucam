@@ -78,6 +78,10 @@ describe("compositePlan", () => {
     expect(on.layers).toEqual(["base", "clones", "bloom", "sprites"]);
     expect(on.base).toBe("person");
     expect(compositePlan({ ...ready, backdrop: "none", clones: true }).layers).toEqual(["base", "clones"]);
+    // During the cast the overlay is on: the clones sit on the scene base.
+    const cast = compositePlan({ ...ready, overlay: true, clones: true });
+    expect(cast.layers).toEqual(["base", "clones"]);
+    expect(cast.base).toBe("scene");
     expect(compositePlan({ ...ready, gl: false, clones: true }).layers).toEqual(["base"]);
   });
 

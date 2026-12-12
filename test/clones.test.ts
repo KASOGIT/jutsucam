@@ -152,6 +152,12 @@ describe("followLayout", () => {
     expect(twice[0].dx).toBeCloseTo(once[0].dx, 9);
     expect(twice[0].anchorX).toBeCloseTo(once[0].anchorX, 9);
   });
+  it("eases the vertical offset and the foot too", () => {
+    const k = 1 - Math.exp(-1);
+    const [got] = followLayout([{ dx: 0, dy: 0, scale: 0.85, anchorX: 400, anchorY: 400 }], [{ dx: 0, dy: 50, scale: 0.85, anchorX: 400, anchorY: 600 }], 250);
+    expect(got.dy).toBeCloseTo(50 * k, 9);
+    expect(got.anchorY).toBeCloseTo(400 + 200 * k, 9);
+  });
   it("takes the scale from the target", () => {
     expect(followLayout([c(0, 400, 0.85)], [c(0, 400, 0.7)], 10)[0].scale).toBe(0.7);
   });

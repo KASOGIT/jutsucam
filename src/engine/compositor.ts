@@ -1691,7 +1691,10 @@ export function createCompositor(onLost: () => void) {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, cf.maskWidth, cf.maskHeight, 0, gl.RED, gl.FLOAT, cf.raw);
     gl.bindTexture(gl.TEXTURE_2D, guideTex);
     upload(gl, cf.guide);
-    if (!sizeCoef(cf.maskWidth, cf.maskHeight)) return;
+    if (!sizeCoef(cf.maskWidth, cf.maskHeight)) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return;
+    }
     fitMatte();
     const slot = cloneRing[cf.slot];
     gl.bindFramebuffer(gl.FRAMEBUFFER, slot.fbo);
@@ -1852,6 +1855,7 @@ export function createCompositor(onLost: () => void) {
       freeCloneRing();
       gl.activeTexture(gl.TEXTURE1);
       for (const tex of [cloneCamTex, cloneUnderTex, cloneOverTex]) {
+        reaperSizes.delete(tex);
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       }

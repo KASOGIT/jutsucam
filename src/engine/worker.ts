@@ -255,6 +255,9 @@ const cloneCamCtx = cloneCam.getContext("2d")!;
 const cloneOver = new OffscreenCanvas(1, 1);
 const cloneOverCtx = cloneOver.getContext("2d")!;
 let clonesQueued = false;
+// The cast's first frame (the aura's clock) and the path the ring was last written by.
+let clonesStartMs: number | null = null;
+let clonesPath: "gl" | "2d" | null = null;
 let puffs: PuffParticle[][] | null = null;
 let cloneMs: number[] = [];
 // Substitution: the person box frozen at the end of the charge, its puffs and landing dust, the room light
@@ -1371,6 +1374,8 @@ function resetClones() {
   personAt = null;
   layout = null;
   layoutMs = null;
+  clonesStartMs = null;
+  clonesPath = null;
   puffs = null;
   compositor?.releaseClones();
   hearts = [];
@@ -3008,7 +3013,13 @@ function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
   if (!step.segmenter || !segmenter) return;
   const start = performance.now();
   // GL when the matte runs: the clones are cut through it on the GPU. Otherwise the 2D cut-outs.
-  const gl = compositor?.matteReady && !overlayOn() ? compositor : null;
+  // The overlay is on for the whole cast; only the debug overlay keeps the clones in 2D.
+  const gl = compositor?.matteReady && !settings.debugOverlay ? compositor : null;
+  // The two paths keep separate rings: a switch (context loss, matte off) starts the delays over.
+  const path = gl ? "gl" : "2d";
+  if (clonesPath !== path) ringStamps = new Array(RING_SIZE).fill(NaN);
+  clonesPath = path;
+  clonesStartMs ??= t;
   let cut = false;
   try {
     cut = gl ? cutOutGl(frame, t, step, gl) : cutOut(frame, t);
@@ -3105,14 +3116,11 @@ function cutOutGl(frame: VideoFrame, t: number, step: CloneStep, gl: Compositor)
     tint: charm ? [rgb[0], rgb[1], rgb[2], CHARM_TINT] : [0, 0, 0, 0],
     under,
     over,
-    t: t - ringStampsStart(),
+    t: t - clonesStartMs!,
   });
   clonesQueued = true;
   return true;
 }
-
-// The first stamp of the cast, the aura's clock origin.
-const ringStampsStart = () => ringStamps.reduce((m, s) => (Number.isNaN(s) ? m : Math.min(m, s)), Infinity);
 
 // 2D: the cut-outs from the ring, the aura and the charm drawn on the canvas.
 function drawClones2d(t: number, step: CloneStep) {
