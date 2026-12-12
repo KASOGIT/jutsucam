@@ -111,6 +111,10 @@ describe("revealAlpha", () => {
   });
   it("covers the whole box, corners and the worst noise, at 1", () => {
     expect(revealAlpha(Math.SQRT2, 1, 1)).toBe(1);
+    // Fully revealed shows the whole clone, however far out (an arm past the box); eased in over the last tenth.
+    expect(revealAlpha(5, 1, 1)).toBe(1);
+    expect(revealAlpha(5, 1, 0.95)).toBeCloseTo(0.5, 9);
+    expect(revealAlpha(5, 1, 0.9)).toBe(0);
   });
 });
 
@@ -198,6 +202,13 @@ describe("cloneLayout", () => {
     expect(r2.dx).toBeCloseTo(182.5);
   });
 
+  it("never puts a clone on the wrong side when the box runs past the frame", () => {
+    const [l, r] = cloneLayout({ x0: 0.725, y0: 0.2, x1: 1.125, y1: 1 }, 1000, 500);
+    expect(l.dx).toBeLessThan(0);
+    expect(r.dx).toBe(0);
+    const [l2] = cloneLayout({ x0: -0.125, y0: 0.2, x1: 0.275, y1: 1 }, 1000, 500);
+    expect(Math.abs(l2.dx)).toBe(0);
+  });
   it("keeps a clone almost on the person when they touch the frame edge", () => {
     const [l, r] = cloneLayout(box(0.9, 1), 1000, 500);
     expect(r.dx).toBeCloseTo(27.5);
