@@ -260,7 +260,7 @@ let cloneBox: Box | null = null;
 let castBoxWidth: number | null = null;
 // The cast's first frame (the aura's clock) and the path the ring was last written by.
 let clonesStartMs: number | null = null;
-let clonesPath: "gl" | "2d" | null = null;
+let clonesPath: string | null = null;
 let puffs: PuffParticle[][] | null = null;
 let cloneMs: number[] = [];
 // Substitution: the person box frozen at the end of the charge, its puffs and landing dust, the room light
@@ -3048,8 +3048,9 @@ function drawClones(frame: VideoFrame, t: number, step: CloneStep) {
   // GL when the matte runs: the clones are cut through it on the GPU. Otherwise the 2D cut-outs.
   // The overlay is on for the whole cast; only the debug overlay keeps the clones in 2D.
   const gl = compositor?.matteReady && !settings.debugOverlay ? compositor : null;
-  // The two paths keep separate rings: a switch (context loss, matte off) starts the delays over.
-  const path = gl ? "gl" : "2d";
+  // The two paths keep separate rings, and the GL ring is remade at a new frame size: a switch (context
+  // loss, matte off) or a resize starts the delays over, so no clone reads a slot that is now empty.
+  const path = `${gl ? "gl" : "2d"} ${canvas.width}x${canvas.height}`;
   if (clonesPath !== path) ringStamps = new Array(RING_SIZE).fill(NaN);
   clonesPath = path;
   clonesStartMs ??= t;
