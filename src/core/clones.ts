@@ -16,11 +16,13 @@ export function cloneRect(box: Box, c: CloneTransform, width: number, height: nu
     h: (box.y1 - box.y0) * height * c.scale,
   };
 }
-export type CloneStep = { segmenter: boolean; alpha: number; chakra: number; puffMs: number | null };
+export type CloneStep = { segmenter: boolean; alpha: number; pop: number; chakra: number; puffMs: number | null };
 
-const SWAP_MS = 150;
+const REVEAL_AT = 150;
+const REVEAL_MS = 300;
+const POP = 0.05;
 const CHAKRA_FADE_MS = 300;
-const SCALE = 0.85;
+const SCALE = 0.75;
 const SPREAD = 1.2;
 const DROP = 0.04;
 // Share of a clone's width allowed off-frame.
@@ -55,6 +57,8 @@ export function canStart(jutsu: JutsuId, ready: Ready): boolean {
   }
 }
 
+const ramp = (elapsed: number, duration: number) => Math.min(1, Math.max(0, elapsed / duration));
+
 export function createCloneController() {
   let state: VanishState = "IDLE";
   let enteredMs = 0;
@@ -68,16 +72,19 @@ export function createCloneController() {
       const puffMs = elapsed < PUFF_MS ? elapsed : null;
       switch (state) {
         case "IDLE":
-          return { segmenter: false, alpha: 0, chakra: 0, puffMs: null };
+          return { segmenter: false, alpha: 0, pop: 1, chakra: 0, puffMs: null };
         case "CHARGING":
-          return { segmenter: true, alpha: 0, chakra: Math.min(1, elapsed / CHARGE_MS), puffMs: null };
-        case "VANISH":
-          return { segmenter: true, alpha: elapsed < SWAP_MS ? 0 : 1, chakra: Math.max(0, 1 - elapsed / CHAKRA_FADE_MS), puffMs };
+          return { segmenter: true, alpha: 0, pop: 1, chakra: Math.min(1, elapsed / CHARGE_MS), puffMs: null };
+        case "VANISH": {
+          // Revealed under the puff, swelling to 1.05 halfway.
+          const alpha = ramp(elapsed - REVEAL_AT, REVEAL_MS);
+          return { segmenter: true, alpha, pop: 1 + POP * Math.sin(Math.PI * alpha), chakra: Math.max(0, 1 - elapsed / CHAKRA_FADE_MS), puffMs };
+        }
         case "VANISHED":
-          return { segmenter: true, alpha: 1, chakra: 0, puffMs: null };
+          return { segmenter: true, alpha: 1, pop: 1, chakra: 0, puffMs: null };
         case "REAPPEAR": {
-          const shown = elapsed < SWAP_MS;
-          return { segmenter: shown, alpha: shown ? 1 : 0, chakra: 0, puffMs };
+          const alpha = 1 - ramp(elapsed, REVEAL_MS);
+          return { segmenter: alpha > 0, alpha, pop: 1, chakra: 0, puffMs };
         }
       }
     },
@@ -97,6 +104,25 @@ export function personBox(mask: Float32Array, width: number, height: number): Bo
   }
   if (x1 < 0) return null;
   return { x0: x0 / width, y0: y0 / height, x1: (x1 + 1) / width, y1: (y1 + 1) / height };
+}
+
+// The person's box for the clones' layout: centred on the mask's mass (an arm out or a stray blob barely
+// moves it) and `width` wide when given (frozen at the cast), else the bounding box width.
+export function steadyBox(mask: Float32Array, width: number, height: number, boxWidth: number | null): Box | null {
+  const box = personBox(mask, width, height);
+  if (!box) return null;
+  let sum = 0;
+  let n = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (mask[y * width + x] < 0.5) continue;
+      sum += x + 0.5;
+      n++;
+    }
+  }
+  const cx = sum / n / width;
+  const half = (boxWidth ?? box.x1 - box.x0) / 2;
+  return { x0: cx - half, y0: box.y0, x1: cx + half, y1: box.y1 };
 }
 
 export function cloneLayout(box: Box, width: number, height: number): CloneTransform[] {
@@ -133,4 +159,37 @@ export function cutoutAlpha(mask: Float32Array, out?: Uint8ClampedArray<ArrayBuf
     rgba[i * 4 + 3] = Math.round(Math.min(1, Math.max(0, (mask[i] - 0.3) / 0.4)) * 255);
   }
   return rgba;
+}
+
+// The reveal from the clone's centre out: d in half box sizes, n value noise in [0, 1]. Shared with the
+// clones shader.
+export const REVEAL = { reach: 2.0, noise: 0.3, soft: 0.15 };
+export function revealAlpha(d: number, n: number, reveal: number): number {
+  const x = Math.min(1, Math.max(0, (REVEAL.reach * reveal - d - REVEAL.noise * n) / REVEAL.soft));
+  return x * x * (3 - 2 * x);
+}
+
+// The clones stand further back in their own light: lower contrast, near one cooler, far one warmer.
+export type CloneTone = { gain: [number, number, number]; contrast: number };
+export const CLONE_TONE: CloneTone[] = [
+  { gain: [0.95, 0.98, 1.06], contrast: 0.9 },
+  { gain: [1.06, 1.0, 0.94], contrast: 0.9 },
+];
+export function toneClone(rgb: [number, number, number], tone: CloneTone): [number, number, number] {
+  return rgb.map((c, i) => Math.min(1, Math.max(0, ((c - 0.5) * tone.contrast + 0.5) * tone.gain[i]))) as [number, number, number];
+}
+
+// A soft shadow on the wall behind each clone: its alpha shifted outward and down, blurred through the mips.
+export const CLONE_SHADOW = { alpha: 0.35, lod: 3 };
+export function cloneShadow(dx: number, width: number, height: number): { x: number; y: number } {
+  return { x: Math.sign(dx) * 0.025 * width, y: 0.015 * height };
+}
+
+// The layout eases toward the person's current one, the same whatever the frame rate.
+const FOLLOW_MS = 250;
+export function followLayout(prev: CloneTransform[] | null, target: CloneTransform[], dtMs: number): CloneTransform[] {
+  if (!prev || prev.length !== target.length) return target;
+  const k = 1 - Math.exp(-dtMs / FOLLOW_MS);
+  const ease = (a: number, b: number) => a + (b - a) * k;
+  return target.map((t, i) => ({ dx: ease(prev[i].dx, t.dx), dy: ease(prev[i].dy, t.dy), scale: t.scale, anchorX: ease(prev[i].anchorX, t.anchorX), anchorY: ease(prev[i].anchorY, t.anchorY) }));
 }

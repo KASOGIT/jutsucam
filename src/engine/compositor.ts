@@ -8,6 +8,7 @@ import { FIRE_FLOATS, FIRE_RAMP, type FireLight } from "../core/fireShape";
 import { atlasCell, ATLAS_COLUMNS, crowBackOutline, crowFrontOutline, crowOutline, wingPose, type Point } from "../core/crowShape";
 import type { CompositePlan } from "../core/compositePlan";
 import { guidedCoefficients, guidedUpsample } from "../core/guidedMask";
+import { CLONE_SHADOW, REVEAL as CLONE_REVEAL, type CloneTone } from "../core/clones";
 import { WRAP_STRENGTH, wrapWidth } from "../core/matte";
 import { BLOOM_STRENGTH, bloomLevels, GRAIN_SD, grainAmplitude, IDENTITY_LEVELS, type Levels } from "../core/post";
 import { SMOKE_FRAME } from "../core/smoke";
@@ -730,6 +731,12 @@ void main() {
   color = vec4(ab / n, texelFetch(coef, p, 0).zw);
 }`;
 
+// The matte alpha at a pixel: A I + B held between floor and ceiling. Shared by P3 and the clones' cut.
+const MATTE_ALPHA = `
+float matteAlpha(vec4 k, vec3 cam) {
+  return clamp(k.x * dot(cam, vec3(0.299, 0.587, 0.114)) + k.y, k.z, k.w);
+}`;
+
 // P3: alpha = A I + B held between floor and ceiling, the coefficients read bilinearly at the pixel
 // centre. The picture, blurred through its mips, spills onto the edge (light wrap). showAlpha writes
 // the matte itself, for the self-test.
@@ -744,6 +751,7 @@ uniform float wrapStrength;
 uniform float showAlpha;
 out vec4 color;
 ${POST}
+${MATTE_ALPHA}
 void main() {
   ivec2 size = textureSize(camera, 0);
   ivec2 p = ivec2(gl_FragCoord.xy);
@@ -751,10 +759,105 @@ void main() {
   vec2 uv = (vec2(q) + 0.5) / vec2(size);
   vec3 cam = texelFetch(camera, q, 0).rgb;
   vec4 k = texture(coef, uv);
-  float alpha = clamp(k.x * dot(cam, vec3(0.299, 0.587, 0.114)) + k.y, k.z, k.w);
+  float alpha = matteAlpha(k, cam);
   vec3 pic = grade(textureLod(picture, uv, 0.0).rgb) + grain(gl_FragCoord.xy);
   vec3 person = mix(cam, grade(textureLod(picture, uv, wrapLod).rgb), wrapStrength * alpha * (1.0 - k.z));
   color = showAlpha > 0.0 ? vec4(vec3(alpha), 1.0) : vec4(mix(pic, person, alpha), 1.0);
+}`;
+
+// The clones' cut: this frame's person, camera x matte alpha, premultiplied, into a ring slot. Rows as the
+// camera's (row 0 at the top), no flip: the slot is read back like any top-down texture.
+const CLONE_CUT = `#version 300 es
+precision highp float;
+uniform sampler2D camera;
+uniform sampler2D coef;
+out vec4 color;
+${MATTE_ALPHA}
+void main() {
+  ivec2 size = textureSize(camera, 0);
+  ivec2 q = ivec2(gl_FragCoord.xy);
+  vec3 cam = texelFetch(camera, q, 0).rgb;
+  float a = matteAlpha(texture(coef, (vec2(q) + 0.5) / vec2(size)), cam);
+  color = vec4(cam * a, a);
+}`;
+
+// A ring slot placed by its clone transform (p = scale s + shift): 0 its shadow, the alpha read through
+// the mips, offset and dark; 1 the clone, toned, tinted, revealed from its box centre out with a noisy
+// edge (REVEAL from core/clones); 2 the live person as cut; 3 an overlay canvas as is. Premultiplied, over.
+const CLONES_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D tex;
+uniform vec2 viewport;
+uniform float flip;
+uniform int mode;
+uniform vec3 xf;
+uniform vec3 shadow;
+uniform vec3 gain;
+uniform float contrast;
+uniform vec4 tint;
+uniform vec4 rect;
+uniform float reveal;
+out vec4 color;
+${NOISE}
+// The reveal at a canvas pixel of the clone: 0 outside the growing noisy disc, 1 inside.
+float revealed(vec2 p) {
+  // Fully shown once revealed: an arm past the box is never clipped.
+  if (reveal >= 1.0) return 1.0;
+  float d = length((p - rect.xy) / (0.5 * rect.zw));
+  float n = vnoise(p / (0.08 * rect.z));
+  float x = clamp((${CLONE_REVEAL.reach.toFixed(3)} * reveal - d - ${CLONE_REVEAL.noise.toFixed(3)} * n) / ${CLONE_REVEAL.soft.toFixed(3)}, 0.0, 1.0);
+  return x * x * (3.0 - 2.0 * x);
+}
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
+  if (mode == 3) {
+    color = texture(tex, p / viewport);
+    return;
+  }
+  vec2 s = ((mode == 0 ? p - shadow.xy : p) - xf.yz) / xf.x;
+  vec2 uv = s / viewport;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+    color = vec4(0.0);
+    return;
+  }
+  if (mode == 0) {
+    color = vec4(0.0, 0.0, 0.0, textureLod(tex, uv, ${CLONE_SHADOW.lod.toFixed(1)}).a * shadow.z * revealed(p - shadow.xy));
+    return;
+  }
+  vec4 c = textureLod(tex, uv, 0.0);
+  if (mode == 2) {
+    color = c;
+    return;
+  }
+  vec3 rgb = c.rgb / max(c.a, 0.0001);
+  rgb = clamp(((rgb - 0.5) * contrast + 0.5) * gain, 0.0, 1.0);
+  rgb = mix(rgb, tint.rgb, tint.a);
+  float a = c.a * revealed(p);
+  color = vec4(rgb * a, a);
+}`;
+
+// The chakra aura from the live mask (alpha, mipmapped): a rim just outside the silhouette and flame
+// tongues, the mask read lower down through noise so it licks upward, fading as it rises. Added as light.
+const AURA_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D mask;
+uniform vec2 viewport;
+uniform float flip;
+uniform vec4 aura;
+uniform float t;
+out vec4 color;
+${NOISE}
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, flip > 0.0 ? viewport.y - gl_FragCoord.y : gl_FragCoord.y);
+  vec2 uv = p / viewport;
+  float m = textureLod(mask, uv, 0.0).a;
+  float rim = max(0.0, textureLod(mask, uv, 1.5).a - m);
+  float f = fbm(vec2(uv.x * 6.0 * viewport.x / viewport.y, uv.y * 6.0 - t * 0.0012));
+  float sway = fbm(vec2(uv.x * 9.0 + 7.0, uv.y * 4.0 - t * 0.0009)) - 0.5;
+  float tongue = textureLod(mask, uv + vec2(0.03 * sway, 0.12 * f), 2.0).a * (1.0 - m);
+  float flame = tongue * smoothstep(0.3, 0.6, f) * 1.6;
+  vec3 col = aura.rgb * (flame + 1.4 * rim) + vec3(1.0) * 0.6 * rim * rim;
+  color = vec4(col * aura.a, 0.0);
 }`;
 
 function path(g: OffscreenCanvasRenderingContext2D, pts: Point[]) {
@@ -1134,6 +1237,28 @@ void main() {
   color = over(eyes, vec4(graded, c.a)) * pose.w;
 }`;
 
+// This frame's clones: the matte inputs for this frame's ring slot (written then read), the clones far
+// first with their slot, transform (p = scale s + shift, the pop applied), tone, box and shadow offset;
+// the reveal; the aura (live mask bytes, colour, level) or null; the charm tint (alpha 0 off); the
+// overlays under and over the live person.
+export type CloneDraw = { slot: number; scale: number; shiftX: number; shiftY: number; tone: CloneTone; rect: { cx: number; cy: number; w: number; h: number }; shadow: { x: number; y: number } };
+export type ClonesFrame = {
+  camera: OffscreenCanvas;
+  raw: Float32Array;
+  maskWidth: number;
+  maskHeight: number;
+  guide: OffscreenCanvas;
+  slot: number;
+  slots: number;
+  clones: CloneDraw[];
+  reveal: number;
+  aura: { bytes: Uint8Array; level: number; rgb: [number, number, number] } | null;
+  tint: [number, number, number, number];
+  under: OffscreenCanvas | null;
+  over: OffscreenCanvas | null;
+  t: number;
+};
+
 export type OniPose = { x: number; y: number; hw: number; ghost: number; veil: number; sway: number; bottom: number; t: number; glow: number; held: number; lite: boolean };
 export type ReaperFrame = {
   mood: number;
@@ -1211,6 +1336,28 @@ export function createCompositor(onLost: () => void) {
   let logAlbedo: OffscreenCanvas | null = null;
   const reaperProgram = link(gl, BASE_VERTEX, REAPER_FRAGMENT);
   const ua = at(reaperProgram, ["tex", "viewport", "flip", "mood", "soul", "flames", "body", "mode"]);
+  const cutProgram = link(gl, BASE_VERTEX, CLONE_CUT);
+  const ucut = at(cutProgram, ["camera", "coef"]);
+  const clonesProgram = link(gl, BASE_VERTEX, CLONES_FRAGMENT);
+  const uc = at(clonesProgram, ["tex", "viewport", "flip", "mode", "xf", "shadow", "gain", "contrast", "tint", "rect", "reveal"]);
+  const auraProgram = link(gl, BASE_VERTEX, AURA_FRAGMENT);
+  const uq = at(auraProgram, ["mask", "viewport", "flip", "aura", "t"]);
+  const cloneCamTex = texture(gl, gl.NEAREST);
+  const auraTex = texture(gl, gl.LINEAR_MIPMAP_LINEAR);
+  const cloneUnderTex = texture(gl, gl.LINEAR);
+  const cloneOverTex = texture(gl, gl.LINEAR);
+  // The ring of matted cut-outs, full size and mipmapped (the shadows read a blurred level): made at the
+  // first clones frame of a size, freed between casts.
+  let cloneRing: { tex: WebGLTexture; fbo: WebGLFramebuffer }[] = [];
+  let cloneRingSize = "";
+  const freeCloneRing = () => {
+    for (const r of cloneRing) {
+      gl.deleteTexture(r.tex);
+      gl.deleteFramebuffer(r.fbo);
+    }
+    cloneRing = [];
+    cloneRingSize = "";
+  };
   const oniProgram = link(gl, BASE_VERTEX, ONI_FRAGMENT);
   const uo = at(oniProgram, ["viewport", "flip", "pose", "veil", "soul", "lite", "post"]);
   const reaperPersonTex = texture(gl, gl.LINEAR);
@@ -1352,8 +1499,8 @@ export function createCompositor(onLost: () => void) {
   let seed = 0;
   const amplitude = grainAmplitude(GRAIN_SD);
   const setPost = (location: WebGLUniformLocation | null) => gl.uniform4f(location, levels.black, levels.white, amplitude, seed);
-  // P1 and P2 into the coefficient targets, then P3 into the canvas.
-  const drawMatte = (flip: number, width: number, height: number, showAlpha: boolean) => {
+  // P1 and P2 into the coefficient targets, from the mask and guide textures.
+  const fitMatte = () => {
     gl.bindVertexArray(baseVao);
     gl.viewport(0, 0, coefWidth, coefHeight);
     gl.bindFramebuffer(gl.FRAMEBUFFER, coefFbo[0]);
@@ -1371,6 +1518,10 @@ export function createCompositor(onLost: () => void) {
     gl.bindTexture(gl.TEXTURE_2D, coefTex[0]);
     gl.uniform1i(u2.coef, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+  // Then P3 into the canvas.
+  const drawMatte = (flip: number, width: number, height: number, showAlpha: boolean) => {
+    fitMatte();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
     gl.useProgram(p3);
@@ -1515,6 +1666,117 @@ export function createCompositor(onLost: () => void) {
   // instead of sending black frames.
   let checked = false;
   let matteChecked = false;
+  // The clones layer: this frame's person cut into its ring slot through the matte, then the shadows and
+  // clones far first, the aura, the live person again from its slot, and the charm overlays.
+  const drawClones = (cf: ClonesFrame, flip: number, width: number, height: number) => {
+    const size = `${width}x${height}x${cf.slots}`;
+    if (size !== cloneRingSize) {
+      freeCloneRing();
+      for (let i = 0; i < cf.slots; i++) {
+        const tex = texture(gl, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        const fbo = gl.createFramebuffer()!;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        cloneRing.push({ tex, fbo });
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      cloneRingSize = size;
+    }
+    // The matte inputs, then P1 and P2, then the cut into this frame's slot.
+    unpackPlain(gl);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, cloneCamTex);
+    upload(gl, cf.camera);
+    gl.bindTexture(gl.TEXTURE_2D, maskTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, cf.maskWidth, cf.maskHeight, 0, gl.RED, gl.FLOAT, cf.raw);
+    gl.bindTexture(gl.TEXTURE_2D, guideTex);
+    upload(gl, cf.guide);
+    if (!sizeCoef(cf.maskWidth, cf.maskHeight)) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return;
+    }
+    fitMatte();
+    const slot = cloneRing[cf.slot];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, slot.fbo);
+    gl.viewport(0, 0, width, height);
+    gl.useProgram(cutProgram);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, cloneCamTex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, coefTex[1]);
+    gl.uniform1i(ucut.camera, 0);
+    gl.uniform1i(ucut.coef, 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, slot.tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(clonesProgram);
+    gl.uniform1i(uc.tex, 0);
+    gl.uniform2f(uc.viewport, width, height);
+    gl.uniform1f(uc.flip, flip);
+    gl.uniform1f(uc.reveal, cf.reveal);
+    gl.uniform4f(uc.tint, ...cf.tint);
+    const draw = (mode: number) => {
+      gl.uniform1i(uc.mode, mode);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+    if (cf.reveal > 0) {
+      for (const c of cf.clones) {
+        gl.bindTexture(gl.TEXTURE_2D, cloneRing[c.slot].tex);
+        gl.uniform3f(uc.xf, c.scale, c.shiftX, c.shiftY);
+        gl.uniform3f(uc.shadow, c.shadow.x, c.shadow.y, CLONE_SHADOW.alpha);
+        gl.uniform3f(uc.gain, ...c.tone.gain);
+        gl.uniform1f(uc.contrast, c.tone.contrast);
+        gl.uniform4f(uc.rect, c.rect.cx, c.rect.cy, c.rect.w, c.rect.h);
+        draw(0);
+        draw(1);
+      }
+    }
+    // Same-size overlays go through texSubImage2D.
+    const overlay = (tex: WebGLTexture, src: OffscreenCanvas | null) => {
+      if (!src) return;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      unpackPlain(gl);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      const size = `${src.width}x${src.height}`;
+      if (reaperSizes.get(tex) === size) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      else {
+        upload(gl, src);
+        reaperSizes.set(tex, size);
+      }
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      draw(3);
+    };
+    overlay(cloneUnderTex, cf.under);
+    if (cf.aura && cf.aura.level > 0) {
+      gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
+      gl.useProgram(auraProgram);
+      gl.bindTexture(gl.TEXTURE_2D, auraTex);
+      unpackPlain(gl);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cf.maskWidth, cf.maskHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, cf.aura.bytes);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.uniform1i(uq.mask, 0);
+      gl.uniform2f(uq.viewport, width, height);
+      gl.uniform1f(uq.flip, flip);
+      gl.uniform4f(uq.aura, ...cf.aura.rgb, cf.aura.level);
+      gl.uniform1f(uq.t, cf.t);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(clonesProgram);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, slot.tex);
+    gl.uniform3f(uc.xf, 1, 0, 0);
+    draw(2);
+    overlay(cloneOverTex, cf.over);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(baseVao);
+  };
 
   // Sprites queued during the frame; several effects may queue, `present` draws them all at once.
   let queue = new Float32Array(0);
@@ -1525,6 +1787,7 @@ export function createCompositor(onLost: () => void) {
   let dustFrame: DustFrame | null = null;
   let logFrame: LogFrame | null = null;
   let reaperFrame: ReaperFrame | null = null;
+  let clonesFrame: ClonesFrame | null = null;
   let boltQueue = new Float32Array(0);
   let boltQueued = 0;
   let fireQueue = new Float32Array(32 * FIRE_FLOATS);
@@ -1588,6 +1851,21 @@ export function createCompositor(onLost: () => void) {
       }
       gl.activeTexture(gl.TEXTURE0);
     },
+    // Between casts the clones' ring and textures go.
+    releaseClones() {
+      if (gl.isContextLost()) return;
+      freeCloneRing();
+      gl.activeTexture(gl.TEXTURE1);
+      for (const tex of [cloneCamTex, cloneUnderTex, cloneOverTex]) {
+        reaperSizes.delete(tex);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      }
+      gl.activeTexture(gl.TEXTURE0);
+    },
+    clones(next: ClonesFrame) {
+      clonesFrame = next;
+    },
     reaper(next: ReaperFrame) {
       reaperFrame = next;
     },
@@ -1647,6 +1925,8 @@ export function createCompositor(onLost: () => void) {
       logFrame = null;
       const af = reaperFrame;
       reaperFrame = null;
+      const cf = clonesFrame;
+      clonesFrame = null;
       const bolts = boltQueued;
       boltQueued = 0;
       const fires = fireQueued;
@@ -1701,6 +1981,7 @@ export function createCompositor(onLost: () => void) {
           }
         }
       } else drawScene();
+      if (plan.layers.includes("clones") && cf) drawClones(cf, flip, width, height);
       // The scene is still bound on unit 0: the reveal reads it and covers the whole frame.
       if (plan.layers.includes("reveal") && rf && plan.base === "scene") {
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
