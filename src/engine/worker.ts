@@ -26,7 +26,7 @@ import { letterboxSize, signName, YOLOX_SIZE } from "../core/yolox";
 import { createVanishStateMachine, type VanishState } from "../core/vanishStateMachine";
 import { convexHull, createDustCubeController, type Shard, shardFrame, shatterShards, CUBE_EDGES, cubeTarget, cubeVertices, DUST_MS, dustAlpha, dustBusy, type DustCubeStep, dustTimes, type Mote, MOTE_MS, moteColor, moteFrame, pathMask, SHARDS_PER_EDGE, SHATTER_MS, sparkleFrame, spawnMotes, throwAnchor, voidBytes } from "../core/dustCube";
 import { mulberry32 } from "../core/random";
-import { armJoints, armShoulders, createReaperController, hairStrand, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, soulScale, veilCorners, wispStrands } from "../core/reaper";
+import { cornerArm, armJoints, armShoulders, createReaperController, hairStrand, handGrip, HOOD_WIDTH, reaperAnchors, reaperLights, type ReaperAnchors, type ReaperStep, soulPoint, soulScale, veilCorners, wispStrands } from "../core/reaper";
 import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, edgeMorph, holoBytes, holoGlitch, type HologramStep, holoSweep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
@@ -1797,7 +1797,7 @@ function drawOni(t: number, head: Point, hw: number, step: ReaperStep, gl: Compo
     g.save();
     g.globalAlpha = step.ghost;
     drawSashBlade(g, x, y, hw);
-    for (const [corner, s] of [[left, -1], [right, 1]] as [Point, number][]) drawClaw(g, corner, hw * 0.3, s > 0 ? Math.PI * 0.6 : Math.PI * 0.4, s);
+    drawVeilArms(g, { x, y }, hw, left, right);
     g.restore();
     return { x, y, hw, ghost: step.ghost, veil: step.veil, sway, bottom, t: t - (reaperT0 ?? t), glow: step.glow, held: step.held, lite: reaperLite };
   }
@@ -1839,7 +1839,7 @@ function drawOni(t: number, head: Point, hw: number, step: ReaperStep, gl: Compo
   drawOniHair(t, x, y, hw);
   drawSashBlade(ctx, x, y, hw);
   drawOniFace(x, y, hw);
-  for (const [corner, s] of [[left, -1], [right, 1]] as [Point, number][]) drawClaw(ctx, corner, hw * 0.3, s > 0 ? Math.PI * 0.6 : Math.PI * 0.4, s);
+  drawVeilArms(ctx, { x, y }, hw, left, right);
   ctx.restore();
   return null;
 }
@@ -1987,7 +1987,6 @@ function drawSashBlade(g: OffscreenCanvasRenderingContext2D, x: number, y: numbe
   g.restore();
 }
 
-// A dark clawed hand: a knuckled fist with four long curved black claws, turned to angle.
 // One curved black talon at a fingertip, hooking toward the bend side.
 function drawTalon(g: OffscreenCanvasRenderingContext2D, at: Point, len: number, angle: number, side: number) {
   g.save();
@@ -2003,28 +2002,12 @@ function drawTalon(g: OffscreenCanvasRenderingContext2D, at: Point, len: number,
   g.restore();
 }
 
-function drawClaw(g: OffscreenCanvasRenderingContext2D, at: Point, r: number, angle: number, side: number) {
-  g.save();
-  g.translate(at.x, at.y);
-  g.rotate(angle);
-  g.fillStyle = `rgb(${ONI_SKIN})`;
-  g.strokeStyle = `rgba(${ONI_DARK}, 0.9)`;
-  g.lineWidth = Math.max(1, r * 0.06);
-  g.beginPath();
-  g.ellipse(0, 0, r, r * 0.75, 0, 0, Math.PI * 2);
-  g.fill();
-  g.stroke();
-  g.fillStyle = "rgb(12, 12, 16)";
-  g.beginPath();
-  for (let k = 0; k < 4; k++) {
-    const fy = (k - 1.5) * r * 0.4;
-    g.moveTo(r * 0.8, fy - r * 0.12);
-    g.quadraticCurveTo(r * 1.6, fy - side * r * 0.1, r * 1.75, fy + r * 0.35);
-    g.quadraticCurveTo(r * 1.35, fy + r * 0.05, r * 0.8, fy + r * 0.12);
-    g.closePath();
+// The two arms holding the veil open, from the shoulders out to the corners, gripping the cloth.
+function drawVeilArms(g: OffscreenCanvasRenderingContext2D, head: Point, hw: number, left: Point, right: Point) {
+  for (const [corner, side] of [[left, -1], [right, 1]] as [Point, number][]) {
+    const { shoulder, elbow, wrist } = cornerArm(head, hw, corner, side);
+    drawArm(g, shoulder, elbow, wrist, hw, 1, -side);
   }
-  g.fill();
-  g.restore();
 }
 
 // Three thin strands of gold beads hanging diagonally across the ghost, swaying slowly: one path for the
@@ -2082,34 +2065,44 @@ function drawSoulHands(g: OffscreenCanvasRenderingContext2D, t: number, hood: Po
     const bend = from.x < hood.x ? 1 : -1;
     const bone = 0.55 * reach * span;
     const { elbow, wrist } = armJoints(from, target, bone, bone, bend);
-    const limb = (points: Point[], width: number) => {
-      g.beginPath();
-      points.forEach((p, k) => (k ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
-      g.lineWidth = width + Math.max(2, hw * 0.03);
-      g.strokeStyle = `rgba(${GHOST_LINE}, 0.45)`;
-      g.stroke();
-      g.lineWidth = width;
-      g.strokeStyle = `rgba(${GHOST_FILL}, 0.5)`;
-      g.stroke();
-    };
-    limb([from, elbow, wrist], hw * 0.14);
-    // The palm, then three fingers of three joints curling by the grip, each ending in a claw.
-    const dir = Math.atan2(wrist.y - elbow.y, wrist.x - elbow.x);
-    const palm = { x: wrist.x + Math.cos(dir) * hw * 0.1, y: wrist.y + Math.sin(dir) * hw * 0.1 };
-    limb([wrist, palm], hw * 0.13);
-    for (let f = -1; f <= 1; f++) {
-      let angle = dir + f * 0.35;
-      let at = { x: palm.x + Math.cos(angle) * hw * 0.04, y: palm.y + Math.sin(angle) * hw * 0.04 };
-      const points = [palm, at];
-      GRIP_BENDS.forEach((curl, k) => {
-        angle += grip * curl * bend;
-        at = { x: at.x + Math.cos(angle) * hw * FINGER_BONES[k], y: at.y + Math.sin(angle) * hw * FINGER_BONES[k] };
-        points.push(at);
-      });
-      limb(points, hw * 0.035);
-      drawTalon(g, at, hw * 0.07, angle, bend);
-    }
+    drawArm(g, from, elbow, wrist, hw, grip, bend);
   });
+  g.restore();
+}
+
+// A pale see-through ghost arm through its joints, its palm and three fingers of three joints curling by
+// the grip, each ending in a black talon hooking toward the bend side.
+function drawArm(g: OffscreenCanvasRenderingContext2D, from: Point, elbow: Point, wrist: Point, hw: number, grip: number, bend: number) {
+  g.save();
+  g.lineJoin = "round";
+  g.lineCap = "round";
+  const limb = (points: Point[], width: number) => {
+    g.beginPath();
+    points.forEach((p, k) => (k ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+    g.lineWidth = width + Math.max(2, hw * 0.03);
+    g.strokeStyle = `rgba(${GHOST_LINE}, 0.45)`;
+    g.stroke();
+    g.lineWidth = width;
+    g.strokeStyle = `rgba(${GHOST_FILL}, 0.5)`;
+    g.stroke();
+  };
+  limb([from, elbow, wrist], hw * 0.14);
+  // The palm, then three fingers of three joints curling by the grip, each ending in a claw.
+  const dir = Math.atan2(wrist.y - elbow.y, wrist.x - elbow.x);
+  const palm = { x: wrist.x + Math.cos(dir) * hw * 0.1, y: wrist.y + Math.sin(dir) * hw * 0.1 };
+  limb([wrist, palm], hw * 0.13);
+  for (let f = -1; f <= 1; f++) {
+    let angle = dir + f * 0.35;
+    let at = { x: palm.x + Math.cos(angle) * hw * 0.04, y: palm.y + Math.sin(angle) * hw * 0.04 };
+    const points = [palm, at];
+    GRIP_BENDS.forEach((curl, k) => {
+      angle += grip * curl * bend;
+      at = { x: at.x + Math.cos(angle) * hw * FINGER_BONES[k], y: at.y + Math.sin(angle) * hw * FINGER_BONES[k] };
+      points.push(at);
+    });
+    limb(points, hw * 0.035);
+    drawTalon(g, at, hw * 0.07, angle, bend);
+  }
   g.restore();
 }
 

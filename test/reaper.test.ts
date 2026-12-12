@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canStart } from "../src/core/clones";
 import { autoEndMs } from "../src/core/fireball";
-import { armJoints, armShoulders, soulScale, createReaperController, hairStrand, handGrip, HOOD_WIDTH, noise1, ONI_FACE, ONI_HORN, veilCorners, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
+import { cornerArm, veilTopEdge, armJoints, armShoulders, soulScale, createReaperController, hairStrand, handGrip, HOOD_WIDTH, noise1, ONI_FACE, ONI_HORN, veilCorners, REAPER, reaperAnchors, reaperLights, soulPoint, wispStrands } from "../src/core/reaper";
 
 // Timeline from the plan (round 3): charge 1000 (mood in, flames to half); VANISH demon in with its veil
 // open 0-600, beads 200-600, the hands reach 500-1000 and let go 1700-2000, soul pulled 1000-1900 and taken
@@ -448,6 +448,35 @@ describe("ONI_HORN", () => {
       expect(p.x).toBeGreaterThan(0);
       expect(p.y).toBeGreaterThanOrEqual(-1.1);
       expect(p.y).toBeLessThanOrEqual(-0.68);
+    }
+  });
+});
+
+describe("veilTopEdge", () => {
+  // The cloak hangs from the neck (1.5 hw below the head) to each held corner, sagging 0.8 hw between them.
+  it("starts at the neck and ends at the corner", () => {
+    expect(veilTopEdge(0, 4, 1.9)).toBe(1.5);
+    expect(veilTopEdge(0.8, 4, 1.9)).toBe(1.5);
+    expect(veilTopEdge(4, 4, 1.9)).toBeCloseTo(1.9, 9);
+    expect(veilTopEdge(5, 4, 1.9)).toBeCloseTo(1.9, 9);
+  });
+  it("sags 0.8 below the straight line halfway out", () => {
+    expect(veilTopEdge(2.4, 4, 1.9)).toBeCloseTo((1.5 + 1.9) / 2 + 0.8, 9);
+  });
+});
+
+describe("cornerArm", () => {
+  const head = { x: 500, y: 200 };
+  it("reaches from the shoulder to grip the veil corner, elbow raised", () => {
+    for (const side of [-1, 1]) {
+      const corner = { x: 500 + side * 4 * 50, y: 200 + 1.9 * 50 };
+      const { shoulder, elbow, wrist } = cornerArm(head, 50, corner, side);
+      expect(shoulder).toEqual({ x: 500 + side * 0.9 * 50, y: 200 + 1.6 * 50 });
+      expect(wrist.x).toBeCloseTo(corner.x, 6);
+      expect(wrist.y).toBeCloseTo(corner.y, 6);
+      // Raised: the elbow sits above the straight shoulder-to-corner line.
+      expect(elbow.y).toBeLessThan((shoulder.y + corner.y) / 2);
+      expect(Math.sign(elbow.x - shoulder.x)).toBe(side);
     }
   });
 });

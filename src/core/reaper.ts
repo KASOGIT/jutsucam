@@ -298,8 +298,24 @@ export const ONI_HORN: Point[] = (() => {
 
 // The corners the oni holds its veil by, in head widths about the head: out and up as the veil spreads.
 // Shared with the oni shader, which bakes them.
-export const VEIL_SHAPE = { out: 1.6, spread: 4.0, up: 3.2, rise: 2.2, sway: 0.15 };
+export const VEIL_SHAPE = { out: 1.6, spread: 4.0, up: 3.2, rise: 2.2, sway: 0.15, neck: 1.5, sag: 0.8 };
 export const HAIR_SHAPE = { rootX: 0.55, rootY: -0.35, rootUp: 0.75, length: 2.2, lengthMore: 2.6, sway: 0.25 };
+
+// The veil's top edge in hw below the head, at |x| = ax: a cloak hung from the neck to each held corner
+// (at `out`, `up`), sagging between them. The shader draws the same curve.
+export function veilTopEdge(ax: number, out: number, up: number): number {
+  const s = Math.min(1, Math.max(0, (ax - 0.8) / (out - 0.8)));
+  const u = s * s * (3 - 2 * s);
+  return VEIL_SHAPE.neck + (up - VEIL_SHAPE.neck) * u + VEIL_SHAPE.sag * Math.sin(Math.PI * u);
+}
+
+// The arm holding a veil corner open: from the shoulder on that side, stretched so the elbow bends, raised.
+export function cornerArm(head: Point, hw: number, corner: Point, side: number): { shoulder: Point; elbow: Point; wrist: Point } {
+  const shoulder = { x: head.x + side * ARM_ROOTS[1].x * hw, y: head.y + ARM_ROOTS[1].y * hw };
+  const bone = 0.55 * Math.hypot(corner.x - shoulder.x, corner.y - shoulder.y);
+  // armJoints puts bend +1 on the (-uy, ux) side: below the line reaching right, so -side raises it.
+  return { shoulder, ...armJoints(shoulder, corner, bone, bone, -side) };
+}
 
 export function veilCorners(veil: number, sway: number): [Point, Point] {
   const { out: o, spread, up: u, rise, sway: sw } = VEIL_SHAPE;
