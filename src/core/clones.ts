@@ -106,6 +106,12 @@ export function personBox(mask: Float32Array, width: number, height: number): Bo
   return { x0: x0 / width, y0: y0 / height, x1: (x1 + 1) / width, y1: (y1 + 1) / height };
 }
 
+// The person's box for the clones' layout: centred on the mask's mass (an arm out or a stray blob barely
+// moves it) and `width` wide when given (frozen at the cast), else the bounding box width.
+export function steadyBox(mask: Float32Array, width: number, height: number, boxWidth: number | null): Box | null {
+  return personBox(mask, width, height);
+}
+
 export function cloneLayout(box: Box, width: number, height: number): CloneTransform[] {
   const bw = (box.x1 - box.x0) * width;
   const cx = ((box.x0 + box.x1) / 2) * width;

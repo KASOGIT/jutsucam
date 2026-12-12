@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeJutsu, CLONE_SHADOW, CLONE_TONE, cloneShadow, followLayout, revealAlpha, toneClone, canStart, cloneLayout, createCloneController, cutoutAlpha, personBox, pickDelayed } from "../src/core/clones";
+import { steadyBox, activeJutsu, CLONE_SHADOW, CLONE_TONE, cloneShadow, followLayout, revealAlpha, toneClone, canStart, cloneLayout, createCloneController, cutoutAlpha, personBox, pickDelayed } from "../src/core/clones";
 
 describe("activeJutsu", () => {
   it("follows the selection in IDLE and keeps the latched jutsu during an effect", () => {
@@ -179,29 +179,50 @@ describe("personBox", () => {
 describe("cloneLayout", () => {
   const box = (x0: number, x1: number) => ({ x0, y0: 0.2, x1, y1: 1 });
 
-  it("puts the clones 1.2 body widths out, at 0.85 scale about the person's foot, 4% lower", () => {
+  it("puts the clones 1.2 body widths out, at 0.75 scale about the person's foot, 4% lower", () => {
     const [left, right] = cloneLayout(box(0.4, 0.6), 1000, 500);
     expect(left.dx).toBeCloseTo(-240);
     expect(right.dx).toBeCloseTo(240);
     for (const c of [left, right]) {
-      expect([c.dy, c.scale, c.anchorY]).toEqual([20, 0.85, 500]);
+      expect([c.dy, c.scale, c.anchorY]).toEqual([20, 0.75, 500]);
       expect(c.anchorX).toBeCloseTo(500);
     }
   });
 
   it("pulls a clone in so at least 80% of it shows", () => {
     const [l, r] = cloneLayout(box(0.25, 0.75), 1000, 500);
-    expect(l.dx).toBeCloseTo(-372.5);
-    expect(r.dx).toBeCloseTo(372.5);
+    expect(l.dx).toBeCloseTo(-387.5);
+    expect(r.dx).toBeCloseTo(387.5);
     const [l2, r2] = cloneLayout(box(0.6, 0.9), 1000, 500);
     expect(l2.dx).toBeCloseTo(-360);
-    expect(r2.dx).toBeCloseTo(173.5);
+    expect(r2.dx).toBeCloseTo(182.5);
   });
 
   it("keeps a clone almost on the person when they touch the frame edge", () => {
     const [l, r] = cloneLayout(box(0.9, 1), 1000, 500);
-    expect(r.dx).toBeCloseTo(24.5);
+    expect(r.dx).toBeCloseTo(27.5);
     expect(l.dx).toBeCloseTo(-120);
+  });
+});
+
+describe("steadyBox", () => {
+  // 10x4 mask: a body in columns 2..4 on every row, and an arm out to column 9 on row 1.
+  const mask = new Float32Array(40);
+  for (let y = 0; y < 4; y++) for (let x = 2; x <= 4; x++) mask[y * 10 + x] = 1;
+  for (let x = 5; x <= 9; x++) mask[10 + x] = 1;
+  it("centres on the body's mass, not the bounding box, with the given width", () => {
+    // 12 body pixels at x+0.5 = 2.5..4.5 (mean 3.5) and 5 arm pixels at 5.5..9.5 (mean 7.5): mean 3.5*12/17 + 7.5*5/17.
+    const cx = (3.5 * 12 + 7.5 * 5) / 17 / 10;
+    const b = steadyBox(mask, 10, 4, 0.3)!;
+    expect((b.x0 + b.x1) / 2).toBeCloseTo(cx, 9);
+    expect(b.x1 - b.x0).toBeCloseTo(0.3, 9);
+    expect([b.y0, b.y1]).toEqual([0, 1]);
+  });
+  it("takes the bounding box width when none is given yet", () => {
+    expect(steadyBox(mask, 10, 4, null)!.x1 - steadyBox(mask, 10, 4, null)!.x0).toBeCloseTo(0.8, 9);
+  });
+  it("is null with nobody", () => {
+    expect(steadyBox(new Float32Array(40), 10, 4, 0.3)).toBeNull();
   });
 });
 
