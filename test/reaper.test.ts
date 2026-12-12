@@ -5,8 +5,11 @@ import { armJoints, armShoulders, soulScale, createReaperController, hairStrand,
 
 // Timeline from the plan (round 3): charge 1000 (mood in, flames to half); VANISH demon in with its veil
 // open 0-600, beads 200-600, the hands reach 500-1000 and let go 1700-2000, soul pulled 1000-1900 and taken
-// 1900-2200, grey 1000-1600, body gone 1700-2200, everything out 2200-2500; VANISHED is the empty room;
-// REAPPEAR demon back with its veil closed 0-400, veil open 400-800, soul descends 600-1200, the person forms
+// 1900-2200, grey 1000-1600, everything out 2200-2500; VANISHED is the empty room. Meet test 2026-12-12: the
+// body turns see-through during the drain, gone 1200-2200; the veil closes around the arriving soul
+// 1700-2100 and holds it, lit through the cloth, from 1900 until the demon goes.
+// REAPPEAR demon back with its veil closed 0-400, the held soul light out as it opens 400-800, veil open
+// 400-800, soul descends 600-1200, the person forms
 // 1200-1600 as the soul fades by 1600, colour back 1400-1900, veil closes 1400-1900, all out by 2000.
 describe("createReaperController", () => {
   const at = (path: [string, number][]) => {
@@ -18,7 +21,7 @@ describe("createReaperController", () => {
   const charging = (e: number) => at([["CHARGING", 0], ["CHARGING", e]]);
   const vanish = (e: number) => at([["VANISH", 0], ["VANISH", e]]);
   const reappear = (e: number) => at([["REAPPEAR", 0], ["REAPPEAR", e]]);
-  const gone = { mood: 0, ghost: 0, veil: 0, flames: 0, beads: 0, hands: 0, soul: 0, glow: 0, drain: 0, body: 0 };
+  const gone = { mood: 0, ghost: 0, veil: 0, flames: 0, beads: 0, hands: 0, soul: 0, glow: 0, held: 0, drain: 0, body: 0 };
   const off = { ...gone, body: 1 };
 
   it("shows the person and nothing else when idle", () => {
@@ -52,23 +55,32 @@ describe("createReaperController", () => {
     const mid = vanish(1450);
     expect(mid.soul).toBeCloseTo(0.5, 6);
     expect(mid.drain).toBeCloseTo(0.75, 6);
-    expect(mid).toMatchObject({ glow: 1, body: 1, hands: 1 });
+    expect(mid).toMatchObject({ glow: 1, hands: 1 });
+    expect(mid.body).toBeCloseTo(0.75, 6);
     expect(vanish(1600).drain).toBe(1);
   });
 
-  it("fades the person out from 1700, lets the hands go, and the demon takes the soul from 1900", () => {
-    expect(vanish(1700)).toMatchObject({ body: 1, hands: 1 });
+  it("fades the person out from 1200 to 2200, lets the hands go from 1700, and the demon takes the soul from 1900", () => {
+    expect(vanish(1200)).toMatchObject({ body: 1, hands: 1 });
+    expect(vanish(1700).body).toBeCloseTo(0.5, 6);
     expect(vanish(1850).hands).toBeCloseTo(0.5, 6);
-    expect(vanish(1850).body).toBeCloseTo(0.7, 6);
+    expect(vanish(1850).body).toBeCloseTo(0.35, 6);
     expect(vanish(1900)).toMatchObject({ soul: 1, glow: 1 });
     expect(vanish(2050).glow).toBeCloseTo(0.5, 6);
     expect(vanish(2200)).toMatchObject({ body: 0, glow: 0, hands: 0, ghost: 1, mood: 1 });
   });
 
-  it("closes the veil around the soul as it is taken, from 1900 to 2200", () => {
-    expect(vanish(1900).veil).toBe(1);
-    expect(vanish(2050).veil).toBeCloseTo(0.5, 6);
-    expect(vanish(2200).veil).toBe(0);
+  it("closes the veil around the arriving soul, from 1700 to 2100", () => {
+    expect(vanish(1700).veil).toBe(1);
+    expect(vanish(1900).veil).toBeCloseTo(0.5, 6);
+    expect(vanish(2100).veil).toBe(0);
+  });
+
+  it("holds the soul in the closed veil from 1900, lit through it, until the demon goes", () => {
+    expect(vanish(1900).held).toBe(0);
+    expect(vanish(2050).held).toBeCloseTo(0.5, 6);
+    expect(vanish(2200).held).toBe(1);
+    expect(vanish(2350).held).toBeCloseTo(0.5, 6);
   });
 
   it("lets the demon, flames, beads and mood go over the last 300 ms, leaving the empty room", () => {
@@ -91,6 +103,13 @@ describe("createReaperController", () => {
     expect(reappear(500).glow).toBeCloseTo(0.5, 6);
     expect(reappear(600).veil).toBeCloseTo(0.5, 6);
     expect(reappear(800).veil).toBe(1);
+  });
+
+  it("comes back holding the soul in its closed veil, the light going out as the veil opens", () => {
+    expect(reappear(200).held).toBeCloseTo(0.5, 6);
+    expect(reappear(400).held).toBe(1);
+    expect(reappear(600).held).toBeCloseTo(0.5, 6);
+    expect(reappear(800).held).toBe(0);
   });
 
   it("lets the soul descend to the chest from 600 to 1200", () => {
@@ -248,7 +267,7 @@ describe("REAPER colours", () => {
 
 describe("reaperLights", () => {
   const anchors = { chest: { x: 500, y: 400 }, hood: { x: 800, y: 150 }, veil: { x: 800, y: 300 }, height: 1000, side: 1, top: 200 };
-  const step = (glow: number, flames: number) => ({ mood: 1, ghost: 1, veil: 1, flames, beads: 1, hands: 1, soul: 0.5, glow, drain: 0, body: 1 });
+  const step = (glow: number, flames: number) => ({ mood: 1, ghost: 1, veil: 1, flames, beads: 1, hands: 1, soul: 0.5, glow, held: 0, drain: 0, body: 1 });
 
   it("puts the soul light on the soul, 3 hood widths wide, at 0.6 of the glow", () => {
     const l = reaperLights(step(0.5, 1), anchors, { x: 600, y: 250 }, 1280);

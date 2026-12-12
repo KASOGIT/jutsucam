@@ -4,14 +4,14 @@ import type { VanishState } from "./vanishStateMachine";
 
 // veil: how far the demon's veil is spread; hands: how far its hands reach; body: how much of the live person
 // shows; soul: its place from the chest (0) to the demon's head (1); glow: how much of the soul shows.
-export type ReaperStep = { mood: number; ghost: number; veil: number; flames: number; beads: number; hands: number; soul: number; glow: number; drain: number; body: number };
+export type ReaperStep = { mood: number; ghost: number; veil: number; flames: number; beads: number; hands: number; soul: number; glow: number; held: number; drain: number; body: number };
 // The chin (landmark 152) and the face height, in the same units as the person box.
 export type ReaperFace = { chinX: number; chinY: number; height: number };
 // side: +1 when the spectre stands on the right of the person, -1 on the left.
 // veil: where the hands bring the soul, inside the veil below the head.
 export type ReaperAnchors = { chest: Point; hood: Point; veil: Point; height: number; side: number; top: number };
 
-const GONE: ReaperStep = { mood: 0, ghost: 0, veil: 0, flames: 0, beads: 0, hands: 0, soul: 0, glow: 0, drain: 0, body: 0 };
+const GONE: ReaperStep = { mood: 0, ghost: 0, veil: 0, flames: 0, beads: 0, hands: 0, soul: 0, glow: 0, held: 0, drain: 0, body: 0 };
 const OFF: ReaperStep = { ...GONE, body: 1 };
 // CHARGING: the room goes cold, the ghost flames gather. VANISH: a giant demon rises behind the person with
 // its veil open, its hands reach into the chest, pull the soul up in a stream as the person greys and fades,
@@ -103,6 +103,7 @@ export function createReaperController() {
             hands: e < PULL_AT ? ramp(e - HANDS_AT, HANDS_MS) : 1 - ramp(e - FADE_AT, LET_GO_MS),
             soul: ramp(e - PULL_AT, PULL_MS),
             glow: Math.min(ramp(e - PULL_AT, GLOW_MS), 1 - ramp(e - TAKEN_AT, TAKEN_MS)),
+            held: 0,
             drain: ramp(e - PULL_AT, DRAIN_MS),
             body: 1 - ramp(e - FADE_AT, FADE_MS),
           };
@@ -121,6 +122,7 @@ export function createReaperController() {
             hands: 0,
             soul: 1 - ramp(e - FALL_AT, FALL_MS),
             glow: Math.min(ramp(e - GLOW_BACK_AT, GLOW_MS), 1 - ramp(e - FORM_AT, SOUL_OUT_MS)),
+            held: 0,
             drain: 1 - ramp(e - COLOUR_AT, COLOUR_MS),
             body: ramp(e - FORM_AT, FORM_MS),
           };
