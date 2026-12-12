@@ -65,7 +65,7 @@ npm run build
 
 ## Update
 
-**From the Chrome Web Store:** nothing to do, Chrome updates it.
+**From the Chrome Web Store:** nothing to do, Chrome updates it. Moving from a release folder to the store version starts fresh: it is a separate extension, so record your gestures again (and remove the unpacked one so they do not both run).
 
 **From a release:** download the new zip and unzip it over the same folder (replace the old files), press the reload arrow on JutsuCam's card in `chrome://extensions`, then reload your call tab. In Firefox, load the new zip as a temporary add-on.
 
