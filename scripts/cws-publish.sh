@@ -1,11 +1,24 @@
 #!/usr/bin/env bash
-# Uploads a Chrome package to the existing Chrome Web Store item and submits it for review (API v2), signed in
-# as the service account added in the dashboard's Account section. Needs jq, openssl and curl.
-# Env: CWS_SERVICE_ACCOUNT_KEY (the JSON key), CWS_PUBLISHER_ID, CWS_ITEM_ID. Usage: cws-publish.sh <zip>
+# Uploads the Chrome zip of a GitHub release (built clean by release.yml) to the existing Chrome Web Store
+# item and submits it for review (API v2), signed in as the service account added in the dashboard's
+# Account section. Run from the developer's machine, after their OK: it publishes. Needs gh, jq, openssl, curl.
+# Config in ~/.config/jutsucam (or $CWS_CONFIG): cws-key.json (the service account's JSON key) and cws.env
+# (CWS_PUBLISHER_ID=..., CWS_ITEM_ID=...). The zip lands in ../jutsucam-releases/v<x>/ beside the repo.
+# Usage: scripts/cws-publish.sh v0.0.43
 set -euo pipefail
 
-zip=${1:?usage: cws-publish.sh <zip>}
-: "${CWS_SERVICE_ACCOUNT_KEY:?}" "${CWS_PUBLISHER_ID:?}" "${CWS_ITEM_ID:?}"
+tag=${1:?usage: cws-publish.sh v<version>}
+config=${CWS_CONFIG:-$HOME/.config/jutsucam}
+# shellcheck source=/dev/null
+source "$config/cws.env"
+: "${CWS_PUBLISHER_ID:?}" "${CWS_ITEM_ID:?}"
+CWS_SERVICE_ACCOUNT_KEY=$(cat "$config/cws-key.json")
+dir="$(cd "$(dirname "$0")/../.." && pwd)/jutsucam-releases/$tag"
+zip="$dir/jutsucam-chrome-$tag.zip"
+if [ ! -f "$zip" ]; then
+  mkdir -p "$dir"
+  gh release download "$tag" -R KASOGIT/jutsucam -p "jutsucam-chrome-$tag.zip" -D "$dir"
+fi
 api="https://chromewebstore.googleapis.com"
 item="publishers/$CWS_PUBLISHER_ID/items/$CWS_ITEM_ID"
 

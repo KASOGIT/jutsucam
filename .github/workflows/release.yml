@@ -1,6 +1,5 @@
 # Builds the Chrome and Firefox packages on a clean machine when a version tag is pushed
-# (no local sounds/ can leak in) and attaches them to a draft GitHub release. The Chrome package then
-# goes to the Chrome Web Store, behind the chrome-web-store environment's required reviewer.
+# (no local sounds/ can leak in) and attaches them to a draft GitHub release.
 name: release
 
 on:
@@ -36,26 +35,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" jutsucam-*.zip --draft --generate-notes --title "JutsuCam $GITHUB_REF_NAME"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: chrome
-          path: jutsucam-chrome-${{ github.ref_name }}.zip
-
-  # Waits for the developer's approval on the environment, then uploads and submits for review.
-  chrome-web-store:
-    needs: release
-    runs-on: ubuntu-latest
-    environment: chrome-web-store
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
-        with:
-          name: chrome
-      - name: Upload and submit
-        env:
-          CWS_SERVICE_ACCOUNT_KEY: ${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}
-          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
-          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
-        run: scripts/cws-publish.sh "jutsucam-chrome-$GITHUB_REF_NAME.zip"
