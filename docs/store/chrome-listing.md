@@ -22,6 +22,7 @@ Effects:
 - Hologram: you turn into a glowing, hollow projection.
 - Dust cube: a glass cube lands around you and you crumble to dust.
 - Vortex vanish: you twist into a spiral and get pulled out of the frame.
+- Reaper seal: the room goes dark, a horned spirit rises behind you and pulls your soul away.
 
 How it works:
 1. Open the popup and record your own gesture for each effect (3 seconds to get in pose, 2 seconds to hold it).
