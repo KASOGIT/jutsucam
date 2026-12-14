@@ -34,7 +34,9 @@ Chrome and Firefox extension that turns hand gestures into effects on your camer
 
 **Chrome** (or any Chromium browser: Edge, Brave, Arc): install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/jutsucam/fdcmdbdpojajjldjgigiibbblhccneml), then pin JutsuCam from the puzzle icon and reload your Meet, Discord or Teams tab. It updates itself.
 
-The store version can trail the latest release by a few days while Google reviews it. For the newest one, download the package from [Releases](https://github.com/KASOGIT/jutsucam/releases/latest) (no Node.js or terminal needed):
+**Firefox** 130 or later: install it from [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/jutsucam/), then reload your Meet, Discord or Teams tab. It updates itself. Firefox has no insertable streams, so the camera goes through a canvas there, which can cost some frame rate.
+
+The store versions can trail the latest release by a few days while Google and Mozilla review them. For the newest one, download the package from [Releases](https://github.com/KASOGIT/jutsucam/releases/latest) (no Node.js or terminal needed):
 
 **Chrome, from a release**
 
@@ -43,12 +45,12 @@ The store version can trail the latest release by a few days while Google review
 3. Click **Load unpacked** and pick the unzipped folder.
 4. Pin JutsuCam from the puzzle icon in the toolbar, then reload your Meet, Discord or Teams tab.
 
-**Firefox** 130 or later
+**Firefox, from a release**
 
 1. Download `jutsucam-firefox-vX.Y.Z.zip` (do not unzip it).
 2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and pick the zip.
 
-Firefox removes a temporary add-on when it closes, so load it again after a restart (a permanent version on addons.mozilla.org is on the way). Firefox has no insertable streams, so the camera goes through a canvas there, which can cost some frame rate.
+Firefox removes a temporary add-on when it closes, so load it again after a restart.
 
 ### Build from source
 
@@ -65,7 +67,7 @@ npm run build
 
 ## Update
 
-**From the Chrome Web Store:** nothing to do, Chrome updates it. Moving from a release folder to the store version starts fresh: it is a separate extension, so record your gestures again (and remove the unpacked one so they do not both run).
+**From the Chrome Web Store or addons.mozilla.org:** nothing to do, the browser updates it. In Chrome, moving from a release folder to the store version starts fresh: it is a separate extension, so record your gestures again (and remove the unpacked one so they do not both run).
 
 **From a release:** download the new zip and unzip it over the same folder (replace the old files), press the reload arrow on JutsuCam's card in `chrome://extensions`, then reload your call tab. In Firefox, load the new zip as a temporary add-on.
 
