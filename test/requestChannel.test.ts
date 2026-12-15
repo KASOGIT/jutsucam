@@ -27,6 +27,15 @@ describe("readRequest", () => {
     });
   });
 
+  it("keeps the jutsu and delay of an add-step request", () => {
+    expect(readRequest({ id: "s4", type: "jutsucam-gesture-add-step", jutsu: "fireball", delayMs: 3000 })).toEqual({
+      id: "s4",
+      type: "jutsucam-gesture-add-step",
+      jutsu: "fireball",
+      delayMs: 3000,
+    });
+  });
+
   it("accepts a zero delay", () => {
     expect(readRequest({ id: "r7", type: "jutsucam-gesture-record", jutsu: "hologram", delayMs: 0 })?.delayMs).toBe(0);
   });

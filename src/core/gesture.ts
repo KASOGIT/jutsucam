@@ -4,7 +4,9 @@ import type { VanishState } from "./vanishStateMachine";
 
 export type RecordedJutsu = JutsuId;
 export type Sample = { hands: Point[][]; aspect: number };
-export type Recordings = Partial<Record<RecordedJutsu, Sample[]>>;
+// A gesture is a combination of up to MAX_STEPS poses made in order; each step keeps the frames recorded for it.
+export type Recordings = Partial<Record<RecordedJutsu, Sample[][]>>;
+export const MAX_STEPS = 3;
 export type RecordStep = { done: false } | { done: true; samples: Sample[] } | { done: true; error: string };
 
 const POINTS = 21;
@@ -99,15 +101,21 @@ const isSample = (s: unknown): s is Sample => {
   return Array.isArray(hands) && (hands.length === 1 || hands.length === 2) && hands.every(isHand) && Number.isFinite(aspect) && aspect > 0;
 };
 
-// Recordings read back from storage: unknown jutsus, malformed samples and empty lists are dropped.
+// Recordings read back from storage: unknown jutsus, malformed samples and empty steps are dropped, and
+// steps past MAX_STEPS. A gesture stored before combinations (a flat list of samples) is one step.
 export function readRecordings(raw: unknown): Recordings {
   const out: Recordings = {};
   if (typeof raw !== "object" || raw === null) return out;
   for (const jutsu of RECORDED) {
     const list = (raw as Record<string, unknown>)[jutsu];
     if (!Array.isArray(list)) continue;
-    const samples = list.filter(isSample);
-    if (samples.length > 0) out[jutsu] = samples;
+    const stored = list.some(Array.isArray) ? list : [list];
+    const steps = stored
+      .filter(Array.isArray)
+      .map((step) => step.filter(isSample))
+      .filter((step) => step.length > 0)
+      .slice(0, MAX_STEPS);
+    if (steps.length > 0) out[jutsu] = steps;
   }
   return out;
 }
@@ -117,6 +125,20 @@ export function isRecordedJutsu(jutsu: unknown): jutsu is RecordedJutsu {
 }
 
 // The recordings without that jutsu's gesture; the ones given are left as they are.
+// The recordings once a step is recorded: a first step starts the combination over, an added one goes
+// at its end (first if the gesture was deleted meanwhile). Never more than MAX_STEPS.
+export function withStep(recordings: Recordings, jutsu: RecordedJutsu, samples: Sample[], append: boolean): Recordings {
+  const steps = append ? [...(recordings[jutsu] ?? []), samples] : [samples];
+  return { ...recordings, [jutsu]: steps.slice(0, MAX_STEPS) };
+}
+
+// Why a step cannot be added to that jutsu's gesture now, or null when it can.
+export function addStepError(recordings: Recordings, jutsu: RecordedJutsu): string | null {
+  const steps = recordings[jutsu]?.length ?? 0;
+  if (steps === 0) return "record the first gesture first";
+  return steps >= MAX_STEPS ? `a combination has at most ${MAX_STEPS} steps` : null;
+}
+
 export function withoutGesture(recordings: Recordings, jutsu: RecordedJutsu): Recordings {
   const { [jutsu]: _deleted, ...rest } = recordings;
   return rest;
@@ -148,24 +170,59 @@ export function createCountHistory(windowMs: number) {
   };
 }
 
-// The recorded gesture being made: one enters at `enter` or closer (the closest wins), holds up to `hold`,
-// and survives misses or frames where the model did not run (null) for graceMs after its last hold.
-export function createGestureDetector(cfg: { enter: number; hold: number; graceMs: number }) {
+// The recorded gesture being made. `distances` gives, per jutsu, the live distance to each of its steps.
+// A combination's steps are made in order: a step counts at `enter` or closer, and the next one must
+// come within stepGapMs of the last frame the previous one held (`hold`). Its last step then enters it like a
+// one-step gesture: the closest at `enter` or closer wins, it holds up to `hold`, and survives misses or
+// frames where the model did not run (null) for graceMs after its last hold. Once entered, the whole
+// combination is needed again.
+export function createGestureDetector(cfg: { enter: number; hold: number; graceMs: number; stepGapMs: number }) {
   let held: RecordedJutsu | null = null;
   let lastMs = -Infinity;
+  const progress = new Map<RecordedJutsu, { done: number; lastMs: number }>();
+
+  // Moves a combination forward; true once only its last step is left.
+  function advance(jutsu: RecordedJutsu, d: number[], tMs: number): boolean {
+    const last = d.length - 1;
+    if (last === 0) return true;
+    const p = progress.get(jutsu) ?? { done: 0, lastMs: -Infinity };
+    if (p.done > 0 && d[p.done - 1] <= cfg.hold) p.lastMs = tMs;
+    if (p.done > 0 && tMs - p.lastMs > cfg.stepGapMs) p.done = 0;
+    if (p.done < last && d[p.done] <= cfg.enter) {
+      p.done += 1;
+      p.lastMs = tMs;
+    } else if (p.done > 0 && p.done < last && d[0] <= cfg.enter) {
+      p.done = 1;
+      p.lastMs = tMs;
+    }
+    progress.set(jutsu, p);
+    return p.done === last;
+  }
+
   return {
-    update(distances: Partial<Record<RecordedJutsu, number>> | null, tMs: number): RecordedJutsu | null {
-      if (held && distances && (distances[held] ?? Infinity) <= cfg.hold) lastMs = tMs;
+    update(distances: Partial<Record<RecordedJutsu, number[]>> | null, tMs: number): RecordedJutsu | null {
+      if (held && distances && (distances[held]?.at(-1) ?? Infinity) <= cfg.hold) lastMs = tMs;
       if (held && tMs - lastMs > cfg.graceMs) held = null;
-      if (!held && distances) {
+      if (!distances) return held;
+      const ready: [RecordedJutsu, number][] = [];
+      for (const [jutsu, d] of Object.entries(distances) as [RecordedJutsu, number[]][]) {
+        // Checked before advancing: the frame that completes a step is not also the last step.
+        const wasReady = d.length === 1 || progress.get(jutsu)?.done === d.length - 1;
+        const isReady = advance(jutsu, d, tMs);
+        if (wasReady && isReady) ready.push([jutsu, d[d.length - 1]]);
+      }
+      if (!held) {
         let best = cfg.enter;
-        for (const [jutsu, d] of Object.entries(distances) as [RecordedJutsu, number][]) {
+        for (const [jutsu, d] of ready) {
           if (d <= best) {
             best = d;
             held = jutsu;
           }
         }
-        if (held) lastMs = tMs;
+        if (held) {
+          lastMs = tMs;
+          progress.delete(held);
+        }
       }
       return held;
     },

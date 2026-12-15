@@ -18,15 +18,18 @@ export function nextTab(index: number, key: string, count: number): number | nul
 
 // The line under a jutsu's name: how it is started, and for the jutsus that show the empty room whether its photo is missing.
 // Empty until the engine answers (null).
-export function jutsuStatus(jutsu: RecordedJutsu, recorded: Partial<Record<RecordedJutsu, { hands: number }>> | null, hasPlate: boolean): string {
+export function jutsuStatus(jutsu: RecordedJutsu, recorded: Partial<Record<RecordedJutsu, GestureStatus>> | null, hasPlate: boolean): string {
   if (!recorded) return "";
   const info = recorded[jutsu];
-  const trigger = info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}` : jutsu === "crowVanish" ? "Tiger seal" : "not recorded";
+  const steps = info?.steps && info.steps > 1 ? `, ${info.steps} steps` : "";
+  const trigger = info ? `recorded, ${info.hands} hand${info.hands > 1 ? "s" : ""}${steps}` : jutsu === "crowVanish" ? "Tiger seal" : "not recorded";
   const needsPlate = jutsu === "crowVanish" || jutsu === "substitution" || jutsu === "dustCube" || jutsu === "vortexVanish" || jutsu === "reaperSeal";
   return needsPlate && !hasPlate ? `${trigger}, needs room photo` : trigger;
 }
 
-export type EngineStatus = { gestures: Partial<Record<RecordedJutsu, { hands: number }>> | null; plate: boolean | null };
+// steps: only for a combination (2 or 3 steps).
+export type GestureStatus = { hands: number; steps?: number };
+export type EngineStatus = { gestures: Partial<Record<RecordedJutsu, GestureStatus>> | null; plate: boolean | null };
 
 const JUTSUS: RecordedJutsu[] = ["crowVanish", "shadowClones", "lightningBlade", "substitution", "fireball", "hologram", "dustCube", "vortexVanish", "reaperSeal"];
 
@@ -37,8 +40,8 @@ export function readEngineStatus(gestures: unknown, plate: unknown): EngineStatu
   if (typeof gestures === "object" && gestures !== null) {
     out = {};
     for (const jutsu of JUTSUS) {
-      const hands = (gestures as Record<string, { hands?: unknown } | undefined>)[jutsu]?.hands;
-      if (hands === 1 || hands === 2) out[jutsu] = { hands };
+      const { hands, steps } = (gestures as Record<string, { hands?: unknown; steps?: unknown } | undefined>)[jutsu] ?? {};
+      if (hands === 1 || hands === 2) out[jutsu] = steps === 2 || steps === 3 ? { hands, steps } : { hands };
     }
   }
   return { gestures: out, plate: typeof plate === "boolean" ? plate : null };

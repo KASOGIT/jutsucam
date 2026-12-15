@@ -35,6 +35,7 @@
             <label class="toggle"><input id="genjutsu" type="checkbox" /> Genjutsu (red tint, lightning)</label>
             <div class="actions">
               <button id="record-vanish" class="secondary" type="button" aria-describedby="gesture-hint">Record gesture</button>
+              <button id="add-vanish" class="secondary" type="button" aria-describedby="gesture-hint" hidden>Add a step</button>
               <button id="delete-vanish" class="secondary" type="button" hidden>Delete gesture</button>
             </div>
           </div>
@@ -47,6 +48,7 @@
             <label class="toggle"><input id="charm" type="checkbox" /> Charm mode: pink clouds and hearts</label>
             <div class="actions">
               <button id="record-clones" class="secondary" type="button" aria-describedby="gesture-hint">Record gesture</button>
+              <button id="add-clones" class="secondary" type="button" aria-describedby="gesture-hint" hidden>Add a step</button>
               <button id="delete-clones" class="secondary" type="button" hidden>Delete gesture</button>
             </div>
           </div>
@@ -60,6 +62,7 @@
             <label class="toggle"><input id="blade-sparks" type="checkbox" /> Sparks</label>
             <div class="actions">
               <button id="record-blade" class="secondary" type="button" aria-describedby="gesture-hint">Record gesture</button>
+              <button id="add-blade" class="secondary" type="button" aria-describedby="gesture-hint" hidden>Add a step</button>
               <button id="delete-blade" class="secondary" type="button" hidden>Delete gesture</button>
             </div>
           </div>
@@ -70,6 +73,7 @@
             <p class="hint">Make your recorded gesture: a puff of smoke, and a log stands where you were. Needs the room photo.</p>
             <div class="actions">
               <button id="record-substitution" class="secondary" type="button" aria-describedby="gesture-hint">Record gesture</button>
+              <button id="add-substitution" class="secondary" type="button" aria-describedby="gesture-hint" hidden>Add a step</button>
               <button id="delete-substitution" class="secondary" type="button" hidden>Delete gesture</button>
             </div>
           </div>
@@ -80,6 +84,7 @@
             <p class="hint">Make your recorded gesture: fire gathers at your mouth, then a jet shoots the way you face and its fireball bursts at the edge, or on the screen if you face the camera.</p>
             <div class="actions">
               <button id="record-fireball" class="secondary" type="button" aria-describedby="gesture-hint">Record gesture</button>
+              <button id="add-fireball" class="secondary" type="button" aria-describedby="gesture-hint" hidden>Add a step</button>
               <button id="delete-fireball" class="secondary" type="button" hidden>Delete gesture</button>
             </div>
           </div>
@@ -90,6 +95,7 @@
             <p class="hint">Make your recorded gesture: you turn into a quiet, hollow projection with a rainbow outline, cloud emblems and ringed violet eyes, until any gesture ends it.</p>
             <div class="actions">
               <button id="record-hologram" class="secondary" type="button" aria-describedby="gesture-hint">Record gesture</button>
+              <button id="add-hologram" class="secondary" type="button" aria-describedby="gesture-hint" hidden>Add a step</button>
               <button id="delete-hologram" class="secondary" type="button" hidden>Delete gesture</button>
             </div>
           </div>
@@ -100,6 +106,7 @@
             <p class="hint">Capture the empty room first. Make your recorded gesture with both hands: a glass cube forms between them, flies at the screen and closes around you. Its core bursts white, you crumble to dust and the room stays empty. Make the gesture again: the cube reforms and shatters, and you are back.</p>
             <div class="actions">
               <button id="record-dustCube" class="secondary" type="button" aria-describedby="gesture-hint">Record gesture</button>
+              <button id="add-dustCube" class="secondary" type="button" aria-describedby="gesture-hint" hidden>Add a step</button>
               <button id="delete-dustCube" class="secondary" type="button" hidden>Delete gesture</button>
             </div>
           </div>
@@ -110,6 +117,7 @@
             <p class="hint">Capture the empty room first. Make your recorded gesture: a red lacquer spiral mask forms on your face, then you twist into a vortex around your left eye and are sucked into it, leaving the empty room. Make the gesture again to come back out.</p>
             <div class="actions">
               <button id="record-vortexVanish" class="secondary" type="button" aria-describedby="gesture-hint">Record gesture</button>
+              <button id="add-vortexVanish" class="secondary" type="button" aria-describedby="gesture-hint" hidden>Add a step</button>
               <button id="delete-vortexVanish" class="secondary" type="button" hidden>Delete gesture</button>
             </div>
           </div>
@@ -120,13 +128,14 @@
             <p class="hint">Capture the empty room first. Make your recorded gesture: a giant horned oni rises behind you holding its veil open, ten hands grab your soul and pull it up in a blue spiral as you turn grey and vanish. Make the gesture again: the oni opens its veil, your soul descends and you form from it.</p>
             <div class="actions">
               <button id="record-reaperSeal" class="secondary" type="button" aria-describedby="gesture-hint">Record gesture</button>
+              <button id="add-reaperSeal" class="secondary" type="button" aria-describedby="gesture-hint" hidden>Add a step</button>
               <button id="delete-reaperSeal" class="secondary" type="button" hidden>Delete gesture</button>
             </div>
           </div>
         </details>
       </div>
       <p id="gesture-message" class="message" role="status"></p>
-      <p id="gesture-hint" class="hint">Record in a call with your camera on: 3 s to get in pose, then hold it for 2 s. During any jutsu, any gesture ends it.</p>
+      <p id="gesture-hint" class="hint">Record in a call with your camera on: 3 s to get in pose, then hold it for 2 s. Add up to 3 steps to make a combination, done in order with at most 1.5 s between two steps. During any jutsu, any gesture ends it.</p>
     </section>
 
     <section id="panel-room" class="tabpanel" role="tabpanel" aria-labelledby="tab-room" hidden>

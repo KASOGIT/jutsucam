@@ -1,4 +1,4 @@
-import { GESTURE_DELETE, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureCommand, type PlateCommand } from "./protocol";
+import { GESTURE_ADD_STEP, GESTURE_DELETE, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureCommand, type PlateCommand } from "./protocol";
 
 // The popup reaches the engine frames through chrome.storage: Firefox does not deliver runtime
 // messages to an extension frame inside a web page, but it does deliver storage changes. The popup
@@ -12,7 +12,7 @@ export type EngineRequest = { id: string; type: EngineCommand; jutsu?: string; d
 export type EngineReply = { id: string; reply: unknown };
 
 // A stored value read back as a request, or null when it is not a well-formed one.
-const COMMANDS: readonly string[] = [PLATE_STATUS, PLATE_CAPTURE, GESTURE_STATUS, GESTURE_RECORD, GESTURE_DELETE];
+const COMMANDS: readonly string[] = [PLATE_STATUS, PLATE_CAPTURE, GESTURE_STATUS, GESTURE_RECORD, GESTURE_ADD_STEP, GESTURE_DELETE];
 
 export function readRequest(raw: unknown): EngineRequest | null {
   if (typeof raw !== "object" || raw === null) return null;
