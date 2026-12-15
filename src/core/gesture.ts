@@ -112,6 +112,16 @@ export function readRecordings(raw: unknown): Recordings {
   return out;
 }
 
+export function isRecordedJutsu(jutsu: unknown): jutsu is RecordedJutsu {
+  return RECORDED.includes(jutsu as RecordedJutsu);
+}
+
+// The recordings without that jutsu's gesture; the ones given are left as they are.
+export function withoutGesture(recordings: Recordings, jutsu: RecordedJutsu): Recordings {
+  const { [jutsu]: _deleted, ...rest } = recordings;
+  return rest;
+}
+
 // The live hand count over the last windowMs: longestOff gives the longest stretch (ms) where it was not
 // `count`, so the gesture grace can be set above the tracker's dropouts on a held pose.
 export function createCountHistory(windowMs: number) {

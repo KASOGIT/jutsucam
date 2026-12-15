@@ -19,6 +19,14 @@ describe("readRequest", () => {
     });
   });
 
+  it("keeps the jutsu of a delete request", () => {
+    expect(readRequest({ id: "d3", type: "jutsucam-gesture-delete", jutsu: "fireball" })).toEqual({
+      id: "d3",
+      type: "jutsucam-gesture-delete",
+      jutsu: "fireball",
+    });
+  });
+
   it("accepts a zero delay", () => {
     expect(readRequest({ id: "r7", type: "jutsucam-gesture-record", jutsu: "hologram", delayMs: 0 })?.delayMs).toBe(0);
   });
