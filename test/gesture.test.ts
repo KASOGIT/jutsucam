@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createCountHistory, createRecorder, normalizePose, poseDistance, readRecordings, type Sample } from "../src/core/gesture";
+import { createCountHistory, createRecorder, isRecordedJutsu, normalizePose, poseDistance, addStepError, readRecordings, withoutGesture, withStep, type Sample } from "../src/core/gesture";
 import type { Point } from "../src/core/blade";
 
 // A 21-point hand in pixels: wrist at the origin, landmark 9 at (0, -100), the others spread out.
@@ -82,15 +82,30 @@ describe("createRecorder", () => {
 describe("readRecordings", () => {
   const hand = place(BASE, 800, 600, 1, 1600, 900);
   const good = { hands: [hand], aspect: 16 / 9 };
+  const fist = { hands: [place(BASE, 700, 500, 1, 1600, 900)], aspect: 16 / 9 };
 
-  it("keeps valid samples of the recorded jutsus", () => {
-    expect(readRecordings({ crowVanish: [good], shadowClones: [good], lightningBlade: [good] })).toEqual({ crowVanish: [good], shadowClones: [good], lightningBlade: [good] });
-    expect(readRecordings({ substitution: [good] })).toEqual({ substitution: [good] });
-    expect(readRecordings({ fireball: [good] })).toEqual({ fireball: [good] });
-    expect(readRecordings({ hologram: [good] })).toEqual({ hologram: [good] });
-    expect(readRecordings({ dustCube: [good] })).toEqual({ dustCube: [good] });
-    expect(readRecordings({ vortexVanish: [good] })).toEqual({ vortexVanish: [good] });
-    expect(readRecordings({ reaperSeal: [good] })).toEqual({ reaperSeal: [good] });
+  it("reads a gesture stored before combinations as a single step", () => {
+    expect(readRecordings({ crowVanish: [good], shadowClones: [good], lightningBlade: [good] })).toEqual({ crowVanish: [[good]], shadowClones: [[good]], lightningBlade: [[good]] });
+    expect(readRecordings({ substitution: [good] })).toEqual({ substitution: [[good]] });
+    expect(readRecordings({ fireball: [good] })).toEqual({ fireball: [[good]] });
+    expect(readRecordings({ hologram: [good] })).toEqual({ hologram: [[good]] });
+    expect(readRecordings({ dustCube: [good] })).toEqual({ dustCube: [[good]] });
+    expect(readRecordings({ vortexVanish: [good] })).toEqual({ vortexVanish: [[good]] });
+    expect(readRecordings({ reaperSeal: [good] })).toEqual({ reaperSeal: [[good]] });
+  });
+
+  it("keeps the steps of a combination in order", () => {
+    expect(readRecordings({ fireball: [[good], [fist, fist], [good]] })).toEqual({ fireball: [[good], [fist, fist], [good]] });
+  });
+
+  it("keeps at most the first three steps", () => {
+    expect(readRecordings({ fireball: [[good], [fist], [good], [fist]] })).toEqual({ fireball: [[good], [fist], [good]] });
+  });
+
+  it("drops a step with no valid sample, and the gesture once no step is left", () => {
+    const bad = { hands: [], aspect: 1 };
+    expect(readRecordings({ fireball: [[good], [bad], [fist]] })).toEqual({ fireball: [[good], [fist]] });
+    expect(readRecordings({ fireball: [[bad], []] })).toEqual({});
   });
 
   it("drops anything else", () => {
@@ -98,8 +113,74 @@ describe("readRecordings", () => {
     expect(readRecordings("x")).toEqual({});
     expect(readRecordings({ rasengan: [good], other: [good] })).toEqual({});
     const bad = [{ hands: [hand.slice(0, 20)], aspect: 1 }, { hands: [], aspect: 1 }, { hands: [hand], aspect: 0 }, { hands: [hand, hand, hand], aspect: 1 }, 3];
-    expect(readRecordings({ shadowClones: [...bad, good] })).toEqual({ shadowClones: [good] });
+    expect(readRecordings({ shadowClones: [...bad, good] })).toEqual({ shadowClones: [[good]] });
     expect(readRecordings({ shadowClones: bad })).toEqual({});
+  });
+});
+
+describe("withStep", () => {
+  const hand = place(BASE, 800, 600, 1, 1600, 900);
+  const open = { hands: [hand], aspect: 16 / 9 };
+  const fist = { hands: [place(BASE, 700, 500, 1, 1600, 900)], aspect: 16 / 9 };
+
+  it("starts the combination over with a first step", () => {
+    expect(withStep({ fireball: [[open], [fist]], hologram: [[open]] }, "fireball", [fist], false)).toEqual({ fireball: [[fist]], hologram: [[open]] });
+  });
+
+  it("adds a step at the end of the combination", () => {
+    expect(withStep({ fireball: [[open]] }, "fireball", [fist], true)).toEqual({ fireball: [[open], [fist]] });
+  });
+
+  it("makes an added step the first one when the gesture is gone meanwhile", () => {
+    expect(withStep({}, "fireball", [fist], true)).toEqual({ fireball: [[fist]] });
+  });
+
+  it("never keeps more than three steps", () => {
+    expect(withStep({ fireball: [[open], [fist], [open]] }, "fireball", [fist], true)).toEqual({ fireball: [[open], [fist], [open]] });
+  });
+});
+
+describe("addStepError", () => {
+  const open = { hands: [place(BASE, 800, 600, 1, 1600, 900)], aspect: 16 / 9 };
+
+  it("allows a step after the first and the second", () => {
+    expect(addStepError({ fireball: [[open]] }, "fireball")).toBeNull();
+    expect(addStepError({ fireball: [[open], [open]] }, "fireball")).toBeNull();
+  });
+
+  it("refuses without a first step, or with three steps already", () => {
+    expect(addStepError({}, "fireball")).toBe("record the first gesture first");
+    expect(addStepError({ fireball: [[open], [open], [open]] }, "fireball")).toBe("a combination has at most 3 steps");
+  });
+});
+
+describe("withoutGesture", () => {
+  const hand = place(BASE, 800, 600, 1, 1600, 900);
+  const good = { hands: [hand], aspect: 16 / 9 };
+
+  it("removes only the given jutsu's recording", () => {
+    expect(withoutGesture({ fireball: [[good]], hologram: [[good]] }, "fireball")).toEqual({ hologram: [[good]] });
+  });
+
+  it("leaves the recordings unchanged when that jutsu has none", () => {
+    expect(withoutGesture({ hologram: [[good]] }, "fireball")).toEqual({ hologram: [[good]] });
+    expect(withoutGesture({}, "crowVanish")).toEqual({});
+  });
+
+  it("does not modify the recordings it is given", () => {
+    const recordings = { fireball: [[good]], hologram: [[good]] };
+    withoutGesture(recordings, "fireball");
+    expect(recordings).toEqual({ fireball: [[good]], hologram: [[good]] });
+  });
+});
+
+describe("isRecordedJutsu", () => {
+  it.each(["crowVanish", "shadowClones", "lightningBlade", "substitution", "fireball", "hologram", "dustCube", "vortexVanish", "reaperSeal"])("accepts %s", (jutsu) => {
+    expect(isRecordedJutsu(jutsu)).toBe(true);
+  });
+
+  it.each([undefined, "", "rasengan", "constructor"])("rejects %j", (jutsu) => {
+    expect(isRecordedJutsu(jutsu)).toBe(false);
   });
 });
 

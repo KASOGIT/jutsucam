@@ -1,44 +1,120 @@
 import { describe, expect, it } from "vitest";
 import { createGestureDetector, pickSeal } from "../src/core/gesture";
 
-const detector = () => createGestureDetector({ enter: 0.25, hold: 0.35, graceMs: 400 });
+const detector = () => createGestureDetector({ enter: 0.25, hold: 0.35, graceMs: 400, stepGapMs: 1500 });
 
 describe("createGestureDetector", () => {
-  it("enters a gesture at 0.25 or closer, never at Infinity", () => {
-    expect(detector().update({ shadowClones: 0.25 }, 0)).toBe("shadowClones");
-    expect(detector().update({ shadowClones: 0.26 }, 0)).toBeNull();
-    expect(detector().update({ shadowClones: Infinity, lightningBlade: Infinity }, 0)).toBeNull();
+  it("enters a one-step gesture at 0.25 or closer, never at Infinity", () => {
+    expect(detector().update({ shadowClones: [0.25] }, 0)).toBe("shadowClones");
+    expect(detector().update({ shadowClones: [0.26] }, 0)).toBeNull();
+    expect(detector().update({ shadowClones: [Infinity], lightningBlade: [Infinity] }, 0)).toBeNull();
     expect(detector().update({}, 0)).toBeNull();
   });
 
   it("detects a recorded crow vanish gesture", () => {
-    expect(detector().update({ crowVanish: 0.1, shadowClones: 0.2 }, 0)).toBe("crowVanish");
+    expect(detector().update({ crowVanish: [0.1], shadowClones: [0.2] }, 0)).toBe("crowVanish");
   });
 
   it("enters the closest of two gestures under the threshold", () => {
-    expect(detector().update({ shadowClones: 0.2, lightningBlade: 0.1 }, 0)).toBe("lightningBlade");
+    expect(detector().update({ shadowClones: [0.2], lightningBlade: [0.1] }, 0)).toBe("lightningBlade");
   });
 
   it("holds the gesture up to 0.35 and through misses or skipped runs for 400 ms", () => {
     const d = detector();
-    d.update({ shadowClones: 0.1 }, 0);
-    expect(d.update({ shadowClones: 0.35 }, 100)).toBe("shadowClones");
-    expect(d.update({ shadowClones: 0.5 }, 300)).toBe("shadowClones");
+    d.update({ shadowClones: [0.1] }, 0);
+    expect(d.update({ shadowClones: [0.35] }, 100)).toBe("shadowClones");
+    expect(d.update({ shadowClones: [0.5] }, 300)).toBe("shadowClones");
     expect(d.update(null, 500)).toBe("shadowClones");
     expect(d.update(null, 501)).toBeNull();
   });
 
   it("keeps the held gesture while it holds even if another comes closer", () => {
     const d = detector();
-    d.update({ shadowClones: 0.2, lightningBlade: 0.3 }, 0);
-    expect(d.update({ shadowClones: 0.3, lightningBlade: 0.05 }, 100)).toBe("shadowClones");
+    d.update({ shadowClones: [0.2], lightningBlade: [0.3] }, 0);
+    expect(d.update({ shadowClones: [0.3], lightningBlade: [0.05] }, 100)).toBe("shadowClones");
   });
 
   it("can switch to another gesture once the held one is gone", () => {
     const d = detector();
-    d.update({ shadowClones: 0.1 }, 0);
-    d.update({ shadowClones: 0.9 }, 100);
-    expect(d.update({ shadowClones: 0.9, lightningBlade: 0.1 }, 600)).toBe("lightningBlade");
+    d.update({ shadowClones: [0.1] }, 0);
+    d.update({ shadowClones: [0.9] }, 100);
+    expect(d.update({ shadowClones: [0.9], lightningBlade: [0.1] }, 600)).toBe("lightningBlade");
+  });
+
+  describe("combinations", () => {
+    // Three steps: open hand, turned hand, fist. Each list gives the live distance to every step.
+    const open = { fireball: [0.1, 0.9, 0.9] };
+    const turned = { fireball: [0.9, 0.1, 0.9] };
+    const fist = { fireball: [0.9, 0.9, 0.1] };
+    const none = { fireball: [0.9, 0.9, 0.9] };
+
+    it("fires once the steps are made in order", () => {
+      const d = detector();
+      expect(d.update(open, 0)).toBeNull();
+      expect(d.update(turned, 500)).toBeNull();
+      expect(d.update(fist, 1000)).toBe("fireball");
+    });
+
+    it("then holds the last step like a one-step gesture", () => {
+      const d = detector();
+      d.update(open, 0);
+      d.update(turned, 500);
+      d.update(fist, 1000);
+      expect(d.update({ fireball: [0.9, 0.9, 0.3] }, 1100)).toBe("fireball");
+      expect(d.update(null, 1500)).toBe("fireball");
+      expect(d.update(none, 1501)).toBeNull();
+    });
+
+    it("ignores the steps made in the wrong order", () => {
+      const d = detector();
+      expect(d.update(fist, 0)).toBeNull();
+      expect(d.update(turned, 300)).toBeNull();
+      expect(d.update(open, 600)).toBeNull();
+    });
+
+    it("ignores the last step made alone", () => {
+      expect(detector().update(fist, 0)).toBeNull();
+    });
+
+    it("forgets the combination after 1.5 s without the next step", () => {
+      const d = detector();
+      d.update(open, 0);
+      d.update(none, 100);
+      expect(d.update(turned, 1601)).toBeNull();
+      expect(d.update(fist, 1700)).toBeNull();
+    });
+
+    it("starts the 1.5 s only once the step is left, however long it is held", () => {
+      const d = detector();
+      for (let t = 0; t <= 3000; t += 500) d.update(open, t);
+      expect(d.update(turned, 4000)).toBeNull();
+      expect(d.update(fist, 5000)).toBe("fireball");
+    });
+
+    it("fires when the whole combination is made again after a miss", () => {
+      const d = detector();
+      d.update(open, 0);
+      d.update(fist, 300);
+      expect(d.update(open, 600)).toBeNull();
+      expect(d.update(turned, 900)).toBeNull();
+      expect(d.update(fist, 1200)).toBe("fireball");
+    });
+
+    it("needs the whole combination again once released", () => {
+      const d = detector();
+      d.update(open, 0);
+      d.update(turned, 500);
+      d.update(fist, 1000);
+      d.update(none, 1100);
+      expect(d.update(none, 1600)).toBeNull();
+      expect(d.update(fist, 1700)).toBeNull();
+    });
+
+    it("still enters a one-step gesture while a combination is under way", () => {
+      const d = detector();
+      d.update({ ...open, shadowClones: [0.9] }, 0);
+      expect(d.update({ ...none, shadowClones: [0.1] }, 300)).toBe("shadowClones");
+    });
   });
 });
 

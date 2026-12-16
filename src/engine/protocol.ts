@@ -73,11 +73,15 @@ export type PlateWorkerReply = { type: "plate"; id: number; reply: PlateReply | 
 export const ENGINE_GESTURES_KEY = "engineGestures";
 export const ENGINE_PLATE_KEY = "enginePlate";
 
-// Recorded gestures: the popup asks for their status or records one from the live camera.
+// Recorded gestures: the popup asks for their status, records one from the live camera (the first step of
+// a combination, or a step added at its end) or deletes one.
 export const GESTURE_STATUS = "jutsucam-gesture-status";
 export const GESTURE_RECORD = "jutsucam-gesture-record";
-export type GestureCommand = typeof GESTURE_STATUS | typeof GESTURE_RECORD;
-export type GestureInfo = { samples: number; hands: number };
+export const GESTURE_ADD_STEP = "jutsucam-gesture-add-step";
+export const GESTURE_DELETE = "jutsucam-gesture-delete";
+export type GestureCommand = typeof GESTURE_STATUS | typeof GESTURE_RECORD | typeof GESTURE_ADD_STEP | typeof GESTURE_DELETE;
+// hands: the first step's hand count.
+export type GestureInfo = { samples: number; hands: number; steps: number };
 export type GestureReply = { recorded: Partial<Record<RecordedJutsu, GestureInfo>>; error?: string };
 // delayMs: the popup countdown; the worker ignores the seal and gestures from the request on, so the pose
 // taken during the countdown fires nothing.
