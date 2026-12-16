@@ -1,7 +1,7 @@
 import { BACKGROUND_KEY, BACKGROUND_MAX_EDGE, BACKGROUND_QUALITY, fitWithin, readBackground } from "../core/background";
 import { initialPanel, panelReducer, shownPhoto, type PanelEvent, type PlateReply } from "../core/capturePanel";
 import { DEFAULT_SETTINGS, pauseBadge, readSettings, SETTINGS_KEY, type EyesStyle, type Settings } from "../core/settings";
-import { ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
+import { ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY, GESTURE_DELETE, GESTURE_RECORD, GESTURE_STATUS, PLATE_CAPTURE, PLATE_STATUS, type GestureReply, type PlateCommand } from "../engine/protocol";
 import type { RecordedJutsu } from "../core/gesture";
 import { jutsuStatus, nextTab, readEngineStatus, type EngineStatus } from "../core/popupView";
 import { requestEngine } from "../engine/requestChannel";
@@ -258,19 +258,19 @@ const RECORD_TIMEOUT_MS = 4000;
 const COUNTDOWN_S = 3;
 const gestureMessage = $("gesture-message");
 let gestureReply: GestureReply | null = null;
-const gestureRows: { jutsu: RecordedJutsu; label: string; status: HTMLElement; button: HTMLButtonElement }[] = [
-  { jutsu: "crowVanish", label: "Crow vanish", status: $("vanish-status"), button: $<HTMLButtonElement>("record-vanish") },
-  { jutsu: "shadowClones", label: "Shadow clones", status: $("clones-status"), button: $<HTMLButtonElement>("record-clones") },
-  { jutsu: "lightningBlade", label: "Lightning blade", status: $("blade-status"), button: $<HTMLButtonElement>("record-blade") },
-  { jutsu: "substitution", label: "Substitution", status: $("substitution-status"), button: $<HTMLButtonElement>("record-substitution") },
-  { jutsu: "fireball", label: "Fireball", status: $("fireball-status"), button: $<HTMLButtonElement>("record-fireball") },
-  { jutsu: "hologram", label: "Hologram", status: $("hologram-status"), button: $<HTMLButtonElement>("record-hologram") },
-  { jutsu: "dustCube", label: "Dust cube", status: $("dustCube-status"), button: $<HTMLButtonElement>("record-dustCube") },
-  { jutsu: "vortexVanish", label: "Vortex vanish", status: $("vortexVanish-status"), button: $<HTMLButtonElement>("record-vortexVanish") },
-  { jutsu: "reaperSeal", label: "Reaper seal", status: $("reaperSeal-status"), button: $<HTMLButtonElement>("record-reaperSeal") },
+const gestureRows: { jutsu: RecordedJutsu; label: string; status: HTMLElement; button: HTMLButtonElement; remove: HTMLButtonElement }[] = [
+  { jutsu: "crowVanish", label: "Crow vanish", status: $("vanish-status"), button: $<HTMLButtonElement>("record-vanish"), remove: $<HTMLButtonElement>("delete-vanish") },
+  { jutsu: "shadowClones", label: "Shadow clones", status: $("clones-status"), button: $<HTMLButtonElement>("record-clones"), remove: $<HTMLButtonElement>("delete-clones") },
+  { jutsu: "lightningBlade", label: "Lightning blade", status: $("blade-status"), button: $<HTMLButtonElement>("record-blade"), remove: $<HTMLButtonElement>("delete-blade") },
+  { jutsu: "substitution", label: "Substitution", status: $("substitution-status"), button: $<HTMLButtonElement>("record-substitution"), remove: $<HTMLButtonElement>("delete-substitution") },
+  { jutsu: "fireball", label: "Fireball", status: $("fireball-status"), button: $<HTMLButtonElement>("record-fireball"), remove: $<HTMLButtonElement>("delete-fireball") },
+  { jutsu: "hologram", label: "Hologram", status: $("hologram-status"), button: $<HTMLButtonElement>("record-hologram"), remove: $<HTMLButtonElement>("delete-hologram") },
+  { jutsu: "dustCube", label: "Dust cube", status: $("dustCube-status"), button: $<HTMLButtonElement>("record-dustCube"), remove: $<HTMLButtonElement>("delete-dustCube") },
+  { jutsu: "vortexVanish", label: "Vortex vanish", status: $("vortexVanish-status"), button: $<HTMLButtonElement>("record-vortexVanish"), remove: $<HTMLButtonElement>("delete-vortexVanish") },
+  { jutsu: "reaperSeal", label: "Reaper seal", status: $("reaperSeal-status"), button: $<HTMLButtonElement>("record-reaperSeal"), remove: $<HTMLButtonElement>("delete-reaperSeal") },
 ];
 
-function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD, jutsu?: RecordedJutsu, delayMs = 0): Promise<GestureReply | null> {
+function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD | typeof GESTURE_DELETE, jutsu?: RecordedJutsu, delayMs = 0): Promise<GestureReply | null> {
   const timeoutMs = delayMs + (type === GESTURE_RECORD ? RECORD_TIMEOUT_MS : REPLY_TIMEOUT_MS);
   return requestEngine(chrome.storage, { type, jutsu, delayMs }, timeoutMs) as Promise<GestureReply | null>;
 }
@@ -279,7 +279,10 @@ function showGestureStatus(reply: GestureReply | null) {
   gestureReply = reply;
   for (const row of gestureRows) {
     row.status.textContent = jutsuStatus(row.jutsu, reply?.recorded ?? stored?.gestures ?? null, state.hasPlate || (state.picture !== undefined && state.usePicture) || (plateKnown ? false : (stored?.plate ?? true)));
-    row.button.textContent = (reply?.recorded ?? stored?.gestures)?.[row.jutsu] ? "Re-record gesture" : "Record gesture";
+    const recorded = (reply?.recorded ?? stored?.gestures)?.[row.jutsu] !== undefined;
+    row.button.textContent = recorded ? "Re-record gesture" : "Record gesture";
+    if (!recorded) disarmDelete(row);
+    row.remove.hidden = !recorded;
   }
 }
 
@@ -288,13 +291,24 @@ function showGestureMessage(text: string, kind: "warn" | "error" | "success" | "
   gestureMessage.dataset.kind = kind;
 }
 
-async function record(row: (typeof gestureRows)[number]) {
-  for (const r of gestureRows) r.button.disabled = true;
-  // Shown under the button pressed: at the bottom of the list it is out of view. Emptied before the
-  // move and filled a frame later, so screen readers announce the moved live region.
+function setGestureButtonsDisabled(disabled: boolean) {
+  for (const r of gestureRows) {
+    r.button.disabled = disabled;
+    r.remove.disabled = disabled;
+  }
+}
+
+// Shown under the buttons pressed: at the bottom of the list it is out of view. Emptied before the
+// move and filled a frame later, so screen readers announce the moved live region.
+async function moveGestureMessage(row: (typeof gestureRows)[number]) {
   gestureMessage.textContent = "";
-  row.button.after(gestureMessage);
+  row.button.parentElement!.after(gestureMessage);
   await new Promise(requestAnimationFrame);
+}
+
+async function record(row: (typeof gestureRows)[number]) {
+  setGestureButtonsDisabled(true);
+  await moveGestureMessage(row);
   // The empty-room photo would catch the pose.
   button.disabled = true;
   // Asked at once with the countdown as a delay, so the engine blocks every jutsu while you get in pose.
@@ -312,12 +326,47 @@ async function record(row: (typeof gestureRows)[number]) {
   else showGestureMessage(`${row.label} recorded.`, "success");
   // A late reply may still have saved: ask again for what is stored.
   showGestureStatus(reply ?? (await askGesture(GESTURE_STATUS)));
-  for (const r of gestureRows) r.button.disabled = false;
+  setGestureButtonsDisabled(false);
   render();
   row.button.focus();
 }
 
-for (const row of gestureRows) row.button.addEventListener("click", () => record(row));
+// Deleting takes a second click within a few seconds: a gesture lost by mistake means posing again.
+const DELETE_CONFIRM_MS = 3000;
+const deleteTimers = new Map<RecordedJutsu, ReturnType<typeof setTimeout>>();
+
+function disarmDelete(row: (typeof gestureRows)[number]) {
+  clearTimeout(deleteTimers.get(row.jutsu));
+  deleteTimers.delete(row.jutsu);
+  row.remove.textContent = "Delete gesture";
+}
+
+async function deleteGesture(row: (typeof gestureRows)[number]) {
+  if (!deleteTimers.has(row.jutsu)) {
+    row.remove.textContent = "Click again to delete";
+    deleteTimers.set(row.jutsu, setTimeout(() => disarmDelete(row), DELETE_CONFIRM_MS));
+    return;
+  }
+  disarmDelete(row);
+  setGestureButtonsDisabled(true);
+  await moveGestureMessage(row);
+  const reply = await askGesture(GESTURE_DELETE, row.jutsu);
+  row.button.closest("details")!.open = true;
+  if (!reply) showGestureMessage("Open a Meet, Discord or Teams call to delete a gesture.", "warn");
+  else if (reply.error) showGestureMessage(`${row.label}: ${reply.error}.`, "error");
+  else showGestureMessage(row.jutsu === "crowVanish" ? "Crow vanish: gesture deleted, the Tiger seal starts it again." : `${row.label}: gesture deleted.`, "success");
+  // A late reply may still have deleted: ask again for what is stored.
+  showGestureStatus(reply ?? (await askGesture(GESTURE_STATUS)));
+  setGestureButtonsDisabled(false);
+  render();
+  // The delete button is hidden once the gesture is gone.
+  row.button.focus();
+}
+
+for (const row of gestureRows) {
+  row.button.addEventListener("click", () => record(row));
+  row.remove.addEventListener("click", () => deleteGesture(row));
+}
 chrome.storage.local.get([ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY]).then((got) => {
   stored = readEngineStatus(got[ENGINE_GESTURES_KEY], got[ENGINE_PLATE_KEY]);
   showGestureStatus(gestureReply);

@@ -30,9 +30,9 @@ import { beadChain, cornerArm, veilTopEdge, armJoints, armShoulders, createReape
 import { createVortexController, maskOutline, pickPivot, type Pivot, spiralPoints, vortexParams, type VortexStep } from "../core/vortex";
 import { cloudSpots, createHologramController, edgeBand, edgeMorph, holoBytes, holoGlitch, type HologramStep, holoSweep, landmarkBox, smoothBox } from "../core/hologram";
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
-import { BACKGROUND, SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
+import { BACKGROUND, SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, GESTURE_DELETE, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
-import { createCountHistory, createGestureDetector, createRecorder, normalizePose, pickSeal, poseDistance, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
+import { createCountHistory, createGestureDetector, createRecorder, isRecordedJutsu, normalizePose, pickSeal, poseDistance, withoutGesture, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
 import { CROW_FLOATS, createCompositor, type Compositor, type DustFrame, type HeartDraw, type OniPose } from "./compositor";
 import { compositePlan } from "../core/compositePlan";
 import { FIRE_FLOATS, FIRE_KIND, fireActive, type FireLight, fireLight, shockRing, streamBalls } from "../core/fireShape";
@@ -3851,14 +3851,31 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
     setRecordings(await gestureStore.load());
     return replyGesture(id, { recorded: gestureInfo() });
   }
+  if (type === GESTURE_DELETE) return deleteGesture(id, jutsu);
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
   if (settings.paused) return replyGesture(id, { recorded: gestureInfo(), error: "jutsus are paused, resume them to record" });
-  if (jutsu !== "crowVanish" && jutsu !== "shadowClones" && jutsu !== "lightningBlade" && jutsu !== "substitution" && jutsu !== "fireball" && jutsu !== "hologram" && jutsu !== "dustCube" && jutsu !== "vortexVanish" && jutsu !== "reaperSeal") return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (!isRecordedJutsu(jutsu)) return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
   const now = performance.now();
   recording = { id, jutsu, rec: createRecorder(RECORD_MS, RECORD_MIN_SAMPLES), lastMs: now, startMs: now + Math.max(0, delayMs) };
+}
+
+// Every engine tab answers: each one holds the same stored recordings, and each must stop firing the deleted gesture.
+async function deleteGesture(id: number, jutsu: string | undefined) {
+  if (!isRecordedJutsu(jutsu)) return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
+  if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "a gesture is being recorded, wait for it to end" });
+  // Re-read, so a recording made in another Meet tab since this one loaded is kept.
+  const next = withoutGesture(await gestureStore.load(), jutsu);
+  try {
+    await gestureStore.save(next);
+  } catch (err) {
+    return replyGesture(id, { recorded: gestureInfo(), error: `gesture not deleted: ${err}` });
+  }
+  setRecordings(next);
+  log(`gesture ${jutsu} deleted`);
+  replyGesture(id, { recorded: gestureInfo() });
 }
 
 function dropRecording(error: string) {
@@ -4429,7 +4446,7 @@ self.onmessage = (event: MessageEvent) => {
     setPicture(event.data.dataUrl).catch((err) => logError(`background picture not loaded: ${err}`));
     return;
   }
-  if (event.data?.type === GESTURE_STATUS || event.data?.type === GESTURE_RECORD) {
+  if (event.data?.type === GESTURE_STATUS || event.data?.type === GESTURE_RECORD || event.data?.type === GESTURE_DELETE) {
     onGestureRequest(event.data).catch((err) => replyGesture(event.data.id, { recorded: gestureInfo(), error: String(err) }));
     return;
   }
