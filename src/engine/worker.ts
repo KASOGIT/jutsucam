@@ -32,7 +32,7 @@ import { cloudSpots, createHologramController, edgeBand, edgeMorph, holoBytes, h
 import { backdropPlan, type BackdropPlan, coverCrop, dataUrlBytes } from "../core/background";
 import { BACKGROUND, SETTINGS, CONNECT, packFrame, unpackFrame, type EngineMessage, type SignerReply, type SignerRequest, type TransportMode, PLATE_CAPTURE, PLATE_STATUS, type PlateRequest, type PlateWorkerReply, GESTURE_STATUS, GESTURE_RECORD, GESTURE_ADD_STEP, GESTURE_DELETE, type GestureInfo, type GestureReply, type GestureRequest, type GestureWorkerReply, type StatusWorkerMessage } from "./protocol";
 import { idbGestureStore, idbPlateBackend } from "./idbPlateBackend";
-import { addStepError, createCountHistory, createGestureDetector, createRecorder, isRecordedJutsu, normalizePose, pickSeal, poseDistance, withoutGesture, withStep, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
+import { addStepError, createCountHistory, createGestureDetector, createRecorder, isRecordedJutsu, normalizePose, pickSeal, poseDistance, samePose, withoutGesture, withStep, type RecordedJutsu, type Recordings, type RecordStep } from "../core/gesture";
 import { CROW_FLOATS, createCompositor, type Compositor, type DustFrame, type HeartDraw, type OniPose } from "./compositor";
 import { compositePlan } from "../core/compositePlan";
 import { FIRE_FLOATS, FIRE_KIND, fireActive, type FireLight, fireLight, shockRing, streamBalls } from "../core/fireShape";
@@ -62,14 +62,15 @@ const RECORD_MIN_SAMPLES = 5;
 const GAP_WINDOW_MS = 5000;
 let recordings: Recordings = {};
 let templates: Partial<Record<RecordedJutsu, Float32Array[][]>> = {};
-let recording: { id: number; jutsu: RecordedJutsu; append: boolean; rec: ReturnType<typeof createRecorder>; lastMs: number; startMs: number } | null = null;
+let recording: { id: number; jutsu: RecordedJutsu; index: number; rec: ReturnType<typeof createRecorder>; lastMs: number; startMs: number } | null = null;
 const handCounts = createCountHistory(GAP_WINDOW_MS);
 const IDLE_HAND_MS = 100;
 let lastHandRunMs = -Infinity;
 // Thresholds from the M9a probe: a held pose reads 0.07 to 0.08, the other gesture about 0.75.
 // Grace above the longest dropout (265 ms) plus the IDLE throttle (100 ms) and a frame.
 // A combination forgets its progress 1.5 s after the last frame of its previous step.
-const newGestureDetector = () => createGestureDetector({ enter: 0.25, hold: 0.35, graceMs: 500, stepGapMs: 1500 });
+const GESTURE_ENTER = 0.25;
+const newGestureDetector = () => createGestureDetector({ enter: GESTURE_ENTER, hold: 0.35, graceMs: 500, stepGapMs: 1500 });
 let mustRelease = false;
 let gestures = newGestureDetector();
 let shownGesture: { hands: number; rows: { jutsu: RecordedJutsu; hands: number; distances: number[]; gap: number }[] } | null = null;
@@ -3853,21 +3854,21 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
     return replyGesture(id, { recorded: gestureInfo() });
   }
   if (type === GESTURE_DELETE) return deleteGesture(id, jutsu);
+  const append = type === GESTURE_ADD_STEP;
+  // Re-read: the gesture may have been recorded or deleted in another tab since this one loaded. Before the
+  // checks below, so nothing changes between them and the start of the recording.
+  if (append) setRecordings(await gestureStore.load());
   // Only the tab with a live camera answers a recording.
   if (performance.now() - lastFrameMs > CAMERA_LIVE_MS) return replyGesture(id, null);
   if (settings.paused) return replyGesture(id, { recorded: gestureInfo(), error: "jutsus are paused, resume them to record" });
   if (!isRecordedJutsu(jutsu)) return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
   if (!handLandmarker) return replyGesture(id, { recorded: gestureInfo(), error: "hand model unavailable" });
   if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "already recording" });
-  const append = type === GESTURE_ADD_STEP;
-  if (append) {
-    // Re-read: the gesture may have been recorded or deleted in another tab since this one loaded.
-    setRecordings(await gestureStore.load());
-    const error = addStepError(recordings, jutsu);
-    if (error) return replyGesture(id, { recorded: gestureInfo(), error });
-  }
+  const error = append ? addStepError(recordings, jutsu) : null;
+  if (error) return replyGesture(id, { recorded: gestureInfo(), error });
+  const index = append ? recordings[jutsu]!.length : 0;
   const now = performance.now();
-  recording = { id, jutsu, append, rec: createRecorder(RECORD_MS, RECORD_MIN_SAMPLES), lastMs: now, startMs: now + Math.max(0, delayMs) };
+  recording = { id, jutsu, index, rec: createRecorder(RECORD_MS, RECORD_MIN_SAMPLES), lastMs: now, startMs: now + Math.max(0, delayMs) };
 }
 
 // Every engine tab answers: each one holds the same stored recordings, and each must stop firing the deleted gesture.
@@ -3889,11 +3890,13 @@ function dropRecording(error: string) {
   recording = null;
 }
 
-async function finishRecording(id: number, jutsu: RecordedJutsu, append: boolean, step: Exclude<RecordStep, { done: false }>) {
+async function finishRecording(id: number, jutsu: RecordedJutsu, index: number, step: Exclude<RecordStep, { done: false }>) {
   if ("error" in step) return replyGesture(id, { recorded: gestureInfo(), error: step.error });
+  const previous = recordings[jutsu]?.[index - 1];
+  if (previous && samePose(step.samples, previous, GESTURE_ENTER)) return replyGesture(id, { recorded: gestureInfo(), error: `same pose as step ${index}, use another one` });
   // Merged over what is stored now, so a recording made in another Meet tab is kept.
   try {
-    setRecordings(await gestureStore.update((stored) => withStep(stored, jutsu, step.samples, append)));
+    setRecordings(await gestureStore.update((stored) => withStep(stored, jutsu, step.samples, index)));
   } catch (err) {
     return replyGesture(id, { recorded: gestureInfo(), error: `gesture not saved: ${err}` });
   }
@@ -3914,12 +3917,12 @@ function trackGestures(hands: NormalizedLandmark[][], t: number): Partial<Record
   if (recording) recording.lastMs = performance.now();
   // During the countdown the recording already blocks firing, but no sample is taken yet.
   if (recording && recording.lastMs >= recording.startMs) {
-    const { id, jutsu, append } = recording;
+    const { id, jutsu, index } = recording;
     const step = recording.rec.push({ hands: points, aspect }, t);
     if (step.done) {
       recording = null;
       mustRelease = true;
-      finishRecording(id, jutsu, append, step).catch((err) => replyGesture(id, { recorded: gestureInfo(), error: String(err) }));
+      finishRecording(id, jutsu, index, step).catch((err) => replyGesture(id, { recorded: gestureInfo(), error: String(err) }));
     }
   }
   handCounts.push(hands.length, t);
@@ -4068,7 +4071,7 @@ function draw(frame: VideoFrame, t: number) {
   const distances = runHands ? trackGestures(hands, t) : null;
   const gesture = gestures.update(distances, t);
   // The seal and the gestures are ignored while one is recorded, so the pose starts nothing.
-  const pick = pickSeal(lastState as VanishState, seal.update(freshSign, t), gesture, templates.crowVanish !== undefined);
+  const pick = pickSeal(lastState as VanishState, latched, seal.update(freshSign, t), gesture, templates.crowVanish !== undefined);
   freshSign = null;
   // A candidate that changed this frame restarts the arm hold, so a seal cannot arm another jutsu.
   const stable = !idle || pick.candidate === candidate;

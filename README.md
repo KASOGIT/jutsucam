@@ -80,7 +80,7 @@ Keep the same folder and do not remove the extension: your recorded gestures, ro
 1. Join a Meet call, a Discord call on discord.com, or a Teams call in Chrome or Firefox, with your camera on. Teams works on teams.microsoft.com, teams.cloud.microsoft and teams.live.com. The Discord and Teams desktop apps are not supported: browser extensions do not run in them.
 2. Open the extension popup.
    - **Room**: take a photo of the empty room. Crow vanish and substitution need it.
-   - **Jutsus**: record a gesture for each jutsu. The popup counts down 3 seconds, then records for 2 seconds.
+   - **Jutsus**: record a gesture for each jutsu. The popup counts down 3 seconds, then records for 2 seconds. **Add a step** chains up to 3 poses into one gesture: make them in order, at most 1.5 seconds apart. If the first pose is also another jutsu's gesture, move on within half a second or that jutsu starts.
    - **Settings**: sound, volume, debug overlay.
 3. Make the gesture. Make it again to end the effect (the fireball ends by itself).
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createCountHistory, createRecorder, isRecordedJutsu, normalizePose, poseDistance, addStepError, readRecordings, withoutGesture, withStep, type Sample } from "../src/core/gesture";
+import { createCountHistory, createRecorder, isRecordedJutsu, normalizePose, poseDistance, addStepError, readRecordings, samePose, withoutGesture, withStep, type Sample } from "../src/core/gesture";
 import type { Point } from "../src/core/blade";
 
 // A 21-point hand in pixels: wrist at the origin, landmark 9 at (0, -100), the others spread out.
@@ -124,19 +124,33 @@ describe("withStep", () => {
   const fist = { hands: [place(BASE, 700, 500, 1, 1600, 900)], aspect: 16 / 9 };
 
   it("starts the combination over with a first step", () => {
-    expect(withStep({ fireball: [[open], [fist]], hologram: [[open]] }, "fireball", [fist], false)).toEqual({ fireball: [[fist]], hologram: [[open]] });
+    expect(withStep({ fireball: [[open], [fist]], hologram: [[open]] }, "fireball", [fist], 0)).toEqual({ fireball: [[fist]], hologram: [[open]] });
   });
 
   it("adds a step at the end of the combination", () => {
-    expect(withStep({ fireball: [[open]] }, "fireball", [fist], true)).toEqual({ fireball: [[open], [fist]] });
+    expect(withStep({ fireball: [[open]] }, "fireball", [fist], 1)).toEqual({ fireball: [[open], [fist]] });
   });
 
   it("makes an added step the first one when the gesture is gone meanwhile", () => {
-    expect(withStep({}, "fireball", [fist], true)).toEqual({ fireball: [[fist]] });
+    expect(withStep({}, "fireball", [fist], 1)).toEqual({ fireball: [[fist]] });
   });
 
-  it("never keeps more than three steps", () => {
-    expect(withStep({ fireball: [[open], [fist], [open]] }, "fireball", [fist], true)).toEqual({ fireball: [[open], [fist], [open]] });
+  it("adds a step once when two call tabs record it", () => {
+    const once = withStep({ fireball: [[open]] }, "fireball", [fist], 1);
+    expect(withStep(once, "fireball", [fist], 1)).toEqual({ fireball: [[open], [fist]] });
+  });
+});
+
+describe("samePose", () => {
+  const at = (hand: Point[], x: number) => ({ hands: [place(hand, x, 600, 1, 1600, 900)], aspect: 16 / 9 });
+
+  it("tells a pose made again, elsewhere in the frame, from another one", () => {
+    expect(samePose([at(BASE, 500), at(BASE, 510)], [at(BASE, 800)], 0.25)).toBe(true);
+    expect(samePose([at(OTHER, 500), at(OTHER, 510)], [at(BASE, 800)], 0.25)).toBe(false);
+  });
+
+  it("goes by most frames, so a frame caught on the way does not count", () => {
+    expect(samePose([at(BASE, 500), at(OTHER, 500), at(OTHER, 510)], [at(BASE, 800)], 0.25)).toBe(false);
   });
 });
 
