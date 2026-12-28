@@ -3865,15 +3865,11 @@ async function onGestureRequest({ type, id, jutsu, delayMs = 0 }: GestureRequest
 // Every engine tab answers: each one holds the same stored recordings, and each must stop firing the deleted gesture.
 async function deleteGesture(id: number, jutsu: string | undefined) {
   if (!isRecordedJutsu(jutsu)) return replyGesture(id, { recorded: gestureInfo(), error: "unknown jutsu" });
-  if (recording) return replyGesture(id, { recorded: gestureInfo(), error: "a gesture is being recorded, wait for it to end" });
-  // Re-read, so a recording made in another Meet tab since this one loaded is kept.
-  const next = withoutGesture(await gestureStore.load(), jutsu);
   try {
-    await gestureStore.save(next);
+    setRecordings(await gestureStore.update((stored) => withoutGesture(stored, jutsu)));
   } catch (err) {
     return replyGesture(id, { recorded: gestureInfo(), error: `gesture not deleted: ${err}` });
   }
-  setRecordings(next);
   log(`gesture ${jutsu} deleted`);
   replyGesture(id, { recorded: gestureInfo() });
 }
@@ -3888,13 +3884,11 @@ function dropRecording(error: string) {
 async function finishRecording(id: number, jutsu: RecordedJutsu, step: Exclude<RecordStep, { done: false }>) {
   if ("error" in step) return replyGesture(id, { recorded: gestureInfo(), error: step.error });
   // Merged over what is stored now, so a recording made in another Meet tab is kept.
-  const next = { ...(await gestureStore.load()), [jutsu]: step.samples };
   try {
-    await gestureStore.save(next);
+    setRecordings(await gestureStore.update((stored) => ({ ...stored, [jutsu]: step.samples })));
   } catch (err) {
     return replyGesture(id, { recorded: gestureInfo(), error: `gesture not saved: ${err}` });
   }
-  setRecordings(next);
   log(`gesture ${jutsu} recorded: ${step.samples.length} frames, ${step.samples[0].hands.length} hand(s)`);
   replyGesture(id, { recorded: gestureInfo() });
 }

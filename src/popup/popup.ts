@@ -277,6 +277,8 @@ function askGesture(type: typeof GESTURE_STATUS | typeof GESTURE_RECORD | typeof
 
 function showGestureStatus(reply: GestureReply | null) {
   gestureReply = reply;
+  // The engine's answer replaces what was stored at opening, so a deleted gesture does not come back once the call is closed.
+  if (reply) stored = { plate: stored?.plate ?? null, gestures: reply.recorded };
   for (const row of gestureRows) {
     row.status.textContent = jutsuStatus(row.jutsu, reply?.recorded ?? stored?.gestures ?? null, state.hasPlate || (state.picture !== undefined && state.usePicture) || (plateKnown ? false : (stored?.plate ?? true)));
     const recorded = (reply?.recorded ?? stored?.gestures)?.[row.jutsu] !== undefined;
@@ -344,7 +346,15 @@ function disarmDelete(row: (typeof gestureRows)[number]) {
 async function deleteGesture(row: (typeof gestureRows)[number]) {
   if (!deleteTimers.has(row.jutsu)) {
     row.remove.textContent = "Click again to delete";
-    deleteTimers.set(row.jutsu, setTimeout(() => disarmDelete(row), DELETE_CONFIRM_MS));
+    const prompt = `${row.label}: click again to delete the gesture.`;
+    const expire = () => {
+      disarmDelete(row);
+      if (gestureMessage.textContent === prompt) gestureMessage.textContent = "";
+    };
+    deleteTimers.set(row.jutsu, setTimeout(expire, DELETE_CONFIRM_MS));
+    // Also in the live region: a changed button label is not always read out.
+    await moveGestureMessage(row);
+    if (deleteTimers.has(row.jutsu)) showGestureMessage(prompt, "info");
     return;
   }
   disarmDelete(row);
@@ -365,7 +375,12 @@ async function deleteGesture(row: (typeof gestureRows)[number]) {
 
 for (const row of gestureRows) {
   row.button.addEventListener("click", () => record(row));
-  row.remove.addEventListener("click", () => deleteGesture(row));
+  // The second click of a double-click does not confirm the delete.
+  row.remove.addEventListener("click", (e) => {
+    if (e.detail <= 1) deleteGesture(row);
+  });
+  // Nor does a held Enter, which clicks again at each key repeat, then on the record button once it has the focus.
+  for (const b of [row.button, row.remove]) b.addEventListener("keydown", (e) => e.repeat && e.preventDefault());
 }
 chrome.storage.local.get([ENGINE_GESTURES_KEY, ENGINE_PLATE_KEY]).then((got) => {
   stored = readEngineStatus(got[ENGINE_GESTURES_KEY], got[ENGINE_PLATE_KEY]);
