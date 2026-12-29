@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createCountHistory, createRecorder, normalizePose, poseDistance, readRecordings, type Sample } from "../src/core/gesture";
+import { createCountHistory, createRecorder, isRecordedJutsu, normalizePose, poseDistance, readRecordings, withoutGesture, type Sample } from "../src/core/gesture";
 import type { Point } from "../src/core/blade";
 
 // A 21-point hand in pixels: wrist at the origin, landmark 9 at (0, -100), the others spread out.
@@ -100,6 +100,36 @@ describe("readRecordings", () => {
     const bad = [{ hands: [hand.slice(0, 20)], aspect: 1 }, { hands: [], aspect: 1 }, { hands: [hand], aspect: 0 }, { hands: [hand, hand, hand], aspect: 1 }, 3];
     expect(readRecordings({ shadowClones: [...bad, good] })).toEqual({ shadowClones: [good] });
     expect(readRecordings({ shadowClones: bad })).toEqual({});
+  });
+});
+
+describe("withoutGesture", () => {
+  const hand = place(BASE, 800, 600, 1, 1600, 900);
+  const good = { hands: [hand], aspect: 16 / 9 };
+
+  it("removes only the given jutsu's recording", () => {
+    expect(withoutGesture({ fireball: [good], hologram: [good] }, "fireball")).toEqual({ hologram: [good] });
+  });
+
+  it("leaves the recordings unchanged when that jutsu has none", () => {
+    expect(withoutGesture({ hologram: [good] }, "fireball")).toEqual({ hologram: [good] });
+    expect(withoutGesture({}, "crowVanish")).toEqual({});
+  });
+
+  it("does not modify the recordings it is given", () => {
+    const recordings = { fireball: [good], hologram: [good] };
+    withoutGesture(recordings, "fireball");
+    expect(recordings).toEqual({ fireball: [good], hologram: [good] });
+  });
+});
+
+describe("isRecordedJutsu", () => {
+  it.each(["crowVanish", "shadowClones", "lightningBlade", "substitution", "fireball", "hologram", "dustCube", "vortexVanish", "reaperSeal"])("accepts %s", (jutsu) => {
+    expect(isRecordedJutsu(jutsu)).toBe(true);
+  });
+
+  it.each([undefined, "", "rasengan", "constructor"])("rejects %j", (jutsu) => {
+    expect(isRecordedJutsu(jutsu)).toBe(false);
   });
 });
 

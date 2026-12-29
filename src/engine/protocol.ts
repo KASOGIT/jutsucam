@@ -73,10 +73,11 @@ export type PlateWorkerReply = { type: "plate"; id: number; reply: PlateReply | 
 export const ENGINE_GESTURES_KEY = "engineGestures";
 export const ENGINE_PLATE_KEY = "enginePlate";
 
-// Recorded gestures: the popup asks for their status or records one from the live camera.
+// Recorded gestures: the popup asks for their status, records one from the live camera or deletes one.
 export const GESTURE_STATUS = "jutsucam-gesture-status";
 export const GESTURE_RECORD = "jutsucam-gesture-record";
-export type GestureCommand = typeof GESTURE_STATUS | typeof GESTURE_RECORD;
+export const GESTURE_DELETE = "jutsucam-gesture-delete";
+export type GestureCommand = typeof GESTURE_STATUS | typeof GESTURE_RECORD | typeof GESTURE_DELETE;
 export type GestureInfo = { samples: number; hands: number };
 export type GestureReply = { recorded: Partial<Record<RecordedJutsu, GestureInfo>>; error?: string };
 // delayMs: the popup countdown; the worker ignores the seal and gestures from the request on, so the pose
