@@ -31,6 +31,12 @@ describe("jutsuStatus", () => {
     expect(jutsuStatus("lightningBlade", { lightningBlade: { hands: 1 } }, true)).toBe("recorded, 1 hand");
   });
 
+  it("names the number of steps of a combination", () => {
+    expect(jutsuStatus("fireball", { fireball: { hands: 1, steps: 3 } }, true)).toBe("recorded, 1 hand, 3 steps");
+    expect(jutsuStatus("crowVanish", { crowVanish: { hands: 2, steps: 2 } }, false)).toBe("recorded, 2 hands, 2 steps, needs room photo");
+    expect(jutsuStatus("fireball", { fireball: { hands: 1, steps: 1 } }, true)).toBe("recorded, 1 hand");
+  });
+
   it("says not recorded for clones and blade, and Tiger seal for crow vanish", () => {
     expect(jutsuStatus("shadowClones", {}, true)).toBe("not recorded");
     expect(jutsuStatus("lightningBlade", {}, true)).toBe("not recorded");
@@ -67,6 +73,18 @@ describe("jutsuStatus", () => {
   it("does not ask the fireball for the room photo", () => {
     expect(jutsuStatus("fireball", {}, false)).toBe("not recorded");
     expect(jutsuStatus("fireball", { fireball: { hands: 2 } }, false)).toBe("recorded, 2 hands");
+  });
+});
+
+describe("readEngineStatus, combinations", () => {
+  it("reads the number of steps of a combination", () => {
+    expect(readEngineStatus({ fireball: { samples: 60, hands: 1, steps: 3 } }, true)).toEqual({ gestures: { fireball: { hands: 1, steps: 3 } }, plate: true });
+  });
+
+  it("leaves out one step and a step count that is not 2 or 3", () => {
+    expect(readEngineStatus({ fireball: { samples: 20, hands: 1, steps: 1 } }, true)).toEqual({ gestures: { fireball: { hands: 1 } }, plate: true });
+    expect(readEngineStatus({ fireball: { samples: 20, hands: 1, steps: 7 } }, true)).toEqual({ gestures: { fireball: { hands: 1 } }, plate: true });
+    expect(readEngineStatus({ fireball: { samples: 20, hands: 1, steps: "3" } }, true)).toEqual({ gestures: { fireball: { hands: 1 } }, plate: true });
   });
 });
 

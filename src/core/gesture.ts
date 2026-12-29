@@ -4,7 +4,9 @@ import type { VanishState } from "./vanishStateMachine";
 
 export type RecordedJutsu = JutsuId;
 export type Sample = { hands: Point[][]; aspect: number };
-export type Recordings = Partial<Record<RecordedJutsu, Sample[]>>;
+// A gesture is a combination of up to MAX_STEPS poses made in order; each step keeps the frames recorded for it.
+export type Recordings = Partial<Record<RecordedJutsu, Sample[][]>>;
+export const MAX_STEPS = 3;
 export type RecordStep = { done: false } | { done: true; samples: Sample[] } | { done: true; error: string };
 
 const POINTS = 21;
@@ -99,21 +101,52 @@ const isSample = (s: unknown): s is Sample => {
   return Array.isArray(hands) && (hands.length === 1 || hands.length === 2) && hands.every(isHand) && Number.isFinite(aspect) && aspect > 0;
 };
 
-// Recordings read back from storage: unknown jutsus, malformed samples and empty lists are dropped.
+// Recordings read back from storage: unknown jutsus, malformed samples and empty steps are dropped, and
+// steps past MAX_STEPS. A gesture stored before combinations (a flat list of samples) is one step.
 export function readRecordings(raw: unknown): Recordings {
   const out: Recordings = {};
   if (typeof raw !== "object" || raw === null) return out;
   for (const jutsu of RECORDED) {
     const list = (raw as Record<string, unknown>)[jutsu];
     if (!Array.isArray(list)) continue;
-    const samples = list.filter(isSample);
-    if (samples.length > 0) out[jutsu] = samples;
+    const stored = list.some(Array.isArray) ? list : [list];
+    const steps = stored
+      .filter(Array.isArray)
+      .map((step) => step.filter(isSample))
+      .filter((step) => step.length > 0)
+      .slice(0, MAX_STEPS);
+    if (steps.length > 0) out[jutsu] = steps;
   }
   return out;
 }
 
 export function isRecordedJutsu(jutsu: unknown): jutsu is RecordedJutsu {
   return RECORDED.includes(jutsu as RecordedJutsu);
+}
+
+// The recordings once the step at `index` is recorded: the first one starts the combination over, an added
+// one goes at its end (first if the gesture was deleted meanwhile). The index is set when the recording
+// starts, so two call tabs recording the same step store it once.
+export function withStep(recordings: Recordings, jutsu: RecordedJutsu, samples: Sample[], index: number): Recordings {
+  return { ...recordings, [jutsu]: [...(recordings[jutsu] ?? []).slice(0, index), samples] };
+}
+
+// Whether most of the frames of a step match the step before it at `enter` or closer: holding that one pose
+// would make both steps.
+export function samePose(step: Sample[], previous: Sample[], enter: number): boolean {
+  const poses = previous.map((x) => normalizePose(x.hands, x.aspect)!);
+  const matching = step.filter((x) => {
+    const pose = normalizePose(x.hands, x.aspect)!;
+    return poses.some((p) => poseDistance(pose, p) <= enter);
+  });
+  return matching.length > step.length / 2;
+}
+
+// Why a step cannot be added to that jutsu's gesture now, or null when it can.
+export function addStepError(recordings: Recordings, jutsu: RecordedJutsu): string | null {
+  const steps = recordings[jutsu]?.length ?? 0;
+  if (steps === 0) return "record the first gesture first";
+  return steps >= MAX_STEPS ? `a combination has at most ${MAX_STEPS} steps` : null;
 }
 
 // The recordings without that jutsu's gesture; the ones given are left as they are.
@@ -148,35 +181,66 @@ export function createCountHistory(windowMs: number) {
   };
 }
 
-// The recorded gesture being made: one enters at `enter` or closer (the closest wins), holds up to `hold`,
-// and survives misses or frames where the model did not run (null) for graceMs after its last hold.
-export function createGestureDetector(cfg: { enter: number; hold: number; graceMs: number }) {
+// The recorded gesture being made. `distances` gives, per jutsu, the live distance to each of its steps.
+// A combination's steps are made in order: a step counts at `enter` or closer, and the next one must
+// come within stepGapMs of the last frame the previous one held (`hold`). Its last step then enters it like a
+// one-step gesture: at `enter` or closer the one with the most steps wins, then the closest. It holds up to
+// `hold`, and survives misses or frames where the model did not run (null) for graceMs after its last hold.
+// Once entered, the whole combination is needed again.
+export function createGestureDetector(cfg: { enter: number; hold: number; graceMs: number; stepGapMs: number }) {
   let held: RecordedJutsu | null = null;
   let lastMs = -Infinity;
+  const progress = new Map<RecordedJutsu, { done: number; lastMs: number }>();
+
+  // Moves a combination forward; true once only its last step is left.
+  function advance(jutsu: RecordedJutsu, d: number[], tMs: number): boolean {
+    const last = d.length - 1;
+    if (last === 0) return true;
+    const p = progress.get(jutsu) ?? { done: 0, lastMs: -Infinity };
+    if (p.done > 0 && d[p.done - 1] <= cfg.hold) p.lastMs = tMs;
+    if (p.done > 0 && tMs - p.lastMs > cfg.stepGapMs) p.done = 0;
+    if (p.done < last && d[p.done] <= cfg.enter) {
+      p.done += 1;
+      p.lastMs = tMs;
+    } else if (p.done > 0 && p.done < last && d[0] <= cfg.enter) {
+      p.done = 1;
+      p.lastMs = tMs;
+    }
+    progress.set(jutsu, p);
+    return p.done === last;
+  }
+
   return {
-    update(distances: Partial<Record<RecordedJutsu, number>> | null, tMs: number): RecordedJutsu | null {
-      if (held && distances && (distances[held] ?? Infinity) <= cfg.hold) lastMs = tMs;
+    update(distances: Partial<Record<RecordedJutsu, number[]>> | null, tMs: number): RecordedJutsu | null {
+      if (held && distances && (distances[held]?.at(-1) ?? Infinity) <= cfg.hold) lastMs = tMs;
       if (held && tMs - lastMs > cfg.graceMs) held = null;
-      if (!held && distances) {
-        let best = cfg.enter;
-        for (const [jutsu, d] of Object.entries(distances) as [RecordedJutsu, number][]) {
-          if (d <= best) {
-            best = d;
-            held = jutsu;
-          }
-        }
-        if (held) lastMs = tMs;
+      if (!distances) return held;
+      const ready: { jutsu: RecordedJutsu; steps: number; distance: number }[] = [];
+      for (const [jutsu, d] of Object.entries(distances) as [RecordedJutsu, number[]][]) {
+        // Checked before advancing: the frame that completes a step is not also the last step.
+        const wasReady = d.length === 1 || progress.get(jutsu)?.done === d.length - 1;
+        const isReady = advance(jutsu, d, tMs);
+        const distance = d[d.length - 1];
+        if (wasReady && isReady && distance <= cfg.enter) ready.push({ jutsu, steps: d.length, distance });
+      }
+      if (!held && ready.length > 0) {
+        // The steps made before tell a combination from a one-step gesture that is its last pose.
+        held = ready.reduce((a, b) => (b.steps > a.steps || (b.steps === a.steps && b.distance < a.distance) ? b : a)).jutsu;
+        lastMs = tMs;
+        progress.delete(held);
       }
       return held;
     },
   };
 }
 
-// In IDLE the gesture picks the jutsu (a recorded gesture beats the seal, which starts crow vanish);
-// during an effect any gesture or the seal counts, so any of them ends it. Once crow vanish has its
-// own recorded gesture the seal is replaced and ignored.
-export function pickSeal(state: VanishState, seal: boolean, gesture: RecordedJutsu | null, sealReplaced: boolean): { candidate: JutsuId | null; sealed: boolean } {
+// In IDLE the gesture picks the jutsu (a recorded gesture beats the seal, which starts crow vanish). While it
+// charges only what started it counts: the next step of a combination must not complete the charge its first
+// step began for another jutsu. Once the effect runs any gesture or the seal counts, so any of them ends it.
+// Once crow vanish has its own recorded gesture the seal is replaced and ignored.
+export function pickSeal(state: VanishState, latched: JutsuId, seal: boolean, gesture: RecordedJutsu | null, sealReplaced: boolean): { candidate: JutsuId | null; sealed: boolean } {
   const tiger = seal && !sealReplaced;
+  if (state === "CHARGING") return { candidate: null, sealed: gesture === latched || (tiger && latched === "crowVanish") };
   if (state !== "IDLE") return { candidate: null, sealed: tiger || gesture !== null };
   const candidate = gesture ?? (tiger ? "crowVanish" : null);
   return { candidate, sealed: candidate !== null };
